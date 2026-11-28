@@ -22,7 +22,7 @@
         var box = P.el('div', { 'class': 'xb-card' }, [P.el('h3', { text: 'Пакет за ' + period.name + (ver ? ', версия ' + ver.n : '') })]);
         if (!ver) { box.appendChild(P.el('p', { 'class': 'xb-muted', text: 'Версий пакета пока нет.' })); return box; }
         box.appendChild(P.chain(ver.state));
-        box.appendChild(P.el('p', { 'class': 'xb-muted', html: P.esc(('Подготовил: ' + (ver.by || '-') + (ver.signed ? '; подписал: ' + ver.signed : '') + (ver.note ? '. ' + ver.note : '')).replace(/..$/, '.')) }));
+        box.appendChild(P.el('p', { 'class': 'xb-muted', text: ('Подготовил: ' + (ver.by || '-') + (ver.signed ? '; подписал: ' + ver.signed : '') + (ver.note ? '. ' + ver.note : '')).split('..').join('.') }));
         var acts = [], block = !R.ready || stale, why = stale ? ['данные изменились после прогона: перепроверьте'] : R.blockers;
         var can = P.canWrite('Версия пакета');
         if (can && ver.state === 'Черновик' && (P.isManager() || P.isDir())) acts.push(P.btn('Отправить на согласование', function () { setState(M, period, ver, 'На согласовании', {}, 'Пакет ' + period.name + ' v' + ver.n + ' отправлен на согласование'); }, 'xb-primary'));

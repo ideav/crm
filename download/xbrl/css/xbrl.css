@@ -131,3 +131,4 @@
 .xb-pillbtn-on { background: var(--x-blue-soft); border-color: var(--x-blue); font-weight: 600; }
 .xb-ul { margin: 6px 0; padding-left: 18px; }
 @media (max-width: 700px) { .xb-hero { padding: 12px; } .xb-table th, .xb-table td { padding: 6px; } }
+.xb a { color: var(--x-blue); }
