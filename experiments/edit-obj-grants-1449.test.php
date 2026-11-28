@@ -126,7 +126,11 @@ $cases = array(
     array("запись явно BARRED-таблицы закрыта", $supplier, "tester", 1142, TRUE),
     array("подчинённая запись BARRED-таблицы закрыта", $supplier, "tester", 3001, TRUE),
     array("запись разрешённой таблицы открыта", $supplier, "tester", 2408, FALSE),
-    array("запись таблицы без гранта открывается как раньше", $supplier, "tester", 706, FALSE),
+    array("запись таблицы без гранта закрыта", $supplier, "tester", 706, TRUE),
+    array("справочник по ссылке из таблицы с грантом открыт", array(482 => "READ"), "tester", 706, FALSE),
+    array("справочник по ссылке из BARRED-таблицы закрыт", array(482 => "BARRED"), "tester", 706, TRUE),
+    array("отчёт без гранта закрыт", $supplier, "tester", 7269, TRUE),
+    array("запись по READ на все таблицы открыта", array(1 => "READ"), "tester", 706, FALSE),
     array("чужой пользователь без гранта закрыт", $supplier, "tester", 4160, TRUE),
     array("своя учётная запись открыта", $supplier, "tester", 4263, FALSE),
     array("чужая роль закрыта", $supplier, "tester", 685, TRUE),
@@ -142,6 +146,14 @@ foreach($cases as list($name, $grants, $user, $id, $want)){
     as_role($grants, $user);
     expect(Edit_obj_denied($id) === $want, $name);
 }
+
+# 2б. Справочник, открытый по ссылке, — только чтение: запись в него требует явного WRITE
+as_role(array(482 => "WRITE"));
+expect(Grant_1level(474) === "READ", "справочник по ссылке из таблицы с WRITE — READ, не WRITE");
+expect(Check_Grant(706, 0, "WRITE", FALSE) === FALSE, "запись в справочник по ссылке закрыта (_m_set/_m_del)");
+expect(Check_Grant(2408, 0, "WRITE", FALSE) === FALSE, "запись в таблицу без гранта закрыта");
+as_role(array(482 => "WRITE", 474 => "WRITE"));
+expect(Check_Grant(706, 0, "WRITE", FALSE) === TRUE, "явный WRITE на справочник — запись открыта");
 
 # 3. Secret_req_hidden
 as_role(array(18 => "READ"));
