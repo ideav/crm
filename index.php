@@ -15677,7 +15677,7 @@ function ApplyMNew($id, $up, $files)
 					$ord = Calc_Order($up, $id);
 				}
 				elseif(Grant_1level($id) != "WRITE")
-					OpFail(t9n("[RU]У вас нет прав на создание объектов этого типа.[EN]You don't have permission to create this type of object"));
+					my_die(t9n("[RU]У вас нет прав на создание объектов этого типа.[EN]You don't have permission to create this type of object"), "403 Forbidden");
 				# Calc the default value
 				if($val == ""){
 					if($GLOBALS["REV_BT"][$base_typ] == "NUMBER"){
