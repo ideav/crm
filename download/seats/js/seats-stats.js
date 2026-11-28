@@ -82,7 +82,9 @@
         var list = bookings.filter(function (b) { return b.type === 'Парковка' && b.day === day && C.occupies(b.status); });
         var withDesk = {}; bookings.forEach(function (b) { if (b.type === 'Рабочее место' && b.day === day && C.occupies(b.status)) withDesk[b.who] = 1; });
         var nodesk = list.filter(function (b) { return !withDesk[b.who]; });
-        return { total: total, busy: list.length, free: Math.max(0, total - list.length), noDesk: nodesk, list: list };
+        var held = bookings.filter(function (b) { return b.type === 'Парковка' && b.day === day && b.status !== 'Отменена' && !withDesk[b.who]; });
+        /* held: и не явившиеся, у кого не было места в офисе, - парковку они занимали зря */
+        return { total: total, busy: list.length, free: Math.max(0, total - list.length), noDesk: nodesk, noDeskAll: held, list: list };
     };
     C.csv = function (rows, cols) {
         var q = function (v) { v = String(v === undefined || v === null ? '' : v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };

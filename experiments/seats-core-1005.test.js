@@ -129,4 +129,7 @@ test('парковка на день: занято, свободно, без б�
     assert.strictEqual(r.busy, 2);
     assert.strictEqual(r.free, 10);
     assert.deepStrictEqual(r.noDesk.map(b => b.who), ['Б']);
+    const ns = C.parkDay(list.concat([bk({ res: 'П-03', type: 'Парковка', who: 'В', status: 'Неявка' })]), TODAY, 12);
+    assert.strictEqual(ns.busy, 2); // не явившийся место уже не занимает
+    assert.deepStrictEqual(ns.noDeskAll.map(b => b.who), ['Б', 'В']); // но в отчёте парковку он занимал зря
 });
