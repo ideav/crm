@@ -64,7 +64,7 @@
         if ((m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(t))) return ok(+m[3], +m[2], +m[1]);
         if ((m = /^(\d{1,2})[./](\d{1,2})[./](\d{2})$/.exec(t))) return ok(2000 + +m[3], +m[2], +m[1]);
         return null;
-        function ok(y, mo, d) { if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d; }
+        function ok(y, mo, d) { var dt = new Date(Date.UTC(y, mo - 1, d)); if (mo < 1 || mo > 12 || d < 1 || dt.getUTCMonth() !== mo - 1) return null; return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d; }
     };
     C.fmtDate = function (iso) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? m[3] + '.' + m[2] + '.' + m[1] : (iso || ''); };
     C.fmtNum = function (n) { if (n === null || n === undefined || n === '') return ''; return Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }); };

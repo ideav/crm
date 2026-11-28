@@ -19,6 +19,7 @@ test('числа и даты: запятая, пробелы тысяч, нер�
     assert.strictEqual(C.parseDate('03.11.26'), '2026-11-03');
     assert.strictEqual(C.parseDate('2026-11-03'), '2026-11-03');
     assert.strictEqual(C.parseDate('31.13.26'), null);
+    assert.strictEqual(C.parseDate('31.11.26'), null); // в ноябре 30 дней
 });
 
 test('CSV: разделитель определяется сам, кавычки с запятой внутри, итоговая строка отделяется и даёт контрольную сумму', () => {
