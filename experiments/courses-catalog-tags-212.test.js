@@ -5,7 +5,7 @@
 // - выбранный в ссылке тег (#/catalog?tag=) подкручивается в видимую часть ленты;
 // - края затухают (fade-l / fade-r) только там, где лента продолжается;
 // - ideav/crm#5779: стрелки по краям видны (can-l / can-r у обёртки), пока есть куда листать, и листают ленту.
-// rules: none (defect ideav/courses#212)
+// rules: none (defect #5779)
 //
 // Run with: node experiments/courses-catalog-tags-212.test.js
 
