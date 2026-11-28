@@ -111,15 +111,12 @@
     P.myName = function (M) { return M.me ? M.me.name : P.ctx.user; };
     P.isHead = function () { return P.ctx.role === 'Начальник режима' || P.ctx.role === 'admin'; };
 
-    /* Номер новой заявки: следующий после наибольшего. */
-    P.nextNo = function (M) {
-        var mx = 0; M.reqs.forEach(function (q) { var m = /(\d+)$/.exec(q.no); if (m && +m[1] > mx) mx = +m[1]; });
-        return 'ЗП-26-' + ('000' + (mx + 1)).slice(-4);
-    };
+    /* Номер новой заявки: минуты демо-часов и случайная цифра. Принимающий видит только свои заявки, поэтому «следующий после наибольшего» дал бы чужой номер; в боевой базе номер выдаёт счётчик. */
+    P.nextNo = function () { var n = (P.now() % 10000) * 10 + Math.floor(Math.random() * 10); return 'ЗП-26-' + ('00000' + n).slice(-5); };
     function ref(v) { return v || ''; }
     /* Отправка заявки одним пакетом: заявка, посетители, строки согласования по включённым ступеням. */
     P.submitRequest = function (M, f) {
-        var no = P.nextNo(M), now = P.now(), host = M.staffBy[f.host] || { login: 'нет', dept: '' }, dept = M.deptBy[host.dept] || {};
+        var no = P.nextNo(), now = P.now(), host = M.staffBy[f.host] || { login: 'нет', dept: '' }, dept = M.deptBy[host.dept] || {};
         var orgKind = (M.orgBy[f.org] || {}).kind || '';
         var plan = C.planApprovals({ kind: f.kind, orgKind: orgKind, plate: f.plate, cargo: f.cargo }, M.steps, { headName: dept.head || '', headLogin: dept.login || 'нет', nameByLogin: Object.keys(M.staffByLogin).reduce(function (o, l) { o[l] = M.staffByLogin[l].name; return o; }, {}) });
         if (!plan.length) return Promise.reject(new Error('Нет включённых ступеней согласования - включите их в настройках режима'));
