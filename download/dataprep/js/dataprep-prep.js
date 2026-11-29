@@ -105,7 +105,7 @@
             return P.saveRun(M, period, res, M.recipes[0].name, n);
         }).then(function (name) {
             busy = false; P.toast('Свод сохранён: ' + name);
-            btn.textContent = 'Сохранено'; document.getElementById('dp-body').appendChild(P.el('div', { 'class': 'dp-note', html: 'Прогон записан в журнал. Смотрите <a href="/' + P.ctx.db + '/svod">свод</a> и <a href="/' + P.ctx.db + '/journal">журнал и качество</a>.' }));
+            btn.textContent = 'Сохранено'; document.getElementById('dp-body').appendChild(P.el('div', { 'class': 'dp-note', html: 'Прогон записан в журнал. Смотрите <a href="/' + P.ctx.db + '/svod">свод</a> и <a href="/' + P.ctx.db + '/history">журнал и качество</a>.' }));
         }).catch(function (e) { busy = false; btn.disabled = false; btn.textContent = 'Сохранить свод'; P.toast(e.message, true); });
     }
 })();

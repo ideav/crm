@@ -83,7 +83,7 @@
             { text: 'Закрыть' },
             can && R.propose && !R.confirm && !pend ? { text: 'Предложить слияние', cls: 'mdm-primary', fn: function (close) { go(false, close); return false; } } : null,
             can && R.confirm && !pend ? { text: 'Слить', cls: 'mdm-primary', fn: function (close) { go(true, close); return false; } } : null,
-            pend ? { text: 'К журналу (' + pend.no + ')', fn: function () { location.href = P.nav('journal', 'no=' + pend.no); } } : null
+            pend ? { text: 'К журналу (' + pend.no + ')', fn: function () { location.href = P.nav('changelog', 'no=' + pend.no); } } : null
         ], true);
         function go(confirm, close) {
             P.applyMerge(M, g, gold.id, chosen, confirm).then(function (plan) {
