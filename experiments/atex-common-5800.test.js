@@ -38,13 +38,17 @@ eq([C.pad2(0), C.pad2(7), C.pad2(10), C.pad2(123)], ['00', '07', '10', '123'], '
 eq(C.escapeHtml('<a href="x">\'&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;', 'escapeHtml');
 eq(C.escapeHtml(null), '', 'escapeHtml(null) → пусто');
 
-// ── Даты (локальное время) ───────────────────────────────────────────────
-var d = new Date(2026, 0, 5, 9, 7, 0);
+// ── Даты (московское время сервера, #5800) ──────────────────────────────
+// 05.01.2026 09:07 МСК = 06:07 UTC.
+var d = new Date(Date.UTC(2026, 0, 5, 6, 7, 0));
 eq(C.formatDateTimeMinute(d), '05.01.2026 09:07', 'formatDateTimeMinute');
 eq(C.localDateMs(2026, 1, 5, 9, 7), d.getTime(), 'localDateMs');
 eq(C.localDateMs(2026, 2, 31), null, 'localDateMs: 31 февраля → null');
 eq(C.localIsoDateFromMs(d.getTime()), '2026-01-05', 'localIsoDateFromMs');
-eq(C.startOfLocalDayMs(d.getTime()), new Date(2026, 0, 5).getTime(), 'startOfLocalDayMs');
+eq(C.startOfLocalDayMs(d.getTime()), Date.UTC(2026, 0, 4, 21, 0, 0), 'startOfLocalDayMs: московская полночь');
+eq(C.addLocalDaysMs(d.getTime(), -5), Date.UTC(2025, 11, 30, 21, 0, 0), 'addLocalDaysMs: через границу года');
+eq(C.localDayKey(Date.UTC(2026, 0, 4, 22, 0, 0)), 20260105, 'localDayKey: 22:00 UTC — уже следующий московский день');
+eq(C.localDow(Date.UTC(2026, 0, 4, 22, 0, 0)), 1, 'localDow: понедельник по Москве');
 
 // ── Таблица по имени ─────────────────────────────────────────────────────
 var meta = [
