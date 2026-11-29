@@ -4,7 +4,7 @@
     var P = window.Grc, C = P.core;
     var sel = null;
 
-    function confirmUrl() { return location.origin + P.url('confirm'); }
+    function confirmUrl() { return location.origin + P.url('attest'); }
     function render(host, M, reload) {
         var camp = M.campBy[sel] || M.current;
         host.innerHTML = '';
