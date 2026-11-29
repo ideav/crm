@@ -1,37 +1,45 @@
 <?php
 # crm#5797: токены пушей мобильного приложения (gram-mobile). Страница базы в WebView
 # регистрирует токен устройства своей сессией: POST /{db}/_push_token, form: _xsrf, token,
-# platform (android|ios), revoke=1 — отзыв. Ответ {"ok":true} — успех, иначе 400/403/405 JSON.
+# platform (android|ios), revoke=1 — отзыв. Ответ {"ok":true} — успех, иначе 400/403/405/500 JSON.
 #
-# Реестр — центральная схема push__registry (имя базы начинается с буквы, с ней не совпадает):
-# одна строка на токен. Повторная регистрация того же токена переносит его на текущих базу и
-# пользователя — устройство получает пуши только последнего вошедшего.
+# Реестр — таблица `_push_tokens` в схеме приложения: имя базы начинается с буквы, поэтому с
+# таблицей базы не совпадает, а права нужны те же, что на таблицы баз. Одна строка на токен.
+# Повторная регистрация того же токена переносит его на текущих базу и пользователя —
+# устройство получает пуши только последнего вошедшего.
 # Запросы — через mysqli_query, не Exec_sql: токен не должен попасть в журнал <db>_sql.jsonl.
-define("PUSH_REGISTRY", "`push__registry`.`tokens`");
+define("PUSH_REGISTRY", "`_push_tokens`");
 define("PUSH_TOKENS_PER_USER", 10);	# устройств на пользователя в базе; лишние — самые старые
 function Push_q($conn, $sql){
 	$res = mysqli_query($conn, $sql);
 	if($res === FALSE)
-		throw new Exception(mysqli_error($conn));
+		throw new \Exception(mysqli_error($conn));
 	return $res;
 }
 function Push_esc($conn, $s){
 	return "'".mysqli_real_escape_string($conn, (string)$s)."'";
 }
 function Push_registry($conn){
-	Push_q($conn, "CREATE DATABASE IF NOT EXISTS `push__registry` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-	Push_q($conn, "CREATE TABLE IF NOT EXISTS ".PUSH_REGISTRY." (token VARCHAR(1024) CHARACTER SET ascii NOT NULL"
+	Push_q($conn, "CREATE TABLE IF NOT EXISTS ".PUSH_REGISTRY." (token VARCHAR(1024) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
 		.", db VARCHAR(64) NOT NULL, user_id BIGINT NOT NULL, login VARCHAR(255) NOT NULL DEFAULT ''"
 		.", platform VARCHAR(8) NOT NULL, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"
-		.", UNIQUE KEY (token), KEY (db, user_id), KEY (db, login))");
+		.", UNIQUE KEY (token), KEY (db, user_id), KEY (db, login)) DEFAULT CHARSET=utf8mb4");
 }
 # Токен FCM/APNs: печатные символы без пробелов и кавычек, 20–1024 знака
 function Push_token_valid($token){
 	return is_string($token) && preg_match('/^[A-Za-z0-9_:.\-]{20,1024}$/', $token) === 1;
 }
 # $user — array("id" => …, "login" => …) вошедшего; $req — параметры запроса (уже после check()).
-# Возвращает array("code" => HTTP-код, "body" => ответ).
+# Возвращает array("code" => HTTP-код, "body" => ответ); ошибка MySQL — 500 JSON.
 function Push_token_request($conn, $db, $user, $method, $req){
+	try{
+		return Push_token_handle($conn, $db, $user, $method, $req);
+	}
+	catch(\Exception $e){
+		return array("code" => 500, "body" => array("error" => t9n("[RU]Реестр токенов недоступен[EN]Token registry is unavailable")));
+	}
+}
+function Push_token_handle($conn, $db, $user, $method, $req){
 	if($method !== "POST")
 		return array("code" => 405, "body" => array("error" => t9n("[RU]Только POST[EN]POST only")));
 	$login = isset($user["login"]) ? (string)$user["login"] : "";
@@ -55,9 +63,10 @@ function Push_token_request($conn, $db, $user, $method, $req){
 	Push_q($conn, "INSERT INTO ".PUSH_REGISTRY." (token, db, user_id, login, platform) VALUES ($t, $d, $uid, "
 		.Push_esc($conn, $login).", ".Push_esc($conn, $platform).") ON DUPLICATE KEY UPDATE db=VALUES(db)"
 		.", user_id=VALUES(user_id), login=VALUES(login), platform=VALUES(platform), created=CURRENT_TIMESTAMP");
-	# Сверх PUSH_TOKENS_PER_USER устройств — удаляются самые старые регистрации
+	# Сверх PUSH_TOKENS_PER_USER устройств — удаляются самые старые регистрации; только что
+	# записанный токен — первым (у created точность в секунду)
 	$res = Push_q($conn, "SELECT token FROM ".PUSH_REGISTRY." WHERE db=$d AND user_id=$uid"
-		." ORDER BY created DESC, token LIMIT ".PUSH_TOKENS_PER_USER.", 1000");
+		." ORDER BY token=$t DESC, created DESC, token LIMIT ".PUSH_TOKENS_PER_USER.", 1000");
 	$old = array();
 	while($row = mysqli_fetch_assoc($res))
 		$old[] = Push_esc($conn, $row["token"]);

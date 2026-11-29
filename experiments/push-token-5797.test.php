@@ -28,30 +28,36 @@ function mysqli_error($c){ return "fake"; }
 function mysqli_fetch_assoc($res){ return array_shift($res->rows); }
 function mysqli_query($c, $sql){
     $GLOBALS["SQL"][] = $sql;
+    if(!empty($GLOBALS["SQL_FAIL"]))
+        return FALSE;
     $R = &$GLOBALS["ROWS"];
     $s = "'((?:[^'\\\\]|\\\\.)*)'";
     if(preg_match('/^CREATE /', $sql))
         return TRUE;
-    if(preg_match("/^INSERT INTO `push__registry`.`tokens` \(token, db, user_id, login, platform\) VALUES \($s, $s, (\d+), $s, $s\) ON DUPLICATE KEY UPDATE/", $sql, $m)){
+    if(preg_match("/^INSERT INTO `_push_tokens` \(token, db, user_id, login, platform\) VALUES \($s, $s, (\d+), $s, $s\) ON DUPLICATE KEY UPDATE/", $sql, $m)){
         $tok = stripslashes($m[1]);
         $R[$tok] = array("token" => $tok, "db" => stripslashes($m[2]), "user_id" => (int)$m[3]
             , "login" => stripslashes($m[4]), "platform" => stripslashes($m[5]), "created" => ++$GLOBALS["CLOCK"]);
         return TRUE;
     }
-    if(preg_match("/^DELETE FROM `push__registry`.`tokens` WHERE token=$s AND db=$s AND user_id=(\d+)$/", $sql, $m)){
+    if(preg_match("/^DELETE FROM `_push_tokens` WHERE token=$s AND db=$s AND user_id=(\d+)$/", $sql, $m)){
         $tok = stripslashes($m[1]);
         if(isset($R[$tok]) && $R[$tok]["db"] === stripslashes($m[2]) && $R[$tok]["user_id"] === (int)$m[3])
             unset($R[$tok]);
         return TRUE;
     }
-    if(preg_match("/^SELECT token FROM `push__registry`.`tokens` WHERE db=$s AND user_id=(\d+) ORDER BY created DESC, token LIMIT (\d+), 1000$/", $sql, $m)){
+    if(preg_match("/^SELECT token FROM `_push_tokens` WHERE db=$s AND user_id=(\d+) ORDER BY token=$s DESC, created DESC, token LIMIT (\d+), 1000$/", $sql, $m)){
         $mine = array_values(array_filter($R, function($r) use ($m){ return $r["db"] === stripslashes($m[1]) && $r["user_id"] === (int)$m[2]; }));
-        usort($mine, function($a, $b){ return $b["created"] - $a["created"]; });
+        $first = stripslashes($m[3]);
+        usort($mine, function($a, $b) use ($first){
+            if(($a["token"] === $first) !== ($b["token"] === $first)) return $a["token"] === $first ? -1 : 1;
+            return $b["created"] - $a["created"];
+        });
         $o = new \stdClass();
-        $o->rows = array_map(function($r){ return array("token" => $r["token"]); }, array_slice($mine, (int)$m[3]));
+        $o->rows = array_map(function($r){ return array("token" => $r["token"]); }, array_slice($mine, (int)$m[4]));
         return $o;
     }
-    if(preg_match("/^DELETE FROM `push__registry`.`tokens` WHERE db=$s AND user_id=(\d+) AND token IN \((.*)\)$/", $sql, $m)){
+    if(preg_match("/^DELETE FROM `_push_tokens` WHERE db=$s AND user_id=(\d+) AND token IN \((.*)\)$/", $sql, $m)){
         preg_match_all("/$s/", $m[3], $toks);
         foreach($toks[1] as $tok){
             $tok = stripslashes($tok);
@@ -121,6 +127,20 @@ eq(count($annRows), PUSH_TOKENS_PER_USER, "у пользователя не бо
 expect(!isset($GLOBALS["ROWS"]["device-token-0001-xxxxxx"]) && isset($GLOBALS["ROWS"][sprintf("device-token-%04d-xxxxxx", PUSH_TOKENS_PER_USER + 3)])
     , "вытесняются самые старые, свежий остаётся");
 expect(isset($GLOBALS["ROWS"]["bob-device-token-xxxxxxxx"]), "предел одного пользователя не трогает другого");
+
+# ── Свежая регистрация не вытесняется, даже если created у всех равен ──
+$GLOBALS["ROWS"] = array();
+for($i = 1; $i <= PUSH_TOKENS_PER_USER + 1; $i++){
+    $GLOBALS["CLOCK"] = 100;	# одна секунда
+    req($ann, array("token" => sprintf("same-second-token-%04d", 10 + $i), "platform" => "android"));
+}
+$GLOBALS["CLOCK"] = 0;
+expect(isset($GLOBALS["ROWS"][sprintf("same-second-token-%04d", 10 + PUSH_TOKENS_PER_USER + 1)]), "в одну секунду только что записанный токен остаётся");
+
+# ── Ошибка MySQL — JSON 500, а не необработанное исключение ──
+$GLOBALS["SQL_FAIL"] = TRUE;
+eq(req($ann, array("token" => $tok, "platform" => "android")), array("code" => 500, "body" => array("error" => "[RU]Реестр токенов недоступен[EN]Token registry is unavailable")), "ошибка MySQL — 500 с JSON");
+$GLOBALS["SQL_FAIL"] = FALSE;
 
 # ── Журнал базы ──
 expect(empty($GLOBALS["EXEC_SQL"]), "запросы не идут через Exec_sql — токен не попадает в журнал базы");

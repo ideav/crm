@@ -17245,11 +17245,13 @@ if(Validate_Token())
             api_dump(json_encode($res, JSON_UNESCAPED_UNICODE), "ws_auth.json");
         case "_push_token":
             # #5797: регистрация/отзыв токена пушей приложения (include/push_tokens.php).
-            # Префикса _m_ нет, поэтому XSRF проверяется здесь; гость отклоняется до проверки.
+            # Префикса _m_ нет, поэтому XSRF проверяется здесь; не POST и гость отклоняются до проверки.
             $pushUser = array("login" => (string)$GLOBALS["GLOBAL_VARS"]["user"]
                         , "id" => isset($GLOBALS["GLOBAL_VARS"]["user_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["user_id"] : 0);
             $r = array("code" => 403, "body" => array("error" => t9n("[RU]Нужен вход в базу[EN]Login required")));
-            if($pushUser["login"] !== "guest" && $pushUser["id"] > 0){
+            if($_SERVER["REQUEST_METHOD"] !== "POST")
+                $r = array("code" => 405, "body" => array("error" => t9n("[RU]Только POST[EN]POST only")));
+            elseif($pushUser["login"] !== "guest" && $pushUser["id"] > 0){
                 check();
                 $r = Push_token_request($connection, $z, $pushUser, $_SERVER["REQUEST_METHOD"], $_POST);
             }
