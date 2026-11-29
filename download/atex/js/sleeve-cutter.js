@@ -116,15 +116,10 @@
     function isFilled(v) { return !(v === '' || v == null); }
 
     // ── Дата/время: Unix ↔ дата сервера (Europe/Moscow, UTC+3 без перехода на летнее) ──
-    // Время в рабочих местах только серверное, не часовой пояс браузера (#5339 D12).
-    var MSK_OFFSET_MS = 3 * 3600 * 1000;
-
-    // Unix (сек или мс) → миллисекунды; 0/мусор → 0.
-    function unixToMs(value) {
-        var n = toNumber(value);
-        if (!n) return 0;
-        return n >= 1e12 ? n : n * 1000;
-    }
+    // Время в рабочих местах только серверное, не часовой пояс и не часы планшета
+    // (#5339 D12, #5800): сдвиг Москвы, Unix → мс и «сейчас» сервера — из atex-common.js.
+    var MSK_OFFSET_MS = C.MSK_OFFSET_MS;
+    var unixToMs = C.unixToMs;
     // Момент в мс → Date, чьи getUTC* дают московские дата и время.
     function mskDate(ms) { return new Date(ms + MSK_OFFSET_MS); }
     function localIsoFromMs(ms) {
@@ -143,7 +138,7 @@
         var d = mskDate(ms);
         return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes());
     }
-    function todayLocalIso() { return localIsoFromMs(Date.now()); }
+    function todayLocalIso() { return localIsoFromMs(C.serverNowMs()); }
 
     function isoParts(iso) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso == null ? '' : iso));
@@ -511,6 +506,7 @@
     // GET → JSON. Бросает Error при сетевой/JSON-ошибке.
     AtexSleeveCutter.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);   // серверное «сейчас» — по заголовку Date
             return resp.text().then(function(text) {
                 try { return JSON.parse(text); }
                 catch (e) { throw new Error('Некорректный JSON: ' + text.slice(0, 200)); }
@@ -531,6 +527,7 @@
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body.toString()
         }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var result;
                 try { result = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул не JSON: ' + text.slice(0, 200)); }
@@ -974,7 +971,7 @@
         if (!task || !task.id) return Promise.resolve();
         var meta = this.meta.task;
         var fields = {};
-        var nowUnix = Math.floor(Date.now() / 1000);
+        var nowUnix = Math.floor(C.serverNowMs() / 1000);
         var finRid = core.reqIdByName(meta, TASK_REQ.finished);
         if (finRid) fields['t' + finRid] = nowUnix;
         var planVal = core.toNumber(task.planQty);

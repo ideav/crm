@@ -609,28 +609,12 @@
     // считаются фиксированным сдвигом от UTC, а не по поясу устройства. «Сейчас» — часы
     // устройства плюс сдвиг, измеренный по заголовку `Date` ответов сервера (getJson/post):
     // планшетов десятки, их часы врут на часы.
-    var MSK_OFFSET_MS = 3 * 3600 * 1000;
-    var serverClockOffsetMs = 0;
-    function serverNowMs() {
-        return Date.now() + serverClockOffsetMs;
-    }
-    // Заголовок Date ответа → сдвиг часов устройства. Нет/негодный — сдвиг прежний.
-    function noteServerDate(headerValue, deviceMs) {
-        var server = Date.parse(String(headerValue == null ? '' : headerValue));
-        if (!isFinite(server)) return false;
-        serverClockOffsetMs = server - (deviceMs != null ? deviceMs : Date.now());
-        return true;
-    }
-    // Московские «стеночные» части момента ms (через UTC-геттеры сдвинутой даты).
-    function mskParts(ms) {
-        var d = new Date(Number(ms) + MSK_OFFSET_MS);
-        return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(),
-            h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
-    }
-    // Московское «стеночное» время → момент (мс).
-    function mskWallToMs(y, mo, d, h, mi, sec) {
-        return Date.UTC(y, mo - 1, d, h || 0, mi || 0, sec || 0) - MSK_OFFSET_MS;
-    }
+    // Часы сервера и московские части момента — общие для всех пультов (atex-common.js).
+    var MSK_OFFSET_MS = C.MSK_OFFSET_MS;
+    var serverNowMs = C.serverNowMs;
+    var noteServerDate = C.noteServerDate;
+    var mskParts = C.mskParts;
+    var mskWallToMs = C.mskWallToMs;
 
     // «ГГГГ-ММ-ДД» московской даты: момента date (Date) или серверного «сейчас».
     function todayISO(date) {
@@ -1904,10 +1888,7 @@
 
     // GET → JSON. Бросает Error при сетевой/JSON-ошибке.
     // #5075: каждый ответ сервера уточняет сдвиг часов устройства (заголовок Date).
-    function noteResponseDate(resp) {
-        var h = resp && resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('Date') : null;
-        if (h) core.noteServerDate(h, Date.now());
-    }
+    var noteResponseDate = C.noteResponseDate;
 
     AtexSlitter.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {

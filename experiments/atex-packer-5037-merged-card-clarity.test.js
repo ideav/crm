@@ -81,7 +81,7 @@ function section(name, fn) {
 // Строка отчёта `packer?JSON_KV` — заказ 5547 из issue.
 function row(over) {
     var base = {
-        task: '1790485980', task_id: 'T0513', gp_id: 'g1',
+        task: '1790475180', task_id: 'T0513', gp_id: 'g1',
         order_no: '5547', order: '3345',
         material: 'MWR118', cut_width: '33.00', cut_length: '900.00',
         wind_direction: 'OUT', sleeve: 'Втулка пластиковая PPC-CORES черная 1" длина 1 метр', add_sleeve: 'Приклеить',
@@ -95,7 +95,7 @@ function item(over) { return core.itemFromReportRow(row(over)); }
 function order5547() {
     return [
         item({}),
-        item({ task: '1790557200', task_id: 'T0100', gp_id: 'g2', qty_fact: '918', packed: '918' })
+        item({ task: '1790546400', task_id: 'T0100', gp_id: 'g2', qty_fact: '918', packed: '918' })
     ];
 }
 var STATS_5547 = {
@@ -141,7 +141,7 @@ section('#5037: последняя неупакованная позиция —
 });
 
 section('#5037: две неупакованные позиции — строковые кнопки на месте (#5011)', function() {
-    var items = [item({}), item({ task: '1790557200', task_id: 'T0100', gp_id: 'g2', qty_fact: '918' })];
+    var items = [item({}), item({ task: '1790546400', task_id: 'T0100', gp_id: 'g2', qty_fact: '918' })];
     var card = renderCard(items, STATS_5547);
     assertEqual(card.querySelectorAll('.atex-pk-btn-line').length, 2, '#5037: у каждой из двух неупакованных строк — своя кнопка');
 });

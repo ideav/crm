@@ -176,7 +176,8 @@ users.forEach(function(file) {
 // ── 3. Одна копия ────────────────────────────────────────────────────────
 // TEXT-ASSERT-OK: «копии нет» — свойство исходника, поведением его не выразить.
 var SHARED = ['el', 'toNumber', 'pad2', 'escapeHtml', 'trimValue', 'getXsrf', 'fetchJson', 'postForm',
-    'tableByName', 'matchesName', 'aliasOf', 'formatDateTimeMinute', 'localDateMs', 'localIsoDateFromMs', 'startOfLocalDayMs'];
+    'tableByName', 'matchesName', 'aliasOf', 'formatDateTimeMinute', 'localDateMs', 'localIsoDateFromMs', 'startOfLocalDayMs',
+    'unixToMs', 'mskParts', 'mskWallToMs', 'serverNowMs', 'noteServerDate', 'noteResponseDate'];
 // Своя версия под тем же именем, с другим поведением, — только здесь (см. шапку atex-common.js).
 var OWN_VARIANT = { 'dashboards.js': ['toNumber'], 'export.js': ['matchesName', 'aliasOf'] };
 users.forEach(function(file) {
