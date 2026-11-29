@@ -17225,6 +17225,29 @@ if(Validate_Token())
     		$next_act = $next_act=="" ? "edit_types" : $next_act;
     	else
 			die($GLOBALS["GLOBAL_VARS"]["role"].": ".t9n("[RU]У вас нет прав на редактирование типов(".$GLOBALS["GRANTS"][0].").[EN]You don't have permission to edit types (".$GLOBALS["GRANTS"][0].")."));
+	# gram-mobile#5798: offline-годность таблицы — флаг "offline" в self-descriptor
+	# таблицы (up=id, t=id, ord=0), создаётся при необходимости, как alias (#2967).
+	# Гейт _d_* уже проверил право на структуру базы; тут — право на саму таблицу.
+	function D_toggle_offline($id)
+	{
+		if(!$row = mysqli_fetch_array(Exec_sql("SELECT id, t FROM ".$GLOBALS["z"]." WHERE id=$id AND up=0 AND id!=t AND t!=0", "Check table for offline flag")))
+			my_die(t9n("[RU]Таблица $id не найдена [EN]Table $id not found"));
+		if(Grant_1level($id) !== "WRITE")
+			my_die(t9n("[RU]У вас нет прав на изменение структуры таблицы[EN]You don't have permission to change the table structure"));
+		$desc = mysqli_fetch_array(Exec_sql("SELECT id, val FROM ".$GLOBALS["z"]." WHERE up=$id AND t=$id AND ord=0 LIMIT 1", "Get table self-descriptor"));
+		$parsed = FieldAttrsParse($desc ? $desc["val"] : "");
+		if(empty($parsed["offline"]))
+			$parsed["offline"] = true;
+		else
+			unset($parsed["offline"]);
+		$val = FieldAttrsSerialize($parsed);
+		if($desc)
+			Update_Val($desc["id"], $val);
+		else
+			Insert($id, 0, $id, $val, "Create table self-descriptor");
+		return $id;
+	}
+
 	switch ($a)
 	{
         case "ws_auth":
@@ -17736,6 +17759,10 @@ if(Validate_Token())
 			else
 				my_die(t9n("[RU]Неверный реквизит $id [EN]Invalid requisite $id "));
 			$obj = $row["id"];
+			break;
+
+		case "_d_offline":
+			$obj = D_toggle_offline($id);
 			break;
 
 		case "_d_attrs":
