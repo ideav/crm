@@ -714,6 +714,7 @@ require_once __DIR__ . "/include/import_reconcile.php";
 require_once __DIR__ . "/include/schema_json.php";	# #5242: схема одним JSON, поля по именам
 require_once __DIR__ . "/include/mail.php";	# #5494: отправка писем через SMTP ящика клиента
 require_once __DIR__ . "/include/ext_views.php";	# #5373: read-only вьюхи для внешнего SQL-клиента
+require_once __DIR__ . "/include/push_tokens.php";	# #5797: токены пушей мобильного приложения
 # Default LIMIT parameter for queries with no filter
 define("DEFAULT_LIMIT", isset($_COOKIE["default_limit"])&&(int)$_COOKIE["default_limit"]>4&&(int)$_COOKIE["default_limit"]<1001?(int)$_COOKIE["default_limit"]:20);
 define("UPLOAD_DIR", "download/$z/");  # Uploaded files folder
@@ -17242,6 +17243,21 @@ if(Validate_Token())
                 $res["masked"] = $res["read"] && Ws_type_masked($t, $wsCtx);
             }
             api_dump(json_encode($res, JSON_UNESCAPED_UNICODE), "ws_auth.json");
+        case "_push_token":
+            # #5797: регистрация/отзыв токена пушей приложения (include/push_tokens.php).
+            # Префикса _m_ нет, поэтому XSRF проверяется здесь; не POST и гость отклоняются до проверки.
+            $pushUser = array("login" => (string)$GLOBALS["GLOBAL_VARS"]["user"]
+                        , "id" => isset($GLOBALS["GLOBAL_VARS"]["user_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["user_id"] : 0);
+            $r = array("code" => 403, "body" => array("error" => t9n("[RU]Нужен вход в базу[EN]Login required")));
+            if($_SERVER["REQUEST_METHOD"] !== "POST")
+                $r = array("code" => 405, "body" => array("error" => t9n("[RU]Только POST[EN]POST only")));
+            elseif($pushUser["login"] !== "guest" && $pushUser["id"] > 0){
+                check();
+                $r = Push_token_request($connection, $z, $pushUser, $_SERVER["REQUEST_METHOD"], $_POST);
+            }
+            if($r["code"] !== 200)
+                header("HTTP/1.0 ".$r["code"]." ".aiChatHttpStatusText($r["code"]));
+            api_dump(json_encode($r["body"], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "push_token.json");
         case "_m_notify":
             # #5269: уведомление пользователям базы через web-socket (POST, _xsrf).
             # to — логины через запятую (до 50), msg — текст (до 2000 символов), link — ссылка /… или http(s)://…
