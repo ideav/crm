@@ -1081,6 +1081,8 @@ function Api_always_json_mark($a){
         $GLOBALS["dumpAPI"] = 1;
     if($a === "_mail")	# #5494: ответ всегда JSON, 401 без токена тоже JSON
         $GLOBALS["dumpAPI"] = 1;
+    if($a === "snapshot")	# gram-mobile#5798: offline-снапшот — ответ всегда JSON, 401 без токена тоже JSON
+        $GLOBALS["dumpAPI"] = 1;
 }
 # <bad-path-5186>
 # #5186: адрес с вебрута не похож на имя базы (DB_MASK). Браузеру — HTML-страница вместо
@@ -7490,6 +7492,155 @@ function Menu_layout_setting()
         return "";
     $v = strtolower(trim(str_replace(pack("CCC", 0xef, 0xbb, 0xbf), "", (string)file_get_contents($file, FALSE, NULL, 0, 64))));
     return in_array($v, array("top", "left", "auto"), TRUE) ? $v : "";
+}
+# gram-mobile#5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON (case "snapshot"
+# рядом с metadata, признак API ставит Api_always_json_mark). Сбор повторяет выдачу metadata
+# (тот же SQL и классификация строк case "metadata"): meta — только таблицы с флагом offline в
+# self-descriptor (команда _d_offline, PR #5815); rows — все записи роли offline-таблиц и целей
+# их ссылок (справочники целиком, тоже без пагинации) в механике object/?JSON_OBJ — i/u/o и
+# r[0] с главным значением; count — полное число видимых роли строк. Маски строк роли
+# (GRANTS["mask"]) применяются канонической Rec_masks_denial (python2node#1008, #5462); таблица
+# без READ или BARRED — исключается из rows молча, ответ не роняется (прецедент roles.md:236,
+# #5786); menu — пункты меню роли из таблицы 151 (name/url 153/icon 391/params 158, подчинены
+# роли через up), суперпользователю — меню роли admin (Superuser_role_menu_request, #5173).
+function Snapshot_build($db, $grants)
+{
+	global $z;
+	if(!defined("SNAPSHOT_ROW_LIMIT")) define("SNAPSHOT_ROW_LIMIT", 5000);	# v1: потолок строк на таблицу, count при этом полный
+	if(!defined("MENU")) define("MENU", 151);	# меню роли и его реквизиты: docs/kb/roles.md:24
+	if(!defined("MENU_URL")) define("MENU_URL", 153);
+	if(!defined("MENU_ICON")) define("MENU_ICON", 391);
+	if(!defined("MENU_PARAMS")) define("MENU_PARAMS", 158);
+	if(!isset($GLOBALS["blocks"])) $GLOBALS["blocks"] = array();	# маски: Construct_WHERE заглядывает в blocks для значений с точкой
+	$GLOBALS["GRANTS"] = $grants;
+
+	# 1) Тот же сбор, что у case "metadata": таблицы и реквизиты одним запросом
+	$data_set = Exec_sql("SELECT obj.id, obj.up, obj.t, obj.ord uniq, obj.val, req.id req_t, req.t ref_id, refs.id ref, req.val attrs, req.ord
+					, CASE WHEN refs.id IS NULL THEN typs.t ELSE refs.t END base_typ
+					, CASE WHEN req.t=1 THEN req.val WHEN refs.id IS NULL THEN typs.val ELSE refs.val END req_val
+					, CASE WHEN arrs.id IS NULL THEN NULL ELSE typs.id END arr_id
+				FROM $z obj
+                    LEFT JOIN $z req ON req.up=obj.id
+                    LEFT JOIN $z typs ON typs.id=req.t AND req.t!=1
+                    LEFT JOIN $z refs ON refs.id=typs.t AND refs.t!=refs.id
+                    LEFT JOIN $z arrs ON refs.id IS NULL AND arrs.up=typs.id AND arrs.ord=1
+			WHERE obj.up=0 AND obj.id!=obj.t AND obj.t!=0
+		ORDER BY obj.id, req.ord", "Snapshot: tables and reqs");
+	$data = $data_set->fetch_all(MYSQLI_ASSOC);
+	$tableAttrs = $reqsUsed = $refsBy = array();
+	foreach($data as $row)	# классификация строк — как в case "metadata"
+	    if(!is_null($row["ref_id"]) && $row["ref_id"] === $row["id"] && !$row["ord"])	# self-descriptor таблицы (ord=0)
+	        $tableAttrs[$row["id"]] = $row["attrs"];
+	    elseif(!is_null($row["ref_id"]))
+	        $reqsUsed[$row["ref_id"]] = $row["id"];
+	    elseif((int)$row["t"] > 17)
+	        $refsBy[$row["t"]] = $row["id"];
+	$meta = $rows = $menu = array();
+	$refOwners = array();	# цель ссылки => offline-таблицы, которые на неё ссылаются
+	$offlineIds = array();
+	$skipped = array();	# не-offline таблицы: строки этих obj дальше не рассматриваем
+	foreach($data as $row){	# построчно, как в case "metadata": obj.id едет на всех joined-строках
+	    if(($row["id"] === $row["t"]) || ($row["up"] !== "0"))
+		    die("Invalid Term id ".$row["id"]);	# тот же страж, что у metadata
+	    $selfDesc = !is_null($row["ref_id"]) && $row["ref_id"] === $row["id"] && !$row["ord"];
+	    if(isset($skipped[$row["id"]]))	# реквизиты не-offline таблицы снапшоту не нужны
+		    continue;
+	    if(!$selfDesc && !$row["ord"] && isset($reqsUsed[$row["id"]]))	# тип, занятый реквизитом, — не таблица
+		    continue;
+	    if((int)$row["t"] > 17)	# тип ссылки — не таблица
+		    continue;
+	    if(!isset($meta[$row["id"]])){	# первая строка таблицы: офлайн-гейт
+		    $tblAttrs = isset($tableAttrs[$row["id"]]) ? (string)$tableAttrs[$row["id"]] : "";
+		    $parsed = FieldAttrsParse($tblAttrs);
+		    if(!FieldAttrsBool(isset($parsed["offline"]) ? $parsed["offline"] : FALSE)){
+			    $skipped[$row["id"]] = TRUE;
+			    continue;
+		    }
+		    $offlineIds[(int)$row["id"]] = TRUE;
+		    $granted = isset($grants[$row["id"]]) ? (string)$grants[$row["id"]]
+			    : (isset($grants[1]) ? (string)$grants[1] : "");
+		    $tbl = array("id" => (int)$row["id"], "up" => (int)$row["up"], "type" => (int)$row["t"]
+			    , "val" => (string)$row["val"], "unique" => (int)$row["uniq"]);
+		    if($granted !== "") $tbl["granted"] = $granted;
+		    if(isset($refsBy[(int)$row["id"]])) $tbl["referenced"] = (int)$refsBy[(int)$row["id"]];
+		    if(strlen($tblAttrs)) $tbl["attrs"] = $tblAttrs;
+		    $tbl["field_attrs"] = FieldAttrsPublic($tblAttrs);
+		    $tblAlias = FieldAttrsAlias($tblAttrs, "");
+		    if($tblAlias !== "") $tbl["alias"] = $tblAlias;
+		    if(isset($grants["EXPORT"][(int)$row["id"]]) || isset($grants["EXPORT"][1])) $tbl["export"] = "1";
+		    if(isset($grants["DELETE"][(int)$row["id"]]) || isset($grants["DELETE"][1])) $tbl["delete"] = "1";
+		    $tbl["reqs"] = array();
+		    $meta[(int)$row["id"]] = $tbl;
+	    }
+	    if($selfDesc)	# self-descriptor не колонка
+		    continue;
+	    if(isset($grants[$row["req_t"]]) && ($grants[$row["req_t"]] === "BARRED"))
+		    continue;	# BARRED-колонка скрыта, как в metadata (docs/kb/roles.md:76)
+	    $entry = array("num" => (int)$row["ord"], "id" => (int)$row["req_t"], "val" => (string)$row["req_val"]
+		    , "orig" => (int)($row["ref"] ? $row["ref"] : $row["ref_id"])
+		    , "type" => (string)($row["base_typ"] ?? "1"));
+	    if($row["arr_id"]) $entry["arr_id"] = (int)$row["arr_id"];
+	    if($row["ref"]){ $entry["ref"] = (int)$row["ref"]; $entry["ref_id"] = (int)$row["ref_id"]; }
+	    $entry["attrs"] = (string)$row["attrs"];
+	    $entry["field_attrs"] = FieldAttrsPublic($row["attrs"]);
+	    if(isset($grants[$row["req_t"]])) $entry["granted"] = (string)$grants[$row["req_t"]];
+	    $meta[(int)$row["id"]]["reqs"][] = $entry;
+	    if($row["ref"]) $refOwners[(int)$row["ref"]][(int)$row["id"]] = TRUE;
+	}
+
+	# 2) rows: offline-таблицы + цели их ссылок — все записи роли, без пагинации, с масками
+	$read = $offlineIds;
+	foreach($refOwners as $tid => $owners)
+	    $read[$tid] = TRUE;
+	foreach(array_keys($read) as $tid){
+		$lvl = Grant_1level($tid);
+		if(($lvl === FALSE) || ($lvl === "BARRED"))
+			continue;	# нет READ у роли — таблицы в данных нет, клиент получит пустоту молча (roles.md:236)
+		$masked = (isset($GLOBALS["GLOBAL_VARS"]["user"]) && ($GLOBALS["GLOBAL_VARS"]["user"] != "admin") && !empty($GLOBALS["GRANTS"]["mask"]));
+		$count = 0; $list = array();
+		$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up ORDER BY vals.id"
+			, "Snapshot: rows of $tid");
+		while($row = mysqli_fetch_array($data_set)){
+			if($masked && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
+				continue;	# запись вне масок роли не читается и по id (#1008, #5462)
+			$count++;
+			if($count > SNAPSHOT_ROW_LIMIT) continue;	# count полный, выдача ограничена потолком v1
+			$list[] = array("i" => (int)$row["id"], "u" => (int)$row["up"], "o" => (int)$row["val_ord"], "r" => array((string)$row["val"]));
+		}
+		$rows[$tid] = array("count" => $count, "rows" => $list);
+	}
+	$refsOut = array();
+	foreach($refOwners as $tid => $owners)
+	    $refsOut[$tid] = array_keys($owners);
+
+	# 3) menu: пункты меню роли — таблица 151, подчинены роли через up; суперпользователю —
+	# меню роли admin, явно выбранная роль (FR_RoleID) не перекрывается. Пункты отдаются все:
+	# фильтр offline делает клиент (как main.html).
+	Superuser_role_menu_request("MyRoleMenu");
+	$roleId = isset($_REQUEST["FR_RoleID"]) ? (int)$_REQUEST["FR_RoleID"]
+		: (isset($GLOBALS["GLOBAL_VARS"]["role_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["role_id"] : 0);
+	if($roleId > 0){
+		$items = array();
+		$data_set = Exec_sql("SELECT id, val, ord FROM $z WHERE t=".MENU." AND up=$roleId AND id!=t ORDER BY ord, id"
+			, "Snapshot: menu of role $roleId");
+		while($row = mysqli_fetch_array($data_set))
+			$items[(int)$row["id"]] = array("id" => (int)$row["id"], "name" => (string)$row["val"], "url" => "", "icon" => "", "params" => "");
+		if(count($items)){
+			$data_set = Exec_sql("SELECT up, t, val FROM $z WHERE up IN(".implode(",", array_keys($items)).") AND t IN(".MENU_URL.",".MENU_ICON.",".MENU_PARAMS.")"
+				, "Snapshot: menu values");
+			while($row = mysqli_fetch_array($data_set)){
+				$up = (int)$row["up"];
+				if(!isset($items[$up])) continue;
+				if((int)$row["t"] === MENU_URL) $items[$up]["url"] = (string)$row["val"];
+				elseif((int)$row["t"] === MENU_ICON) $items[$up]["icon"] = (string)$row["val"];
+				elseif((int)$row["t"] === MENU_PARAMS) $items[$up]["params"] = (string)$row["val"];
+			}
+			$menu = array_values($items);
+		}
+	}
+
+	return array("db" => (string)$db, "generated" => date("c")
+		, "meta" => $meta, "rows" => $rows, "refs" => $refsOut, "menu" => $menu);
 }
 # Колонка фильтра листинга таблицы по ключу F_/FR_/TO_ (issue #5238): id реквизита по имени или
 # id, id таблицы по её имени или id, U (родитель) и I (id записи). В запросе рабочего места есть и
@@ -18163,7 +18314,15 @@ if(Validate_Token())
     		else
     			api_dump("[".implode(",", $meta)."]", "metadata_all.json");
 		    break;
-		    
+
+		# gram-mobile#5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON. Сбор —
+		# Snapshot_build(): offline-таблицы схемы (#5815), их записи в рамках грантов и масок роли,
+		# цели ссылок и пункты меню роли. Таблица без READ или BARRED в данные не попадает молча
+		# (прецедент — docs/kb/roles.md:236, #5786), ответ не роняется.
+		case "snapshot":
+			api_dump(json_encode(Snapshot_build($z, $GLOBALS["GRANTS"]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "snapshot.json");
+			break;
+
     	case "exit":
             # #1043: выход сессии гасит только её; exit?all=1, а также выход по ключу API — все токены пользователя
             if(isset($_REQUEST["all"]) || !Session_drop($GLOBALS["GLOBAL_VARS"]["token"]))

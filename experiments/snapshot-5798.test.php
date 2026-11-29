@@ -1,0 +1,233 @@
+<?php
+namespace Test5798snap;   # свои mysqli-заглушки в неймспейсе — CI-php грузит ext mysqli, глобальные
+                          # mysqli_* рушатся Cannot redeclare (см. PR #5482)
+# crm#5798 gram-mobile: GET /{db}/snapshot — offline-снапшот роли. Настоящая Snapshot_build ядра
+# берётся как есть; SQL подменён таблицей в памяти (Exec_sql/mysqli_fetch_array в неймспейсе),
+# права — настоящим Grant_1level ядра, маски строк — заглушкой Rec_masks_denial: здесь проверяется
+# проводка масок снапшотом, сам канонический механизм масок (Construct_WHERE) покрыт своими тестами.
+#   1) meta собирает только offline-таблицы (#5815: флаг offline в self-descriptor таблицы),
+#      ссылочная колонка несёт цель; цель ссылки — в refs и в rows (справочники читаются целиком);
+#   2) не-offline таблица отсутствует и в meta, и в rows;
+#   3) BARRED/не выданная роли таблица исключена из rows молча, ответ не роняется (roles.md:236);
+#      в meta остаётся — как metadata (#5786); admin читает и её;
+#   4) generated есть; count = числу строк снапшота; строка вне маски роли скрыта и из count,
+#      и из rows;
+#   5) db в ответе = имя базы; пункты меню роли — name/url/icon/params (151/153/391/158);
+#      суперпользователь (user_id=0) получает меню роли admin (#5173).
+#
+# Запуск: php experiments/snapshot-5798.test.php (в гейте — через одноимённый .test.js)
+
+$failures = 0;
+function expect($cond, $name){
+    global $failures;
+    if($cond){ echo "PASS: $name\n"; } else { echo "FAIL: $name\n"; $failures++; }
+}
+function t9n($v){ return preg_match('/^\[RU\](.*?)\[EN\]/s', $v, $m) ? $m[1] : $v; }
+function trace($m){}
+class Died extends \Exception {}
+function my_die($msg, $code = ""){ throw new Died("$code|$msg"); }
+define(__NAMESPACE__."\\ADMINROLE", 145);
+defined("MYSQLI_ASSOC") || define("MYSQLI_ASSOC", 1);
+
+# --- база в памяти: id => [up, t, ord, val] ------------------------------------------------
+# t у up=0-объектов — как в ядре: таблица и термин несут базовый тип (≤17), тип ссылки несёт
+# id таблицы-цели (>17) — «Reference: the type is not a base type» (case "metadata").
+$GLOBALS["DB"] = array(
+    # термины (типы реквизитов)
+    2002 => array(0, 13, 0, "Сумма"),
+    # таблицы
+    1001 => array(0, 8, 0, "Заявки"),      # offline
+    1002 => array(0, 8, 0, "Комментарии"), # не offline
+    1003 => array(0, 3, 0, "Поставщики"),  # справочник — цель ссылки
+    1004 => array(0, 8, 0, "Секретное"),   # offline, но BARRED у роли
+    5021 => array(0, 1003, 0, "Поставщик"),   # тип ссылки на 1003
+    153  => array(0, 13, 0, "Адрес"), 158 => array(0, 13, 0, "Параметры"), 391 => array(0, 13, 0, "Иконка"),
+    # self-descriptors (up=id, t=id, ord=0) — флаг offline живёт здесь (#5815)
+    5001 => array(1001, 1001, 0, '{"offline":true}'),
+    5002 => array(1002, 1002, 0, ""),
+    5003 => array(1003, 1003, 0, ""),
+    5004 => array(1004, 1004, 0, '{"offline":true}'),
+    # колонки
+    5011 => array(1001, 5021, 1, "Контрагент"), 5012 => array(1001, 2002, 2, "Сумма"),
+    5022 => array(1002, 2002, 1, "Текст"), 5031 => array(1003, 2002, 1, "ИНН"),
+    5041 => array(1004, 2002, 1, "Гриф"),
+    # записи
+    7001 => array(1, 1001, 0, "З-2026-0101"), 7002 => array(1, 1001, 0, "З-2026-0102"),
+    7100 => array(7001, 1001, 1, "строка заявки"),   # подчинённая запись
+    8001 => array(1, 1003, 0, "ООО Альфа"), 8002 => array(1, 1003, 0, "ООО Бета"),
+    9001 => array(1, 1002, 0, "К1"),
+    9500 => array(1, 1004, 0, "секрет"),
+    # роль и её меню (151/153/391/158 — docs/kb/roles.md:24)
+    6000 => array(1, 42, 0, "Менеджер"),
+    6010 => array(6000, 151, 1, "Заявки"), 6011 => array(6000, 151, 2, "Отчёт"),
+    6013 => array(6010, 153, 0, "object/1001"), 6014 => array(6010, 391, 0, "cart"),
+    6015 => array(6011, 153, 0, "report/1"), 6016 => array(6011, 158, 0, "FR_X=1"),
+);
+
+class FakeResult {
+    public $rows; public $i = 0;
+    function __construct($r){ $this->rows = array_values($r); }
+    function fetch_all($mode = MYSQLI_ASSOC){ return $this->rows; }
+}
+function mysqli_fetch_array($res){
+    if(!($res instanceof FakeResult)) return FALSE;
+    return isset($res->rows[$res->i]) ? $res->rows[$res->i++] : FALSE;
+}
+function db_rows($pred){
+    $out = array();
+    foreach($GLOBALS["DB"] as $id => $r)
+        if($pred($id, $r)) $out[] = array("id" => (string)$id, "up" => (string)$r[0], "t" => (string)$r[1], "ord" => (string)$r[2], "val" => $r[3]);
+    usort($out, function($a, $b){ return array((int)$a["id"], (int)$a["ord"]) <=> array((int)$b["id"], (int)$b["ord"]); });
+    return $out;
+}
+function Exec_sql($sql, $msg){
+    if($msg === "Snapshot: tables and reqs"){   # тот же сбор, что у metadata: одна строка на (obj × req),
+        $out = array();                         # NULL-строка req_* — только у obj без реквизитов (настоящий LEFT JOIN)
+        foreach(db_rows(function($id, $r){ return $r[0] === 0 && $id != $r[1] && $r[1] != 0; }) as $obj){
+            $reqs = db_rows(function($id, $r) use ($obj){ return $r[0] == $obj["id"]; });
+            if(!count($reqs))
+                $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
+                    , "req_t" => NULL, "ref_id" => NULL, "ref" => NULL, "attrs" => NULL, "ord" => NULL
+                    , "base_typ" => NULL, "req_val" => NULL, "arr_id" => NULL);
+            foreach($reqs as $req){
+                $typ = isset($GLOBALS["DB"][(int)$req["t"]]) ? $GLOBALS["DB"][(int)$req["t"]] : NULL;   # typs join
+                $ref = ($typ !== NULL && isset($GLOBALS["DB"][(int)$typ[1]])
+                        && $GLOBALS["DB"][(int)$typ[1]][1] != $typ[1]) ? (int)$typ[1] : NULL;           # refs join: refs.id=typs.t, refs.t!=refs.id
+                $baseTyp = $ref !== NULL ? (string)$GLOBALS["DB"][$ref][1] : ($typ !== NULL ? (string)$typ[1] : NULL);
+                $refVal = $ref !== NULL ? $GLOBALS["DB"][$ref][3] : ($typ !== NULL ? $typ[3] : "");
+                $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
+                    , "req_t" => (string)$req["id"], "ref_id" => $req["t"], "ref" => $ref !== NULL ? (string)$ref : NULL
+                    , "attrs" => $req["val"], "ord" => $req["ord"], "base_typ" => $baseTyp, "req_val" => $refVal, "arr_id" => NULL);
+            }
+        }
+        return new FakeResult($out);
+    }
+    if(strpos($msg, "Snapshot: rows of ") === 0){
+        $tid = (int)substr($msg, strlen("Snapshot: rows of "));
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($tid){ return $r[1] == $tid && $r[1] != $r[0] && $r[0] != 0; }) as $row)
+            $out[] = array("id" => $row["id"], "t" => $row["t"], "val" => $row["val"], "up" => $row["up"], "val_ord" => $row["ord"]);
+        return new FakeResult($out);
+    }
+    if($msg === "Check grants to parent of this as ref"){   # таблицы, на которые ссылается колонка разрешённой таблицы
+        preg_match('/ref\.t=(\d+)/', $sql, $m);
+        $up = array();
+        foreach($GLOBALS["DB"] as $id => $r)   # типы ссылок на эту таблицу
+            if($r[0] === 0 && $r[1] == $m[1] && $id != $r[1])
+                foreach($GLOBALS["DB"] as $id2 => $r2)   # колонки этого типа
+                    if($r2[0] != 0 && $r2[1] == $id && !isset($up[$r2[0]]))
+                        $up[$r2[0]] = array("up" => $r2[0]);
+        return new FakeResult(array_values($up));
+    }
+    if(strpos($msg, "Snapshot: menu of role ") === 0){
+        preg_match('/up=(\d+)/', $sql, $m);
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($m){ return $r[1] == 151 && $r[0] == $m[1]; }) as $row)
+            $out[] = array("id" => $row["id"], "val" => $row["val"], "ord" => $row["ord"]);
+        return new FakeResult($out);
+    }
+    if($msg === "Snapshot: menu values"){
+        preg_match('/up IN\(([^)]+)\)/', $sql, $m);
+        $ids = array_map('intval', explode(",", $m[1]));
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($ids){ return in_array($r[0], $ids); }) as $row)
+            $out[] = array("up" => $row["up"], "t" => $row["t"], "val" => $row["val"]);
+        return new FakeResult($out);
+    }
+    throw new \Exception("неожиданный запрос: $msg");
+}
+function Rec_masks_denial($id, $fields = NULL, $typ = 0, $write = TRUE){
+    return in_array((int)$id, $GLOBALS["MASK_DENIED"]) ? "вне маски роли" : "";
+}
+
+# --- функции ядра как есть -----------------------------------------------------------------
+function core_function($src, $name){
+    $tokens = token_get_all($src);
+    for($i = 0, $n = count($tokens); $i < $n; $i++){
+        if(!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) continue;
+        $j = $i + 1;
+        while(is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) $j++;
+        if(!is_array($tokens[$j]) || $tokens[$j][1] !== $name) continue;
+        $code = ""; $depth = 0;
+        for($k = $i; $k < $n; $k++){
+            $t = $tokens[$k];
+            $code .= is_array($t) ? $t[1] : $t;
+            if($t === "{" || (is_array($t) && in_array($t[0], array(T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES)))) $depth++;
+            elseif($t === "}" && --$depth === 0) return $code;
+        }
+    }
+    fwrite(STDERR, "В ядре нет функции $name — мерка потеряла предмет\n");
+    exit(1);
+}
+$path = isset($argv[1]) ? $argv[1] : __DIR__."/../index.php";
+$core = file_get_contents($path);
+$code = "";
+foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request") as $fn)
+    $code .= core_function($core, $fn);
+eval("namespace Test5798snap;\n".$code);
+# Диспетчеризация: кейс "snapshot" обязан стоять в switch ядра — в #5818 он однажды исчез
+# между проверкой и коммитом, и тест этого не заметил. Поведенчески кейс без живой базы
+# не проверить — точечная текстовая стража, законное исключение (TEXT-ASSERT-OK в PR).
+expect(strpos($core, 'case "snapshot":') !== FALSE, "диспетчеризация: кейс snapshot в switch ядра");
+require_once __DIR__."/../include/field_attrs.php";
+$GLOBALS["z"] = "db5798snap";
+
+function run_snapshot($user, $grants, $role_id = 6000){
+    $GLOBALS["GLOBAL_VARS"] = array("user" => $user, "user_id" => ($user === "admin") ? 0 : 4263, "role_id" => $role_id);
+    $GLOBALS["GRANTS"] = $grants;
+    $_REQUEST = array();
+    return json_decode(json_encode(Snapshot_build("db5798snap", $grants)), true);   # как на проводе: строковые ключи
+}
+
+$GLOBALS["MASK_DENIED"] = array();
+$reader = array(1001 => "READ");   # «Поставщики» 1003 — READ по ссылке из «Заявок» (Grant_1level)
+
+# 1+5. offline-таблицы, ссылка, db/generated
+$r = run_snapshot("ivan", $reader);
+expect($r["db"] === "db5798snap", "db в ответе = имя базы");
+expect(isset($r["generated"]) && strtotime($r["generated"]) !== FALSE, "generated — дата в формате date(c)");
+expect(isset($r["meta"]["1001"]) && $r["meta"]["1001"]["field_attrs"]["offline"] === TRUE, "meta: offline-таблица «Заявки» с флагом");
+expect($r["meta"]["1001"]["granted"] === "READ", "meta: уровень гранта роли, как в metadata");
+expect($r["meta"]["1001"]["reqs"][0]["orig"] === 1003 && $r["meta"]["1001"]["reqs"][0]["ref"] === 1003, "meta: ссылочная колонка несёт цель");
+expect($r["meta"]["1001"]["reqs"][1]["id"] === 5012 && $r["meta"]["1001"]["reqs"][1]["type"] === "13", "meta: обычная колонка — id колонки, базовый тип в type");
+expect($r["refs"] === array("1003" => array(1001)), "refs: цель ссылки «Заявки→Поставщик» отдельным ключом");
+expect(isset($r["rows"]["1003"]) && $r["rows"]["1003"]["count"] === 2, "rows: справочник-цель читается целиком");
+
+# 2. не-offline — нигде
+expect(!isset($r["meta"]["1002"]) && !isset($r["rows"]["1002"]), "не-offline таблица отсутствует в meta и rows");
+expect(!isset($r["meta"]["1003"]), "справочник без флага не попадает в meta");
+expect(!isset($r["meta"]["153"]) && !isset($r["meta"]["391"]), "типы реквизитов меню не попадают в meta");
+
+# 4. count/generated и состав строк
+expect($r["rows"]["1001"]["count"] === 3 && count($r["rows"]["1001"]["rows"]) === 3, "count соответствует числу строк снапшота");
+$ids = array_map(function($x){ return $x["i"]; }, $r["rows"]["1001"]["rows"]);
+expect($ids === array(7001, 7002, 7100), "подчинённые строки тоже в снапшоте");
+expect($r["rows"]["1001"]["rows"][0] === array("i" => 7001, "u" => 1, "o" => 0, "r" => array("З-2026-0101")), "строка — i/u/o/r[0], главное значение без формата");
+
+# 3. BARRED и без гранта — молча из rows, в meta остаются (roles.md:236, #5786)
+$r = run_snapshot("ivan", array(1001 => "READ", 1004 => "BARRED"));
+expect(isset($r["meta"]["1004"]) && $r["meta"]["1004"]["granted"] === "BARRED", "BARRED-таблица видна в meta, как в metadata");
+expect(!isset($r["rows"]["1004"]), "BARRED-таблица исключена из rows молча");
+expect($r["rows"]["1001"]["count"] === 3, "ответ не роняется, остальные offline-таблицы собраны");
+$r = run_snapshot("ivan", $reader);
+expect(!isset($r["rows"]["1004"]), "таблица без гранта роли — тоже молча из rows");
+$r = run_snapshot("admin", array());
+expect(isset($r["rows"]["1004"]) && $r["rows"]["1004"]["count"] === 1, "admin читает BARRED-таблицу целиком");
+
+# 4б. маска строки: скрытая строка уходит и из rows, и из count
+$GLOBALS["MASK_DENIED"] = array(7002);
+$r = run_snapshot("ivan", array(1001 => "READ", "mask" => array(5012 => array("@0" => "READ"))));
+expect($r["rows"]["1001"]["count"] === 2, "строка вне маски роли не в count");
+$ids = array_map(function($x){ return $x["i"]; }, $r["rows"]["1001"]["rows"]);
+expect($ids === array(7001, 7100), "строка вне маски роли не в rows");
+
+# menu роли и суперпользователь (#5173)
+$r = run_snapshot("ivan", $reader);
+expect(count($r["menu"]) === 2, "menu: пункты меню роли собраны");
+expect($r["menu"][0] === array("id" => 6010, "name" => "Заявки", "url" => "object/1001", "icon" => "cart", "params" => ""), "menu: name/url/icon/params по ключам");
+expect($r["menu"][1]["name"] === "Отчёт" && $r["menu"][1]["url"] === "report/1" && $r["menu"][1]["params"] === "FR_X=1", "menu: второй пункт со своими значениями");
+$r = run_snapshot("admin", array(), 0);
+expect($r["menu"] === array(), "суперпользователь: меню роли admin (FR_RoleID=ADMINROLE)");
+
+echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
+exit($failures ? 1 : 0);
