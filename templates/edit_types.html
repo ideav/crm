@@ -261,7 +261,7 @@ function showHideSimple(){
     $('.show-simple').toggle(showHideDelay);
 }
 var t={},r={};
-<!-- Begin:&Edit_Typs -->if(t[{ID}]===undefined) t[{ID}]={t:{T},r:"{REF_VAL}",u:{UNIQ},v:"{VAL}"};
+<!-- Begin:&Edit_Typs -->if(t[{ID}]===undefined) t[{ID}]={t:{T},r:"{REF_VAL}",u:{UNIQ},v:"{VAL}",x:"{ATTRS_TBL}"};
 if(0{ORD}){if(r[{ID}]===undefined) r[{ID}]={};r[{ID}]["{ORD}"]={ i:"{REQ_ID}",t:"{REQ_T}",a:"{ATTRS}",r:"{REFT}"};}
 <!-- End:&Edit_Typs -->
 //console.log(t);
@@ -308,7 +308,8 @@ function toggleMenu(i){
 					if(k!=0)
 						menu+='<option value="'+k+'" id="'+i+'_'+k+'">'+bt[k]+'</option>';
 				menu+='</select>';
-				menu+='<table width="100%" style="margin-top: 8px;"><tr><td><div class="dubspace"></div><label title="'+'Невозможно добавить одинаковые независимые объекты'+'"><input type="checkbox" name="unique" value="1" '+(t[i].u ? "CHECKED":"")+' /><div class="space"></div>'+'Уникальный'+'</div></label></td>';
+				menu+='<table width="100%" style="margin-top: 8px;"><tr><td><div class="dubspace"></div><label title="'+'Невозможно добавить одинаковые независимые объекты'+'"><input type="checkbox" name="unique" value="1" '+(t[i].u ? "CHECKED":"")+' /><div class="space"></div>'+'Уникальный'+'</div></label>'
+				    +'<label title="'+'Таблица выгружается мобильным приложением и доступна без сети'+'"><input type="checkbox" '+(tableOffline(i)?"CHECKED":"")+' onchange="toggleOffline('+i+');" /><div class="space"></div>'+'Offline-таблица (доступна без сети в мобильном)'+'</label></td>';
 				menu+='<td align="right"><input type="submit" name="savebtn" class="btn btn-primary btn-sm" value="'+'Сохранить'+'" />&nbsp;&nbsp;&nbsp;<A class="btn btn-outline-secondary btn-sm" onclick="toggleMenu('+i+');">'+'Отменить'+'</a></td></tr></table></FORM>';
 				if(diclink=="")
     				diclink+='<a onclick="post(\'_d_ref/'+i+'\')" title="'+'Создать ссылку на эту таблицу (использовать её как справочник)'
@@ -402,6 +403,19 @@ function setMulti(i){
 }
 function setKey(i){
     myApi('POST','_d_key/'+i+'?JSON','d');
+}
+// gram-mobile#5798: флаг offline таблицы — из attrs self-descriptor (x), переключение — _d_offline (#5815)
+function tableOffline(i){
+    var raw=(t[i].x||'').trim();
+    if(raw.charAt(0)!=='{') return false;
+    try{
+        var json=JSON.parse(raw.replace(/\\"/g,'"'));
+        return !!(json&&json.offline);
+    }
+    catch(e){ return false; }
+}
+function toggleOffline(i){
+    myApi('POST','_d_offline/'+i+'?JSON','d');
 }
 function editDef(i,u){
     byId('a'+i).classList.add('hidden');
@@ -713,7 +727,7 @@ function myApi(m,u,b,vars,index){ // Параметры: метод, адрес,
                     arr=json.edit_types;
                     for(i in arr.id){
                         if(t[arr.id[i]]===undefined)
-                            t[arr.id[i]]={t:arr.t[i],r:arr.ref_val[i],u:arr.uniq[i],v:arr.val[i]};
+                            t[arr.id[i]]={t:arr.t[i],r:arr.ref_val[i],u:arr.uniq[i],v:arr.val[i],x:arr.attrs_tbl[i]};
                         if(arr.ord[i]!=''){
                             if(r[arr.id[i]]===undefined)
                                 r[arr.id[i]]={};

@@ -7921,10 +7921,14 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 
 		case "&edit_typs":
 #			Check_Types_Grant(FALSE);
+			# gram-mobile#5798: attrs таблицы (self-descriptor up=id,t=id,ord=0) — из него UI читает
+			# флаг offline (#5815). Self-descriptor 1:1 к таблице (как его заводит и ищет _d_offline).
 			$data_set = Exec_sql("SELECT typs.id, typs.t, refs.id ref_val, typs.ord uniq
 							, CASE WHEN refs.id!=refs.t THEN refs.val ELSE typs.val END val
+							, typs_sd.val attrs_tbl
 							, reqs.id req_id, reqs.t req_t, reqs.ord, reqs.val attrs, ref_typs.t reft
 						FROM $z typs LEFT JOIN $z refs ON refs.id=typs.t AND refs.id!=refs.t
+							LEFT JOIN $z typs_sd ON typs_sd.up=typs.id AND typs_sd.t=typs.id AND typs_sd.ord=0
 							LEFT JOIN $z reqs ON reqs.up=typs.id AND reqs.t!=reqs.up
 							LEFT JOIN $z req_typs ON req_typs.id=reqs.t AND req_typs.id!=req_typs.t
 							LEFT JOIN $z ref_typs ON ref_typs.id=req_typs.t AND ref_typs.id!=ref_typs.t
