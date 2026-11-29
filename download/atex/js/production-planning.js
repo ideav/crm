@@ -34,7 +34,7 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -48,8 +48,14 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var aliasOf = C.aliasOf;
+    var matchesName = C.matchesName;
+    var tableByName = C.tableByName;
+    var formatDateTimeMinute = C.formatDateTimeMinute;
+    var el = C.el;   // DOM-контроллер — 20-controller.js
 
     // #4665: подбор ТИПОРАЗМЕРА упаковки (короб и норма укладки) — общий модуль
     // download/atex/js/packaging-size.js. В браузере он подключён шаблоном
@@ -454,38 +460,8 @@
         return (stopMaterialIds || []).some(function(id) { return String(id).trim() === mid; });
     }
 
-    // alias таблицы/реквизита: берём из готового поля `alias`, иначе разбираем
-    // `attrs` (JSON со свойством alias). Часть новых таблиц atex называется через
-    // alias, а в `val` хранит техническое/главное значение (#3159, #3189).
-    function aliasOf(entry) {
-        if (!entry) return '';
-        if (entry.alias != null && entry.alias !== '') return String(entry.alias);
-        if (entry.attrs) {
-            try {
-                var attrs = typeof entry.attrs === 'string' ? JSON.parse(entry.attrs) : entry.attrs;
-                if (attrs && attrs.alias != null) return String(attrs.alias);
-            } catch (e) { /* attrs не JSON — alias нет */ }
-        }
-        return '';
-    }
-
-    // Совпадение метасущности с именем по `val` или `alias`.
-    function matchesName(entry, name) {
-        if (!entry) return false;
-        var target = String(name == null ? '' : name).trim().toLowerCase();
-        if (target === '') return false;
-        if (String(entry.val == null ? '' : entry.val).trim().toLowerCase() === target) return true;
-        return aliasOf(entry).trim().toLowerCase() === target;
-    }
-
-    // Таблица из массива метаданных по имени (val/alias); нет → null.
-    function tableByName(list, name) {
-        var arr = Array.isArray(list) ? list : (list == null ? [] : [list]);
-        for (var i = 0; i < arr.length; i++) {
-            if (matchesName(arr[i], name)) return arr[i];
-        }
-        return null;
-    }
+    // Поиск по имени (aliasOf/matchesName/tableByName) — из atex-common.js: часть таблиц
+    // atex называется через alias, а в `val` хранит техническое значение (#3159, #3189).
 
     // Значение реквизита из метаданных по имени (val/alias) → его числовой id.
     function reqByName(meta, name) {
@@ -3447,12 +3423,6 @@
         if (isNaN(d.getTime())) return false;
         var year = d.getFullYear();
         return year >= 2001 && year <= 2100;
-    }
-
-    function formatDateTimeMinute(date) {
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' + date.getFullYear() +
-            ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
     }
 
     function refSearchHelper() {
@@ -15532,22 +15502,6 @@
 
     // ─────────────────────────── Браузерный слой ───────────────────────────
     // Ниже — DOM-контроллер. Требует window/document/fetch; в Node не выполняется.
-
-    function el(tag, attrs, children) {
-        var node = document.createElement(tag);
-        if (attrs) Object.keys(attrs).forEach(function(k) {
-            if (k === 'class') node.className = attrs[k];
-            else if (k === 'text') node.textContent = attrs[k];
-            else if (k === 'html') node.innerHTML = attrs[k];
-            else if (k === 'dataset') Object.keys(attrs[k]).forEach(function(d) { node.dataset[d] = attrs[k][d]; });
-            else node.setAttribute(k, attrs[k]);
-        });
-        (children || []).forEach(function(c) {
-            if (c == null) return;
-            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-        });
-        return node;
-    }
 
     function AtexProductionPlanning(root) {
         this.root = root;
