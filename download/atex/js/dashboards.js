@@ -22,7 +22,7 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -36,8 +36,10 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var el = C.el;
 
 
     // Метка для записей без значения в группирующем поле.
@@ -417,21 +419,6 @@
 
     // ─────────────────────────── Браузерный слой ───────────────────────────
     // Ниже — DOM-контроллер. Требует window/document/fetch; в Node не выполняется.
-
-    function el(tag, attrs, children) {
-        var node = document.createElement(tag);
-        if (attrs) Object.keys(attrs).forEach(function(k) {
-            if (k === 'class') node.className = attrs[k];
-            else if (k === 'text') node.textContent = attrs[k];
-            else if (k === 'html') node.innerHTML = attrs[k];
-            else node.setAttribute(k, attrs[k]);
-        });
-        (children || []).forEach(function(c) {
-            if (c == null) return;
-            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-        });
-        return node;
-    }
 
     // Форматирование чисел для показа: целые без дробной части, иначе до 2 знаков,
     // с разделением тысяч пробелом.

@@ -19,6 +19,8 @@ var Wh = (function() {
     var sb = { window: { document: doc }, document: doc, console: console, URLSearchParams: URLSearchParams,
                URL: URL, Date: Date, setTimeout: setTimeout, clearTimeout: clearTimeout };
     sb.window.window = sb.window;
+    // Общий модуль atex (#5800) — в ту же песочницу и раньше рабочего места, как в шаблоне.
+    vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-common.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), sb, { filename: file });
     return sb.window.AtexWarehouseTesting;
 })();

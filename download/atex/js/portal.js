@@ -21,6 +21,12 @@
 (function(window, document) {
     'use strict';
 
+    var C = window.AtexCommon;
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var trimValue = C.trimValue;
+    var escapeHtml = C.escapeHtml;
+    var fetchJson = C.fetchJson;
+
     var TABLE = { order: 'Заказ', position: ['Заказанное количество', 'Позиция заказа'], client: 'Клиент' };
     var LIST_LIMIT = 5000;
 
@@ -76,19 +82,6 @@
     // ------------------------------------------------------------------
     // Чистые утилиты (выносятся в AtexPortalTesting для модульных тестов).
     // ------------------------------------------------------------------
-
-    function trimValue(value) {
-        return String(value == null ? '' : value).trim();
-    }
-
-    function escapeHtml(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
 
     function normalizeFieldName(value) {
         return String(value || '')
@@ -295,28 +288,6 @@
 
     function getApiBase() {
         return state.db || window.db || '';
-    }
-
-    function fetchJson(url, options) {
-        return fetch(url, options || { credentials: 'same-origin' }).then(function(response) {
-            return response.text().then(function(text) {
-                var data = null;
-                if (text) {
-                    try {
-                        data = JSON.parse(text);
-                    } catch (err) {
-                        throw new Error('Сервер вернул ответ не в формате JSON');
-                    }
-                }
-                if (!response.ok) {
-                    throw new Error('HTTP ' + response.status);
-                }
-                if (data && typeof data === 'object' && (data.error || data.err)) {
-                    throw new Error(String(data.error || data.err));
-                }
-                return data;
-            });
-        });
     }
 
     function loadAllMetadata() {

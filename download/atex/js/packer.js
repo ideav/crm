@@ -81,10 +81,10 @@
     'use strict';
     var api;
     if (typeof module === 'object' && module.exports) {
-        api = factory(require('./packaging-size.js'));
+        api = factory(require('./packaging-size.js'), require('./atex-common.js'));
         module.exports = api;
     } else {
-        api = factory(root.AtexPackagingSize);
+        api = factory(root.AtexPackagingSize, root.AtexCommon);
     }
     if (typeof window !== 'undefined') {
         window.AtexPacker = api;
@@ -96,8 +96,16 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(PackagingSize) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(PackagingSize, C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var el = C.el;
+    var toNumber = C.toNumber;
+    var pad2 = C.pad2;
+    var str = C.str;
+    var aliasOf = C.aliasOf;
+    var matchesName = C.matchesName;
+    var tableByName = C.tableByName;
 
     // #4665: справочник «Типоразмер» — сколько роликов и в какой короб укладывать.
     var packing = (PackagingSize && PackagingSize.core) || null;
@@ -162,18 +170,6 @@
     // места из localStorage больше нет.
 
     // ───────────────────────── Чистое ядро ─────────────────────────
-
-    // Терпимый разбор числа: принимает запятую как десятичный разделитель,
-    // отбрасывает пробелы; «пусто»/мусор → 0.
-    function toNumber(value) {
-        if (typeof value === 'number') return isFinite(value) ? value : 0;
-        var text = String(value == null ? '' : value).replace(/\s+/g, '').replace(',', '.');
-        var n = parseFloat(text);
-        return isFinite(n) ? n : 0;
-    }
-
-    function str(value) { return value == null ? '' : String(value); }
-    function pad2(n) { var s = String(n); return s.length < 2 ? '0' + s : s; }
 
     // Значение поля строки отчёта: JSON_KV отдаёт либо строку, либо {val,id}.
     function kvVal(v) {
@@ -948,34 +944,6 @@
 
     // ── Поиск сущностей метаданных по имени (val/alias) ──
 
-    function aliasOf(entry) {
-        if (!entry) return '';
-        if (entry.alias != null && entry.alias !== '') return String(entry.alias);
-        if (entry.attrs) {
-            try {
-                var a = JSON.parse(entry.attrs);
-                if (a && a.alias != null) return String(a.alias);
-            } catch (e) { /* attrs не JSON */ }
-        }
-        return '';
-    }
-    function matchesName(entry, name) {
-        if (!entry) return false;
-        var target = str(name).trim().toLowerCase();
-        if (!target) return false;
-        if (str(entry.val).trim().toLowerCase() === target) return true;
-        return aliasOf(entry).trim().toLowerCase() === target;
-    }
-    function tableByName(list, name) {
-        var arr = Array.isArray(list) ? list : (list == null ? [] : [list]);
-        var names = Array.isArray(name) ? name : [name];
-        for (var i = 0; i < arr.length; i++) {
-            for (var j = 0; j < names.length; j++) {
-                if (matchesName(arr[i], names[j])) return arr[i];
-            }
-        }
-        return null;
-    }
     function reqIdByName(meta, name) {
         var found = (meta && meta.reqs || []).filter(function(r) { return matchesName(r, name); })[0];
         return found ? String(found.id) : null;
@@ -1093,21 +1061,6 @@
 
     // ─────────────────────────── Браузерный слой ───────────────────────────
     // Ниже — DOM-контроллер. Требует window/document/fetch; в Node не выполняется.
-
-    function el(tag, attrs, children) {
-        var node = document.createElement(tag);
-        if (attrs) Object.keys(attrs).forEach(function(k) {
-            if (k === 'class') node.className = attrs[k];
-            else if (k === 'text') node.textContent = attrs[k];
-            else if (k === 'dataset') Object.keys(attrs[k]).forEach(function(d) { node.dataset[d] = attrs[k][d]; });
-            else node.setAttribute(k, attrs[k]);
-        });
-        (children || []).forEach(function(c) {
-            if (c == null) return;
-            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-        });
-        return node;
-    }
 
     // #4799/#4930: плашка «Артикул» хвостом строки описания. #5022: у каждой строки —
     // артикулы ЕЁ позиций (уникальные непустые), а не общий список у последней

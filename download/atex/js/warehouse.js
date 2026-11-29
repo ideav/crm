@@ -27,6 +27,14 @@
 (function(window, document) {
     'use strict';
 
+    var C = window.AtexCommon;
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var trimValue = C.trimValue;
+    var escapeHtml = C.escapeHtml;
+    var getXsrf = C.getXsrf;
+    var fetchJson = C.fetchJson;
+    var postForm = C.postForm;
+
     // #3504: «cutting» — массив синонимов имени таблицы (новое имя + старое запасным).
     var TABLE = { batch: 'Партия ГП', provision: 'Обеспечение', cutting: ['Задание в производство', 'Производственная резка'] };
     var LIST_LIMIT = 5000;
@@ -101,19 +109,6 @@
     // ------------------------------------------------------------------
     // Чистые утилиты (выносятся в AtexWarehouseTesting для модульных тестов).
     // ------------------------------------------------------------------
-
-    function trimValue(value) {
-        return String(value == null ? '' : value).trim();
-    }
-
-    function escapeHtml(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
 
     function normalizeFieldName(value) {
         return String(value || '')
@@ -426,43 +421,6 @@
 
     function getApiBase() {
         return state.db || window.db || '';
-    }
-
-    function getXsrf() {
-        return typeof window.xsrf !== 'undefined' && window.xsrf
-            ? window.xsrf
-            : (typeof xsrf !== 'undefined' ? xsrf : '');
-    }
-
-    function fetchJson(url, options) {
-        return fetch(url, options || { credentials: 'same-origin' }).then(function(response) {
-            return response.text().then(function(text) {
-                var data = null;
-                if (text) {
-                    try {
-                        data = JSON.parse(text);
-                    } catch (err) {
-                        throw new Error('Сервер вернул ответ не в формате JSON');
-                    }
-                }
-                if (!response.ok) {
-                    throw new Error('HTTP ' + response.status);
-                }
-                if (data && typeof data === 'object' && (data.error || data.err)) {
-                    throw new Error(String(data.error || data.err));
-                }
-                return data;
-            });
-        });
-    }
-
-    function postForm(url, body) {
-        return fetchJson(url, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body
-        });
     }
 
     function loadAllMetadata() {

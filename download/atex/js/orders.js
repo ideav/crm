@@ -15,6 +15,14 @@
 (function(window, document) {
     'use strict';
 
+    var C = window.AtexCommon;
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var trimValue = C.trimValue;
+    var escapeHtml = C.escapeHtml;
+    var getXsrf = C.getXsrf;
+    var fetchJson = C.fetchJson;
+    var postForm = C.postForm;
+
     var TABLE = { order: 'Заказ', position: ['Заказанное количество', 'Позиция заказа'] };
     var REF_OPTIONS_LIMIT = 500;
     var REF_SEARCH_LIMIT = 50;
@@ -91,21 +99,8 @@
     // Чистые утилиты (выносятся в AtexOrdersTesting для модульных тестов).
     // ------------------------------------------------------------------
 
-    function trimValue(value) {
-        return String(value == null ? '' : value).trim();
-    }
-
     function normalizeSearchText(value) {
         return trimValue(value).toLowerCase().replace(/ё/g, 'е');
-    }
-
-    function escapeHtml(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
     }
 
     function normalizeFieldName(value) {
@@ -641,43 +636,6 @@
 
     function getApiBase() {
         return state.db || window.db || '';
-    }
-
-    function getXsrf() {
-        return typeof window.xsrf !== 'undefined' && window.xsrf
-            ? window.xsrf
-            : (typeof xsrf !== 'undefined' ? xsrf : '');
-    }
-
-    function fetchJson(url, options) {
-        return fetch(url, options || { credentials: 'same-origin' }).then(function(response) {
-            return response.text().then(function(text) {
-                var data = null;
-                if (text) {
-                    try {
-                        data = JSON.parse(text);
-                    } catch (err) {
-                        throw new Error('Сервер вернул ответ не в формате JSON');
-                    }
-                }
-                if (!response.ok) {
-                    throw new Error('HTTP ' + response.status);
-                }
-                if (data && typeof data === 'object' && (data.error || data.err)) {
-                    throw new Error(String(data.error || data.err));
-                }
-                return data;
-            });
-        });
-    }
-
-    function postForm(url, body) {
-        return fetchJson(url, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body
-        });
     }
 
     function loadAllMetadata() {

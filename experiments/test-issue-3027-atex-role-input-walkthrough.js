@@ -98,6 +98,8 @@ const ordersSandbox = {
 };
 ordersSandbox.window.window = ordersSandbox.window;
 ordersSandbox.window.document = ordersSandbox.document;
+// Общий модуль atex (#5800) — в ту же песочницу и раньше рабочего места, как в шаблоне.
+vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-common.js'), 'utf8'), ordersSandbox);
 vm.runInNewContext(ordersSource, ordersSandbox, { filename: 'download/atex/js/orders.js' });
 
 const orderHelpers = ordersSandbox.window.AtexOrdersTesting;
