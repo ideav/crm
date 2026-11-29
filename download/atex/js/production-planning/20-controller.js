@@ -439,6 +439,17 @@
         // #3599: дата плана диапазоном [date; dateTo] — фильтр отображения очереди; date
         // («С») остаётся базой генерации/планирования. По умолчанию оба = сегодня (один день).
         this.filter = { slitter: '', status: '', date: todayISO(), dateTo: todayISO(), query: '' };  // query — быстрый поиск (#3411)
+        // #5800: «сегодня» выше посчитано до первого ответа сервера — по часам устройства. Когда
+        // часы сервера известны, нетронутый фильтр переводится на серверное «сегодня».
+        (function(self, initialDay) {
+            C.onServerClock(function() {
+                var t = todayISO();
+                if (t === initialDay || self.filter.date !== initialDay || self.filter.dateTo !== initialDay) return;
+                self.filter.date = t;
+                self.filter.dateTo = t;
+                if (self.root && self.formEl) self.render();
+            });
+        })(this, this.filter.date);
         this.selectedCutId = null; // выбранная резка для привязки обеспечения
         this.stripEditCutId = null; // резка с открытым инлайн-редактором полос (одна за раз)
         this.lastCutMainValue = 0;  // последний t{Задание в производство}, выданный клиентом

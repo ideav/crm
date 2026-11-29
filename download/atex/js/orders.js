@@ -1702,6 +1702,16 @@
         if (fromEl) {
             state.filterFrom = defaultFilterFrom();
             fromEl.value = state.filterFrom;
+            // #5800: «вчера» посчитано до первого ответа сервера — по часам устройства. Когда часы
+            // сервера известны, нетронутый фильтр переводится на серверное «вчера».
+            var initialFrom = state.filterFrom;
+            C.onServerClock(function() {
+                var f = defaultFilterFrom();
+                if (f === initialFrom || state.filterFrom !== initialFrom) return;
+                state.filterFrom = f;
+                fromEl.value = f;
+                loadOrders();
+            });
             fromEl.addEventListener('change', function() { state.filterFrom = fromEl.value; loadOrders(); });
         }
         if (toEl) toEl.addEventListener('change', function() { state.filterTo = toEl.value; loadOrders(); });

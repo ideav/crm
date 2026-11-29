@@ -69,3 +69,41 @@ eq(sleeve.unixToLocalTime(earlyUnix), '05:30', 'резчик втулок: вр�
 eq(sleeve.unixToLocalIso(earlyUnix), '2026-06-01', 'резчик втулок: дата по Москве');
 
 console.log('\n' + passed + '/' + total + ' passed');
+
+// ── ревью #5800: «часы сервера известны» и Гант/календарь узнают сдвиг ──
+(function() {
+    var commonPath = require.resolve('../download/atex/js/atex-common.js');
+    delete require.cache[commonPath];
+    var C2 = require(commonPath);                       // свежий модуль: часы сервера ещё неизвестны
+    var calls = 0;
+    C2.onServerClock(function() { calls++; });
+    eq(calls, 0, 'onServerClock: до первого ответа сервера подписчик не вызван');
+    C2.noteServerDate('мусор');
+    eq(calls, 0, 'onServerClock: негодный заголовок — часы всё ещё неизвестны');
+    C2.noteServerDate(new Date().toUTCString());
+    eq(calls, 1, 'onServerClock: первый заголовок Date — подписчик вызван');
+    C2.noteServerDate(new Date().toUTCString());
+    eq(calls, 1, 'onServerClock: повторные ответы — не вызывается снова');
+    C2.onServerClock(function() { calls++; });
+    eq(calls, 2, 'onServerClock: подписка после — вызывается сразу');
+})();
+
+function getJsonNotesServerClock(modPath, ctrlName, label) {
+    var Ctrl = require(modPath)[ctrlName];
+    var C = require("../download/atex/js/atex-common.js");   // тот экземпляр, что получил модуль
+    var ahead = 5 * 3600 * 1000;
+    var savedFetch = global.fetch;
+    global.fetch = function() {
+        return Promise.resolve({ ok: true, status: 200,
+            headers: { get: function(h) { return h === 'Date' ? new Date(Date.now() + ahead).toUTCString() : null; } },
+            text: function() { return Promise.resolve('[]'); }, json: function() { return Promise.resolve([]); } });
+    };
+    C.noteServerDate(new Date().toUTCString());
+    return Ctrl.prototype.getJson.call({ url: function(p) { return p; }, db: 'x' }, 'report/x').then(function() {
+        global.fetch = savedFetch;
+        eq(Math.abs(C.serverNowMs() - Date.now() - ahead) < 2000, true, label + ': getJson уточняет часы сервера по заголовку Date');
+    }, function(e) { global.fetch = savedFetch; eq(String(e), 'ok', label + ': getJson'); });
+}
+getJsonNotesServerClock('../download/atex/js/cut-gantt.js', 'Controller', 'Гант')
+    .then(function() { return getJsonNotesServerClock('../download/atex/js/machine-calendar.js', 'Controller', 'календарь станков'); })
+    .then(function() { console.log('\n' + passed + '/' + total + ' passed (с ревью)'); });
