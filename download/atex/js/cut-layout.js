@@ -3,12 +3,10 @@
   // F1: раскладка ножей («Полосы») для резки. Чистые функции (вход не мутируют,
   // детерминированы). DOM/сеть — в F3. ES5-only.
 
-  function toNumber(v){
-    if (typeof v === 'number') return isFinite(v) ? v : 0;
-    var text = String(v == null ? '' : v).replace(/\s+/g, '').replace(',', '.');
-    var n = parseFloat(text);
-    return isFinite(n) ? n : 0;
-  }
+  // Общие помощники — atex-common.js (#5800): в браузере window.AtexCommon (тег в шаблоне
+  // раньше этого), в Node — require.
+  var C = (typeof module !== 'undefined' && module.exports) ? require('./atex-common.js') : window.AtexCommon;
+  var toNumber = C.toNumber;
 
   // Округление до 3 знаков, чтобы убрать артефакты float-арифметики.
   function round3(v){ return Math.round(toNumber(v) * 1000) / 1000; }
