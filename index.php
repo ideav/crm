@@ -3496,6 +3496,46 @@ function Edit_obj_denied($id)
 		return $cur !== (int)$GLOBALS["GLOBAL_VARS"]["role_id"];
 	return !Grant_1level($t);	# Справочник — цель ссылки из таблицы с грантом роли, как у списка object/
 }
+# python2node#1449: справочник, открытый роли только по ссылке из таблицы с её грантом (своего гранта на
+# справочник и READ на все таблицы нет), отдаёт главное значение и реквизиты ссылки — колонки справочника,
+# выбранные в ссылочном узле колонки разрешённой таблицы (их же добавляет к значению выпадающий список
+# _ref_reqs). Прочие колонки скрываются как BARRED, фильтры и сортировка по ним снимаются. Колонки с явным
+# грантом роли не трогаются.
+function Ref_only_hide($T)
+{
+	global $z;
+	$T = (int)$T;
+	$user = isset($GLOBALS["GLOBAL_VARS"]["user"]) ? $GLOBALS["GLOBAL_VARS"]["user"] : "";
+	if(($user === "admin") || ($user === $z) || isset($GLOBALS["GRANTS"][$T])
+			|| (isset($GLOBALS["GRANTS"][1]) && in_array($GLOBALS["GRANTS"][1], array("READ", "WRITE"), TRUE)))
+		return;
+	$shown = array();
+	$via = FALSE;
+	$data_set = Exec_sql("SELECT a.up tbl, c.id col FROM $z r JOIN $z a ON a.t=r.id"
+			." LEFT JOIN ($z x CROSS JOIN $z c) ON x.up=r.id AND c.up=$T AND c.t=x.t AND c.id!=c.t"
+			." WHERE r.t=$T AND r.up=0", "Ref-only dictionary: reference attrs");
+	while($row = mysqli_fetch_array($data_set))
+		if(isset($GLOBALS["GRANTS"][$row["tbl"]]) && in_array($GLOBALS["GRANTS"][$row["tbl"]], array("READ", "WRITE"), TRUE)){
+			$via = TRUE;
+			if($row["col"])
+				$shown[(int)$row["col"]] = TRUE;
+		}
+	if(!$via)
+		return;
+	$hidden = array();
+	$data_set = Exec_sql("SELECT id FROM $z WHERE up=$T AND NOT (t=up AND ord=0)", "Ref-only dictionary: columns");
+	while($row = mysqli_fetch_array($data_set)){
+		$c = (int)$row["id"];
+		if(!isset($shown[$c]) && !isset($GLOBALS["GRANTS"][$c])){
+			$GLOBALS["GRANTS"][$c] = "BARRED";
+			$hidden[$c] = TRUE;
+		}
+	}
+	foreach(array_keys($_REQUEST) as $k)
+		if((preg_match('/^(F|FR|TO)_(\d+)$/', $k, $m) && isset($hidden[(int)$m[2]]))
+				|| ((($k === "order_val") || ($k === "ORDER")) && isset($hidden[abs((int)$_REQUEST[$k])])))
+			unset($_REQUEST[$k], $_GET[$k], $_POST[$k]);
+}
 # python2node#1449: Token, Secret и xsrf пользователя видны только администратору базы и самому пользователю
 function Secret_req_hidden($req, $rec)
 {
@@ -7553,6 +7593,9 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 						Check_Rec_masks($id, NULL, 0, FALSE);	# #5462: запись вне масок роли не читается и по id
 						if(Edit_obj_denied($id))
 							my_die(t9n("[RU]У вас нет доступа к этой записи[EN]You have no access to this record")." ($id)", "403 Forbidden");
+						if(((int)$id !== (int)$GLOBALS["GLOBAL_VARS"]["user_id"]) && ((int)$id !== (int)$GLOBALS["GLOBAL_VARS"]["role_id"])
+								&& !Check_Grant($id, 0, "READ", FALSE))
+							Ref_only_hide($row["id"]);	# python2node#1449: карточка справочника по ссылке — как его список
 						$blocks[$block]["title"][] = $row[0]." ".Format_Val_View($row[1], $row[2], $id);
 						$GLOBALS["REV_BT"][$row["id"]] = $GLOBALS["REV_BT"][$row["t"]];
 					}
@@ -8582,6 +8625,8 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 					my_die(t9n("[RU]У вас нет доступа на чтение этой таблицы ($id)[EN]You have no READ grant to this table ($id)"), "403 Forbidden");
 				else
 					break;
+			if($f_u <= 1)
+				Ref_only_hide($id);	# python2node#1449: справочник по ссылке — главное значение и реквизиты ссылки
 			if((Grant_1level($id) == "WRITE") || Check_Grant($f_u, $id, "WRITE", FALSE))
 				$blocks[$block]["create_granted"][] = "block";
 			else

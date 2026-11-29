@@ -58,6 +58,8 @@ function Exec_sql($sql, $msg){
         return new FakeResult(array(array("t" => $t, "par_typ" => $up > 1 ? $db[$up][1] : 1
             , "par_id" => $up > 1 ? $up : 1, "arr" => -1, "ref" => $val)));
     }
+    if($msg === "Ref-only dictionary: reference attrs"){ $T = num($sql, '/r\.t=(\d+)/'); return new FakeResult(isset($GLOBALS["REFATTR"][$T]) ? $GLOBALS["REFATTR"][$T] : array()); }
+    if($msg === "Ref-only dictionary: columns"){ $T = num($sql, '/up=(\d+)/'); return new FakeResult(array_map(function($c){ return array("id" => $c); }, isset($GLOBALS["COLS"][$T]) ? $GLOBALS["COLS"][$T] : array())); }
     if($msg === "Get grants")
         return new FakeResult($GLOBALS["GRANT_ROWS"]);
     throw new \Exception("неожиданный запрос: $msg");
@@ -90,7 +92,7 @@ function core_function($src, $name){
 $path = isset($argv[1]) ? $argv[1] : __DIR__."/../index.php";
 $core = file_get_contents($path);
 $code = "";
-foreach(array("Grant_1level", "Check_Grant", "Edit_obj_denied", "Secret_req_hidden", "getGrants") as $fn)
+foreach(array("Grant_1level", "Check_Grant", "Edit_obj_denied", "Secret_req_hidden", "getGrants", "Ref_only_hide") as $fn)
     $code .= core_function($core, $fn);
 eval("namespace Test1449;\n".$code);
 
@@ -172,6 +174,34 @@ expect(!empty($GLOBALS["SAW_MASK_FLAG"]), "запрос маски выполн�
 expect(!isset($GLOBALS["MASK_REPORT"]), "признак снят после маски");
 expect(array_keys($GLOBALS["STORED_REPS"]) === array(625), "кеш отчётов после маски — прежний");
 expect(isset($GLOBALS["GRANTS"]["mask"][478]["@IN(7001,7002)"]), "маска раскрыта значением запроса");
+
+# 5. Справочник только по ссылке: главное значение и реквизиты ссылки, прочие колонки — BARRED
+# «Поставщик» 474: колонки 504 ИНН, 506 Город, 515 Почта; «Предложение» 482 ссылается на него узлом,
+# в котором выбран реквизит «Город» (506); «Договор» 483 ссылается узлом без реквизитов.
+$GLOBALS["COLS"] = array(474 => array(504, 506, 515));
+$GLOBALS["REFATTR"] = array(474 => array(array("tbl" => 482, "col" => 506), array("tbl" => 483, "col" => NULL)));
+function hidden_after($grants, $req = array(), $user = "tester"){
+    as_role($grants, $user);
+    $_REQUEST = $req;
+    Ref_only_hide(474);
+    $h = array();
+    foreach(array(504, 506, 515) as $c)
+        if(isset($GLOBALS["GRANTS"][$c]) && $GLOBALS["GRANTS"][$c] === "BARRED") $h[] = $c;
+    return $h;
+}
+expect(hidden_after(array(482 => "READ")) === array(504, 515), "по ссылке из «Предложения»: виден реквизит ссылки 506, прочие скрыты");
+expect(hidden_after(array(483 => "WRITE")) === array(504, 506, 515), "по ссылке без реквизитов: скрыты все колонки, кроме главного значения");
+expect(hidden_after(array(482 => "READ", 483 => "READ")) === array(504, 515), "реквизиты ссылок разрешённых таблиц складываются");
+expect(hidden_after(array(482 => "READ", 474 => "READ")) === array(), "явный грант на справочник — как раньше");
+expect(hidden_after(array(1 => "READ")) === array(), "READ на все таблицы — как раньше");
+expect(hidden_after(array(482 => "READ", 515 => "READ")) === array(504), "явный грант на колонку не перекрывается");
+expect(hidden_after(array(482 => "READ"), array(), "admin") === array(), "admin — без ограничений");
+expect(hidden_after(array(484 => "READ")) === array(), "без пути по ссылке ничего не меняется (доступа и так нет)");
+hidden_after(array(482 => "READ"), array("F_515" => "a@b.ru", "FR_504" => "1", "F_506" => "Челябинск", "order_val" => "515", "F_U" => "1"));
+expect(!isset($_REQUEST["F_515"]) && !isset($_REQUEST["FR_504"]) && !isset($_REQUEST["order_val"]), "фильтры и сортировка по скрытым колонкам сняты");
+expect($_REQUEST["F_506"] === "Челябинск" && $_REQUEST["F_U"] === "1", "фильтр по реквизиту ссылки и прочие параметры остаются");
+hidden_after(array(482 => "READ"), array("ORDER" => "-504"));
+expect(!isset($_REQUEST["ORDER"]), "ORDER по скрытой колонке (и по убыванию) снят");
 
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);
