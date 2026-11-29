@@ -1,0 +1,129 @@
+<?php
+# crm#5797: регистрация токена пушей мобильного приложения — POST /{db}/_push_token.
+# Проверяет Push_token_request (include/push_tokens.php) на реестре-заглушке в памяти:
+# коды ответов, перенос токена на последнего вошедшего, отзыв только своей регистрации,
+# предел устройств на пользователя и то, что токен не уходит в Exec_sql (журнал базы).
+#
+# Запуск: php experiments/push-token-5797.test.php
+namespace pushtest;
+
+$failures = 0;
+function expect($cond, $name){
+    global $failures;
+    if($cond){ echo "PASS: $name\n"; } else { echo "FAIL: $name\n"; $failures++; }
+}
+function eq($got, $want, $name){
+    $ok = $got === $want;
+    expect($ok, $name.($ok ? "" : " — got ".json_encode($got, JSON_UNESCAPED_UNICODE)." want ".json_encode($want, JSON_UNESCAPED_UNICODE)));
+}
+function t9n($s){ return $s; }
+function Exec_sql($sql){ $GLOBALS["EXEC_SQL"][] = $sql; return TRUE; }
+
+# Реестр в памяти: token => строка. Заглушка понимает ровно те запросы, что шлёт модуль.
+$GLOBALS["ROWS"] = array();
+$GLOBALS["CLOCK"] = 0;
+function unq($s){ return stripslashes(substr($s, 1, -1)); }
+function mysqli_real_escape_string($c, $s){ return addslashes($s); }
+function mysqli_error($c){ return "fake"; }
+function mysqli_fetch_assoc($res){ return array_shift($res->rows); }
+function mysqli_query($c, $sql){
+    $GLOBALS["SQL"][] = $sql;
+    $R = &$GLOBALS["ROWS"];
+    $s = "'((?:[^'\\\\]|\\\\.)*)'";
+    if(preg_match('/^CREATE /', $sql))
+        return TRUE;
+    if(preg_match("/^INSERT INTO `push__registry`.`tokens` \(token, db, user_id, login, platform\) VALUES \($s, $s, (\d+), $s, $s\) ON DUPLICATE KEY UPDATE/", $sql, $m)){
+        $tok = stripslashes($m[1]);
+        $R[$tok] = array("token" => $tok, "db" => stripslashes($m[2]), "user_id" => (int)$m[3]
+            , "login" => stripslashes($m[4]), "platform" => stripslashes($m[5]), "created" => ++$GLOBALS["CLOCK"]);
+        return TRUE;
+    }
+    if(preg_match("/^DELETE FROM `push__registry`.`tokens` WHERE token=$s AND db=$s AND user_id=(\d+)$/", $sql, $m)){
+        $tok = stripslashes($m[1]);
+        if(isset($R[$tok]) && $R[$tok]["db"] === stripslashes($m[2]) && $R[$tok]["user_id"] === (int)$m[3])
+            unset($R[$tok]);
+        return TRUE;
+    }
+    if(preg_match("/^SELECT token FROM `push__registry`.`tokens` WHERE db=$s AND user_id=(\d+) ORDER BY created DESC, token LIMIT (\d+), 1000$/", $sql, $m)){
+        $mine = array_values(array_filter($R, function($r) use ($m){ return $r["db"] === stripslashes($m[1]) && $r["user_id"] === (int)$m[2]; }));
+        usort($mine, function($a, $b){ return $b["created"] - $a["created"]; });
+        $o = new \stdClass();
+        $o->rows = array_map(function($r){ return array("token" => $r["token"]); }, array_slice($mine, (int)$m[3]));
+        return $o;
+    }
+    if(preg_match("/^DELETE FROM `push__registry`.`tokens` WHERE db=$s AND user_id=(\d+) AND token IN \((.*)\)$/", $sql, $m)){
+        preg_match_all("/$s/", $m[3], $toks);
+        foreach($toks[1] as $tok){
+            $tok = stripslashes($tok);
+            if(isset($R[$tok]) && $R[$tok]["db"] === stripslashes($m[1]) && $R[$tok]["user_id"] === (int)$m[2])
+                unset($R[$tok]);
+        }
+        return TRUE;
+    }
+    throw new \Exception("unexpected SQL: ".$sql);
+}
+
+$src = file_get_contents(__DIR__."/../include/push_tokens.php");
+if($src === FALSE){
+    echo "FAIL: include/push_tokens.php отсутствует\n";
+    exit(1);
+}
+eval("namespace pushtest; ?>".$src);
+
+$ann = array("id" => 7, "login" => "ann");
+$bob = array("id" => 9, "login" => "bob");
+$tok = "fcm-AAAA:bbbb_cccc.dddd-0001";
+function req($user, $p, $method = "POST", $db = "shop"){
+    return Push_token_request(new \stdClass(), $db, $user, $method, $p);
+}
+
+# ── Отказы ──
+eq(req($ann, array("token" => $tok, "platform" => "android"), "GET")["code"], 405, "GET — 405");
+eq(req(array("id" => 0, "login" => "guest"), array("token" => $tok, "platform" => "android"))["code"], 403, "гость — 403");
+eq(req(array("id" => 0, "login" => "ann"), array("token" => $tok, "platform" => "android"))["code"], 403, "без id пользователя — 403");
+eq(req($ann, array("platform" => "android"))["code"], 400, "без token — 400");
+eq(req($ann, array("token" => "short", "platform" => "android"))["code"], 400, "короткий token — 400");
+eq(req($ann, array("token" => "abc' OR 1=1 -- xxxxxxxxxxx", "platform" => "android"))["code"], 400, "token с кавычкой и пробелом — 400");
+eq(req($ann, array("token" => array($tok), "platform" => "android"))["code"], 400, "token-массив — 400");
+eq(req($ann, array("token" => $tok, "platform" => "web"))["code"], 400, "platform не android/ios — 400");
+eq(req($ann, array("token" => $tok))["code"], 400, "регистрация без platform — 400");
+eq(count($GLOBALS["ROWS"]), 0, "отказы реестр не меняют");
+
+# ── Регистрация ──
+$r = req($ann, array("token" => $tok, "platform" => "android"));
+eq($r, array("code" => 200, "body" => array("ok" => TRUE)), "регистрация — 200 {ok:true}");
+eq(array_intersect_key($GLOBALS["ROWS"][$tok], array_flip(array("db", "user_id", "login", "platform")))
+    , array("db" => "shop", "user_id" => 7, "login" => "ann", "platform" => "android"), "строка: база, пользователь, логин, платформа");
+eq(req($ann, array("token" => $tok, "platform" => "android"))["code"], 200, "повторная регистрация — 200");
+eq(count($GLOBALS["ROWS"]), 1, "повтор не плодит строк");
+
+# ── Тот же токен — другой пользователь и база: переносится ──
+req($bob, array("token" => $tok, "platform" => "ios"), "POST", "crm2");
+eq(array_intersect_key($GLOBALS["ROWS"][$tok], array_flip(array("db", "user_id", "login", "platform")))
+    , array("db" => "crm2", "user_id" => 9, "login" => "bob", "platform" => "ios"), "токен перенесён на последнего вошедшего");
+eq(count($GLOBALS["ROWS"]), 1, "у токена одна строка");
+
+# ── Отзыв: только своя регистрация в этой базе ──
+eq(req($ann, array("token" => $tok, "revoke" => "1"), "POST", "crm2")["code"], 200, "отзыв чужого токена — 200 (ничего не выдаём)");
+expect(isset($GLOBALS["ROWS"][$tok]), "чужая регистрация не удалена");
+eq(req($bob, array("token" => $tok, "revoke" => "1"), "POST", "shop")["code"], 200, "отзыв в другой базе — 200");
+expect(isset($GLOBALS["ROWS"][$tok]), "регистрация другой базы не удалена");
+eq(req($bob, array("token" => $tok, "revoke" => "1"), "POST", "crm2"), array("code" => 200, "body" => array("ok" => TRUE)), "свой отзыв — 200 {ok:true}");
+expect(!isset($GLOBALS["ROWS"][$tok]), "свой токен удалён");
+
+# ── Предел устройств: остаются PUSH_TOKENS_PER_USER последних ──
+$GLOBALS["ROWS"] = array();
+for($i = 1; $i <= PUSH_TOKENS_PER_USER + 3; $i++)
+    req($ann, array("token" => sprintf("device-token-%04d-xxxxxx", $i), "platform" => "android"));
+req($bob, array("token" => "bob-device-token-xxxxxxxx", "platform" => "ios"));
+$annRows = array_filter($GLOBALS["ROWS"], function($r){ return $r["user_id"] === 7; });
+eq(count($annRows), PUSH_TOKENS_PER_USER, "у пользователя не больше PUSH_TOKENS_PER_USER устройств");
+expect(!isset($GLOBALS["ROWS"]["device-token-0001-xxxxxx"]) && isset($GLOBALS["ROWS"][sprintf("device-token-%04d-xxxxxx", PUSH_TOKENS_PER_USER + 3)])
+    , "вытесняются самые старые, свежий остаётся");
+expect(isset($GLOBALS["ROWS"]["bob-device-token-xxxxxxxx"]), "предел одного пользователя не трогает другого");
+
+# ── Журнал базы ──
+expect(empty($GLOBALS["EXEC_SQL"]), "запросы не идут через Exec_sql — токен не попадает в журнал базы");
+
+echo $failures ? "\n$failures FAILED\n" : "\nALL PASSED\n";
+exit($failures ? 1 : 0);
