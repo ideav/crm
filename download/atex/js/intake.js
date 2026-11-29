@@ -29,7 +29,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -43,7 +44,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -53,12 +54,12 @@
     // Имена таблиц и реквизитов схемы atex. По именам рабочее место находит
     // числовые id в метаданных текущей сборки — код переживает пересборку базы.
     var TABLE = {
-        card: 'Партия сырья',
-        material: 'Вид сырья',
-        sleeve: 'Диаметр втулки',
-        warehouse: 'Склад',
-        unit: 'Ед.изм.',
-        journal: 'Движение сырья'
+        card: S.tableName('materialBatch'),
+        material: S.tableName('material'),
+        sleeve: S.tableName('sleeve'),
+        warehouse: S.tableName('warehouse'),
+        unit: S.tableName('unit'),
+        journal: S.tableName('materialMove')
     };
     var CARD_REQ = {
         material: 'Вид сырья',

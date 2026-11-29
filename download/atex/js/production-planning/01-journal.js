@@ -29,7 +29,7 @@
     //
     // Таблица заводится в базе руками (ateh: «Журнал», id 665850) — код находит её ПО ИМЕНИ
     // и по именам колонок, поэтому пересборка базы его не ломает и id никуда не зашиты.
-    var JOURNAL_TABLE = 'Журнал';
+    var JOURNAL_TABLE = S.tableName('journal');
     var JOURNAL_REQ = {
         session: 'Сессия', action: 'Действие', event: 'Событие', cut: 'Задание',
         order: 'Заказ', slitter: 'Станок', day: 'День', before: 'Было', after: 'Стало',

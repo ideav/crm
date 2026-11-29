@@ -35,7 +35,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function() {
     'use strict';
 
-    var REPORT = 'pack_sizes';
+    // Колонки отчёта pack_sizes (имя отчёта — atex-schema.js, REPORTS.packSizes).
     var COL = {
         id: 'size_id', name: 'size_name', addSleeve: 'add_sleeve',
         rows: 'rows_cnt', perRow: 'per_row', perBox: 'per_box', box: 'box',
@@ -164,7 +164,6 @@
     }
 
     return {
-        REPORT: REPORT,
         COL: COL,
         core: {
             toNumber: toNumber,

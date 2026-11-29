@@ -34,7 +34,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -48,7 +49,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var aliasOf = C.aliasOf;
@@ -247,19 +248,19 @@
     // Имена таблиц и реквизитов схемы atex (docs/atex_metadata.json). По именам
     // рабочее место находит конкретные числовые id в метаданных текущей сборки.
     var TABLE = {
-        cut: 'Задание в производство',   // #3504: таблица «Производственная резка» переименована
-        supply: 'Обеспечение',
-        slitter: 'Слиттер',
-        materialBatch: 'Партия сырья',
-        strip: 'Полоса',
-        finishedBatch: 'Партия ГП',
-        sleeveTask: 'Задание на втулки',
-        settings: 'Настройка',
-        maxStock: 'Максимальный запас',  // #3391: какие номенклатуры «Партии ГП» целесообразно нарезать впрок
-        leader: 'Лидер',                 // #3569: справочник «Лидер» (1132) — резолв метки лидера в id для записи в задание
-        downtime: 'Отпуск',              // #3764: подчинённая станку таблица «Отпуск» (122572) — окна простоя станка
-        calendar: 'Календарь',           // #3788: таблица «Календарь» (123162) — праздничные/рабочие дни (исключения)
-        freeze: 'Заморозка'              // #4326: таблица «Заморозка» (633483) — «замок дня»: планирование не трогает эти дни
+        cut: S.tableName('cut'),
+        supply: S.tableName('supply'),
+        slitter: S.tableName('slitter'),
+        materialBatch: S.tableName('materialBatch'),
+        strip: S.tableName('strip'),
+        finishedBatch: S.tableName('finishedBatch'),
+        sleeveTask: S.tableName('sleeveTask'),
+        settings: S.tableName('settings'),
+        maxStock: S.tableName('maxStock'),    // #3391: какие номенклатуры «Партии ГП» целесообразно нарезать впрок
+        leader: S.tableName('leader'),        // #3569: справочник «Лидер» (1132) — резолв метки лидера в id для записи в задание
+        downtime: S.tableName('downtime'),    // #3764: подчинённая станку таблица «Отпуск» (122572) — окна простоя станка
+        calendar: S.tableName('calendar'),    // #3788: таблица «Календарь» (123162) — праздничные/рабочие дни (исключения)
+        freeze: S.tableName('freeze')         // #4326: таблица «Заморозка» (633483) — «замок дня»: планирование не трогает эти дни
     };
     // #3764: реквизиты подчинённой «Отпуск» (up = Слиттер). Главное значение записи —
     // НАЧАЛО окна простоя (DATETIME, unix-сек); «Окончание» — конец окна (DATETIME);
@@ -285,12 +286,12 @@
     // #4596: сколько строк журнала событий смены запрашиваем (`report/slitter_shift_events`,
     // столько же берёт пульт слиттера). Ответ РОВНО такой длины считаем усечённым и говорим об
     // этом вслух (#4371: лимит самого отчёта режет запрос клиента молча).
-    var SHIFT_EVENTS_LIMIT = 5000;
+    var SHIFT_EVENTS_LIMIT = S.LIMITS.shiftEvents;
     // #4774: сколько строк читаем для «Дэшборда». `packer` — строка на «Партию ГП» задания,
     // `sleeve_tasks` — строка на «Задачу на втулки» позиции; обе выборки растут вместе с архивом
     // заданий, поэтому ответ РОВНО в лимит считаем усечением и говорим об этом (#4371).
-    var PACK_STATE_LIMIT = 5000;
-    var SLEEVE_TASKS_LIMIT = 5000;
+    var PACK_STATE_LIMIT = S.LIMITS.packState;
+    var SLEEVE_TASKS_LIMIT = S.LIMITS.sleeveTasks;
     // #3898: отпуск станка длиной НЕ БОЛЕЕ этого числа КАЛЕНДАРНЫХ дней НЕ сбрасывает заправку
     // (сырьё/ножи) — первая резка после такого короткого простоя наследует прежнюю настройку,
     // а не пересчитывает её с нуля (#3876). Длиннее порога → заправка обнуляется (полная
@@ -360,32 +361,24 @@
         // + перецепление прежних продолжений), и смешивать их нельзя.
         settledFrom: 'ID выполненной части'
     };
-    var CUT_PLANNED_RUN_COLUMNS = [
-        'cut_planned_runs',
-        'cut_plan_runs',
-        'cut_planned_qty',
-        'cut_plan_qty',
-        'cut_planned_count',
-        'cut_plan_count',
-        'cut_qty_plan'
-    ];
+    var CUT_PLANNED_RUN_COLUMNS = S.CUT_PLANNING_COLUMNS.plannedRuns;
     // #4564: сделанные проходы из отчёта cut_planning — колонка `cut_runs_fact` (t28 = реквизит
     // «Кол-во резок факт», 657315, таблицы 1078). Нет колонки → факт НЕИЗВЕСТЕН, и «Урегулировать»
     // начатое задание не трогает; об этом говорит проверка в контроллере, а не молчаливый ноль.
-    var CUT_ACTUAL_RUNS_COLUMN = 'cut_runs_fact';
-    var CUT_DURATION_COLUMNS = ['cut_duration', 'cut_duration_min', 'cut_duration_minutes'];
-    var CUT_TIMING_COLUMNS = ['cut_timing'];
+    var CUT_ACTUAL_RUNS_COLUMN = S.CUT_PLANNING_COLUMNS.actualRuns[0];
+    var CUT_DURATION_COLUMNS = S.CUT_PLANNING_COLUMNS.duration;
+    var CUT_TIMING_COLUMNS = S.CUT_PLANNING_COLUMNS.timing;
     // #3698: хранимые активности переналадки (отчёт cut_planning — добавить колонки на сервере).
-    var CUT_KNIFE_SETUP_COLUMNS = ['cut_knife_setup_min', 'cut_knife_setup', 'cut_setup_knife_min'];
-    var CUT_MATERIAL_WINDING_COLUMNS = ['cut_material_winding_min', 'cut_material_setup_min', 'cut_setup_material_min'];
+    var CUT_KNIFE_SETUP_COLUMNS = S.CUT_PLANNING_COLUMNS.knifeSetup;
+    var CUT_MATERIAL_WINDING_COLUMNS = S.CUT_PLANNING_COLUMNS.materialWinding;
     // #3700: хранимое «Резка и Лидер» (намотка + лидер), в отчёте cut_planning — поле cut_time.
-    var CUT_TIME_COLUMNS = ['cut_time', 'cut_cut_leader_min', 'cut_run_leader_min'];
+    var CUT_TIME_COLUMNS = S.CUT_PLANNING_COLUMNS.cutTime;
     // #3892: «ID первой части» (голова цепочки) из отчёта cut_planning. Колонку на сервере в
     // отчёт добавить (как #3698 добавил cut_knife_setup_min); нет колонки → пусто → откат на
     // эвристику цепочки (mergeContinuationChains), запись маркера при этом не ломается.
-    var CUT_FIRST_PART_COLUMNS = ['cut_first_part', 'cut_first_part_id', 'cut_head_id', 'cut_chain_head'];
-    var CUT_RUN_LENGTH_COLUMNS = ['cut_length', 'cut_footage', 'cut_footage_m'];
-    var SUPPLY_FOOTAGE_COLUMNS = ['supply_footage', 'supply_length', 'supply_length_m'];
+    var CUT_FIRST_PART_COLUMNS = S.CUT_PLANNING_COLUMNS.firstPart;
+    var CUT_RUN_LENGTH_COLUMNS = S.CUT_PLANNING_COLUMNS.runLength;
+    var SUPPLY_FOOTAGE_COLUMNS = S.CUT_PLANNING_COLUMNS.supplyFootage;
     // #4536: «Кол-во рулонов» обеспечения — СКОЛЬКО ЗАКАЗУ ДОСТАНЕТСЯ с этого задания. Отчёт
     // cut_planning эту колонку не отдаёт (её надо добавить на сервере, как #3698 добавил
     // cut_knife_setup_min), и модель читала её как 0 — а пути записи разбиения по дням делили
@@ -393,12 +386,12 @@
     // само (боевая ateh1: у всех недообеспеченных позиций «Кол-во рулонов» = 0 при живых
     // числах у здоровых). Нет колонки → `rolls: null` = НЕ ЗНАЕМ: такое значение никуда не
     // пишется и ни во что не складывается (ТЗ §14: молча подставлять нечего).
-    var SUPPLY_ROLLS_COLUMNS = ['supply_rolls', 'supply_qty', 'supply_quantity', 'supply_roll_count'];
+    var SUPPLY_ROLLS_COLUMNS = S.CUT_PLANNING_COLUMNS.supplyRolls;
     // #4051: «Срок изготовления» обеспечиваемой позиции прямо из cut_planning — чтобы плашка
     // срока показывалась и для позиции вне активного positions_list (заказ закрыт/выполнен),
     // как #3633 сделал для габаритов. Колонка due_date отчёта = «Заказанное количество →
     // Срок изготовления». Нет колонки → пусто → Infinity → фолбэк на genPositions (как было).
-    var SUPPLY_DUE_DATE_COLUMNS = ['due_date', 'position_due_date', 'supply_due_date', 'supply_position_due_date'];
+    var SUPPLY_DUE_DATE_COLUMNS = S.CUT_PLANNING_COLUMNS.dueDate;
     var CUT_WRITE_LABELS = {
         slitter: CUT_REQ.slitter,
         materialBatch: CUT_REQ.materialBatch,
@@ -443,7 +436,7 @@
         size: 'Типоразмер'
     };
     // #3242: «Кол-во план» переименовано в «Кол-во резок план» (fallback на старое имя).
-    var CUT_PLANNED_RUNS_NAMES = ['Кол-во резок план', 'Кол-во план'];
+    var CUT_PLANNED_RUNS_NAMES = S.CUT_REQ_NAMES.plannedRuns;
     // #3340: реальная схема «Задача на втулки» (1080, up=позиция). Главное значение
     // (t1080) = запланированный старт (Unix, как у «Производственной резки»). Тип
     // втулки определяется родительской позицией («Диаметр втулки»), в задании его нет.
@@ -3523,7 +3516,7 @@
     //
     // Таблица заводится в базе руками (ateh: «Журнал», id 665850) — код находит её ПО ИМЕНИ
     // и по именам колонок, поэтому пересборка базы его не ломает и id никуда не зашиты.
-    var JOURNAL_TABLE = 'Журнал';
+    var JOURNAL_TABLE = S.tableName('journal');
     var JOURNAL_REQ = {
         session: 'Сессия', action: 'Действие', event: 'Событие', cut: 'Задание',
         order: 'Заказ', slitter: 'Станок', day: 'День', before: 'Было', after: 'Стало',
@@ -16099,13 +16092,13 @@
             function byName(name) {
                 return tableByName(list, name);
             }
-            self.meta.cut = byName(TABLE.cut) || byName('Производственная резка'); // #3504: старое имя запасным
+            self.meta.cut = byName(S.tableNames('cut'));   // текущее имя, затем прежнее
             self.meta.supply = byName(TABLE.supply);
             self.meta.slitter = byName(TABLE.slitter);
             self.meta.materialBatch = byName(TABLE.materialBatch);
             self.meta.strip = byName(TABLE.strip); // подчинённая «Производственной резки» (Task 3)
             self.meta.finishedBatch = byName(TABLE.finishedBatch);
-            self.meta.sleeveTask = byName(TABLE.sleeveTask);
+            self.meta.sleeveTask = byName(S.tableNames('sleeveTask'));
             self.meta.settings = byName(TABLE.settings);
             self.meta.maxStock = byName(TABLE.maxStock);   // #3391: необязательная — фича включается её наличием
             self.meta.leader = byName(TABLE.leader);        // #3569: справочник «Лидер» (резолв метки → id)
@@ -16362,8 +16355,8 @@
         var self = this;
         var todayKey = planDateDayKey(controllerNowMs(this));
         var yesterday = formatDayKey(dayKeyFromOffset(controllerNowMs(this), -1));   // ДД.ММ.ГГГГ — граница фильтра (вчера 00:00)
-        var base = 'report/slitter_shift_events?JSON_KV&LIMIT=0,' + SHIFT_EVENTS_LIMIT;
-        var path = yesterday ? (base + '&FR_event_when=' + encodeURIComponent('>' + yesterday)) : base;
+        var base = S.report('shiftEvents');
+        var path = yesterday ? S.report('shiftEvents', { FR_event_when: '>' + yesterday }) : base;
         this.shiftEvents = [];
         this.shiftEventsError = '';
         this._shiftClosedCache = null;
@@ -16691,7 +16684,7 @@
     AtexProductionPlanning.prototype.loadPositions = function() {
         var self = this;
         console.log('[pp] 📋 loadPositions: запрос positions_list...');
-        return this.getJson('report/positions_list?JSON_KV&LIMIT=0,2000').then(function(rows) {
+        return this.getJson(S.report('positionsList')).then(function(rows) {
             rows = rollPositionRows(rows || []);   // #5301: позиции этикетки планирует высечка
             if (rollPositionRows.missingModule) self.notify(rollPositionRows.missingModule, 'error');   // #5306
             self.positions = rowsToPositions(rows || []);
@@ -16714,7 +16707,7 @@
         var self = this;
         this.packState = { byCut: {}, hasFact: false, hasPacked: false, rows: 0 };
         this.packStateError = '';
-        return this.getJson('report/packer?JSON_KV&LIMIT=0,' + PACK_STATE_LIMIT).then(function(rows) {
+        return this.getJson(S.report('packState')).then(function(rows) {
             self.packState = rowsToPackState(rows || []);
             // #4371: ответ РОВНО в лимит — выборка усечена, часть заданий до нас не доехала.
             if (self.packState.rows >= PACK_STATE_LIMIT) {
@@ -16754,7 +16747,7 @@
         var self = this;
         this.sleeveTasks = { byPosition: {}, linked: false, rows: 0 };
         this.sleeveTasksError = '';
-        return this.getJson('report/sleeve_tasks?JSON_KV&LIMIT=0,' + SLEEVE_TASKS_LIMIT).then(function(rows) {
+        return this.getJson(S.report('sleeveTasks')).then(function(rows) {
             self.sleeveTasks = rowsToSleeveTasks(rows || []);
             if (self.sleeveTasks.rows >= SLEEVE_TASKS_LIMIT) {
                 // #4371: ответ РОВНО в лимит — выборка усечена, и часть задач до нас не доехала.
@@ -16781,7 +16774,7 @@
     // Справочник партий сырья отчётом material_batches (JSON_KV).
     AtexProductionPlanning.prototype.loadMaterialBatches = function() {
         var self = this;
-        return this.getJson('report/material_batches?JSON_KV&LIMIT=0,2000').then(function(rows) {
+        return this.getJson(S.report('materialBatches')).then(function(rows) {
             self.materialBatches = rowsToBatches(rows || []);
         });
     };
@@ -16821,7 +16814,7 @@
                 'подсказки с типоразмером не будет; проверь тег в templates/atex/production-planning.html');
             return Promise.resolve();
         }
-        return this.getJson('report/pack_sizes?JSON_KV&LIMIT=0,1000').then(function(rows) {
+        return this.getJson(S.report('packSizes')).then(function(rows) {
             self.packSizes = packing().sizesFromReport(rows);
             console.log('[pp] 📦 loadPackSizes: типоразмеров упаковки:', self.packSizes.length);
         }).catch(function(err) {
@@ -17062,7 +17055,7 @@
     AtexProductionPlanning.prototype.loadConsumption = function() {
         var self = this;
         var list = this._metaAll || [];
-        var meta = tableByName(list, 'Расход сырья');
+        var meta = tableByName(list, S.tableName('materialUse'));
         if (!meta) { this.consumptionByCut = {}; this.reservedM2ByBatch = {}; this.consumptionMeta = null; return Promise.resolve(); }
         this.consumptionMeta = meta;
         var batchIdx = columnIndex(meta, 'Партия сырья');
@@ -17144,7 +17137,7 @@
     // удалена в F2 — knifeCount теперь считается клиентом из Полос).
     AtexProductionPlanning.prototype.loadCutStrips = function() {
         var self = this;
-        return this.getJson('report/cut_strips?JSON_KV&LIMIT=0,5000').then(function(rows) {
+        return this.getJson(S.report('cutStrips')).then(function(rows) {
             self.stripAgg = aggregateStrips(rows || []);
             // #4536: полос за проход по «Партии ГП» — мерка выпуска для правила SUPPLY_CONSERVED
             // (сколько штук позиции даёт один проход задания).
@@ -17225,7 +17218,7 @@
     AtexProductionPlanning.prototype.loadJumboWidths = function() {
         var self = this;
         var list = this._metaAll || [];
-        var meta = tableByName(list, 'Вид сырья');
+        var meta = tableByName(list, S.tableName('material'));
         if (!meta) { this.jumboWidthByMaterial = {}; this.nominalWidthByMaterial = {}; this.toleranceByMaterial = {}; return Promise.resolve(); }
         var widthIdx = columnIndex(meta, 'Ширина, мм');
         // #3686: «Номинальная ширина» — физический размер рулона (напр. 910). Именно с ней
@@ -17275,7 +17268,7 @@
     AtexProductionPlanning.prototype.loadActualWidths = function() {
         var self = this;
         this.actualWidthIndex = {};
-        var meta = tableByName(this._metaAll || [], 'Фактическая ширина резки');
+        var meta = tableByName(this._metaAll || [], S.tableName('actualWidth'));
         if (!meta) return Promise.resolve();
         var orderIdx = columnIndex(meta, 'Ширина в заказе');
         var codeIdx = columnIndex(meta, 'Код');
@@ -17298,7 +17291,7 @@
     AtexProductionPlanning.prototype.loadSleeveInches = function() {
         var self = this;
         this.sleeveInchesById = {};
-        var meta = tableByName(this._metaAll || [], 'Диаметр втулки');
+        var meta = tableByName(this._metaAll || [], S.tableName('sleeve'));
         if (!meta) return Promise.resolve();
         var inchIdx = columnIndex(meta, 'Дюймы');
         if (inchIdx < 0) return Promise.resolve();
@@ -17322,7 +17315,7 @@
     AtexProductionPlanning.prototype.loadSleeveWidths = function() {
         var self = this;
         this.sleeveWidthById = {};
-        var meta = tableByName(this._metaAll || [], 'Диаметр втулки');
+        var meta = tableByName(this._metaAll || [], S.tableName('sleeve'));
         if (!meta) return Promise.resolve();
         var wIdx = columnIndex(meta, 'Ширина втулки, мм');
         if (wIdx < 0) wIdx = columnIndex(meta, 'Ширина втулки');
@@ -17374,7 +17367,7 @@
     // («Остаток, м») остаётся фолбэком для карточек, которые ещё не перенесены.
     AtexProductionPlanning.prototype.loadSleeveBatches = function() {
         var self = this;
-        var batches = this.getJson('report/sleeve_batches_active?JSON_KV&LIMIT=0,5000').then(function(rows) {
+        var batches = this.getJson(S.report('sleeveBatchesActive')).then(function(rows) {
             self.sleeveBatches = (rows || []).map(function(row) {
                 var qty = row.remaining_qty;
                 var legacy = qty == null || String(qty).trim() === '';
@@ -17549,7 +17542,7 @@
     AtexProductionPlanning.prototype.loadOperationTimes = function() {
         var self = this;
         var list = this._metaAll || [];
-        var meta = tableByName(list, 'Время операции, мин');
+        var meta = tableByName(list, S.tableName('opTimes'));
         if (!meta) { this.opTimes = {}; this.changeTimes = null; return Promise.resolve(); }
         var codeIdx = columnIndex(meta, 'Код операции');
         var widthCodeIdx = columnIndex(meta, 'Код');   // #4501: условие по ширине полосы
@@ -17603,11 +17596,9 @@
         var cacheKey = preferredWidthsKey(mat, dir, lenKey);
         if (mat === '') return Promise.resolve([]);
         if (this.preferredByMaterial[cacheKey]) return Promise.resolve(this.preferredByMaterial[cacheKey]);
-        var params = ['JSON_KV', 'FR_position_material_id=' + encodeURIComponent(mat)];
-        if (dir) params.push('FR_wind_dir=' + encodeURIComponent(dir));
-        if (lenKey) params.push('FR_wind_length=' + encodeURIComponent(lenKey));
+        var filters = { FR_position_material_id: mat, FR_wind_dir: dir, FR_wind_length: lenKey };
         console.log('[pp] 📏 loadPreferredWidths: запрос для сырья id=' + mat + ', намотка=' + dir + ', длина=' + lenKey + '...');
-        return this.getJson('report/preferable_widths?' + params.join('&')).then(function(rows) {
+        return this.getJson(S.report('preferableWidths', filters)).then(function(rows) {
             var list = (rows || []).filter(function(row) {
                 return preferredWidthMatchesProfile(row, dir, lenKey);
             }).map(function(row) {
@@ -17670,7 +17661,7 @@
         var self = this;
         console.log('[pp] 📅 loadPlanning: запрос cut_planning...');
         return Promise.all([
-            this.getJson('report/cut_planning?JSON_KV&LIMIT=0,5000'),
+            this.getJson(S.report('cutPlanning')),
             this.loadCutSequences()
         ]).then(function(results) {
             var rows = results[0];

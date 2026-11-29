@@ -26,7 +26,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -40,7 +41,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -49,11 +50,10 @@
     // Имена таблиц и реквизитов схемы atex (docs/atex_metadata.json). По именам
     // рабочее место находит конкретные числовые id в метаданных текущей сборки.
     var TABLE = {
-        cut: 'Задание в производство',   // #3504: таблица «Производственная резка» переименована
-        // #3242: состав резки теперь «Партия ГП» (подчинённая), а не «Полоса».
-        strip: 'Партия ГП',
-        materialBatch: 'Партия сырья',
-        material: 'Вид сырья'
+        cut: S.tableName('cut'),
+        strip: S.tableName('finishedBatch'),   // состав резки — «Партия ГП» (подчинённая резке)
+        materialBatch: S.tableName('materialBatch'),
+        material: S.tableName('material')
     };
     var CUT_REQ = { materialBatch: 'Партия сырья', slitter: 'Слиттер', status: 'Статус', planDate: 'Дата план' };
     var BATCH_REQ = { material: 'Вид сырья' };
@@ -227,7 +227,7 @@
                     return String(t.val).trim().toLowerCase() === name.trim().toLowerCase();
                 })[0] || null;
             }
-            self.meta.cut = byName(TABLE.cut) || byName('Производственная резка'); // #3504: старое имя запасным
+            self.meta.cut = S.tableNames('cut').map(byName).filter(Boolean)[0] || null;   // текущее имя, затем прежнее
             self.meta.strip = byName(TABLE.strip);
             // Партия сырья / Вид сырья нужны для ширины входа (джамбо). Опциональны:
             // если их нет в метаданных — сработает fallback по сумме ширин полос.

@@ -133,7 +133,7 @@ function makeController() {
     assertEqual(input ? input.value : null, '', '#4925: до прихода записей поле номера пустое');
 
     setImmediate(function() {
-        assertEqual(requestedUrl.indexOf('report/task_jumbo?JSON_KV&FR_task_id=792169'), 0,
+        assertEqual(requestedUrl.indexOf('report/task_jumbo?JSON_KV&LIMIT=0,100&FR_task_id=792169'), 0,
             '#4925: записи читаются отчётом task_jumbo по заданию');
         assertEqual(cut.jumbos.length, 1, '#4925: запись применена к заданию');
         assertEqual(cut.jumbos[0].jumboNo, '123', '#4925: номер записи — 123');

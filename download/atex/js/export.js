@@ -25,7 +25,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') {
         window.AtexExport = api;
@@ -34,7 +35,7 @@
             else api.init();
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var pad2 = C.pad2;
@@ -46,13 +47,13 @@
     // Канонические ключи таблиц, их имена (с синонимами) и структура дерева.
     // parent: ключ родительской таблицы или null (корень, up=1). tree: 'orders' | 'tasks'.
     var TABLES = [
-        { key: 'order',      names: ['Заказ'],                                     parent: null,       tree: 'orders' },
-        { key: 'position',   names: ['Заказанное количество', 'Позиция заказа'],   parent: 'order',    tree: 'orders' },
-        { key: 'cut',        names: ['Задание в производство', 'Производственная резка'], parent: null, tree: 'tasks' },
-        { key: 'batch',      names: ['Партия ГП'],                                 parent: 'cut',      tree: 'tasks' },
-        { key: 'strip',      names: ['Полоса'],                                    parent: 'cut',      tree: 'tasks' },
-        { key: 'sleeveTask', names: ['Задача на втулки', 'Задание на втулки'],     parent: 'position', tree: 'tasks' },
-        { key: 'supply',     names: ['Обеспечение'],                               parent: 'position', tree: 'tasks' }
+        { key: 'order',      names: S.tableNames('order'),                         parent: null,       tree: 'orders' },
+        { key: 'position',   names: S.tableNames('position'),                      parent: 'order',    tree: 'orders' },
+        { key: 'cut',        names: S.tableNames('cut'), parent: null, tree: 'tasks' },
+        { key: 'batch',      names: S.tableNames('finishedBatch'),                 parent: 'cut',      tree: 'tasks' },
+        { key: 'strip',      names: S.tableNames('strip'),                         parent: 'cut',      tree: 'tasks' },
+        { key: 'sleeveTask', names: S.tableNames('sleeveTask'),                    parent: 'position', tree: 'tasks' },
+        { key: 'supply',     names: S.tableNames('supply'),                        parent: 'position', tree: 'tasks' }
     ];
     var TABLE_BY_KEY = {}; TABLES.forEach(function(t) { TABLE_BY_KEY[t.key] = t; });
     // Порядок ПЕРЕСОЗДАНИЯ (родитель раньше потомка/ссылки).
