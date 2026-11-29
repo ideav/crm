@@ -404,7 +404,7 @@ function setMulti(i){
 function setKey(i){
     myApi('POST','_d_key/'+i+'?JSON','d');
 }
-// gram-mobile#5798: флаг offline таблицы — из attrs self-descriptor (x), переключение — _d_offline (#5815)
+// #5798: флаг offline таблицы — из attrs self-descriptor (x), переключение — _d_offline (#5815)
 function tableOffline(i){
     var raw=(t[i].x||'').trim();
     if(raw.charAt(0)!=='{') return false;
