@@ -8,7 +8,8 @@
 //
 // rules: AVAIL-outage-fixed
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
@@ -105,8 +106,8 @@ assertEqual(withDt[0].windowStartMin, 50,
 assertEqual(withDt[0].startMin, 50,
     '#3764: startMin сегмента тоже сдвинут на величину простоя');
 
-// ── 5) DATETIME ↔ input[datetime-local] (TZ=UTC, минутная точность) ──
-var sec = Date.UTC(2026, 5, 27, 14, 30, 0) / 1000;
+// ── 5) DATETIME ↔ input[datetime-local] (TZ=МСК, минутная точность) ──
+var sec = (Date.UTC(2026, 5, 27, 14, 30, 0) - 3 * 3600 * 1000) / 1000;   // #5800: 14:30 МСК
 assertEqual(planning.unixToDatetimeLocal(sec), '2026-06-27T14:30',
     '#3764: unix-сек → значение datetime-local');
 assertEqual(planning.datetimeLocalToUnix('2026-06-27T14:30'), sec,
@@ -115,7 +116,8 @@ assertEqual(planning.unixToDatetimeLocal(0), '', '#3764: 0/пусто → ""');
 assertEqual(planning.datetimeLocalToUnix(''), null, '#3764: пустая строка → null');
 
 // ── #3787: подпись об отпуске станка в пустой очереди («Заданий в очереди нет, отпуск с … по …») ──
-function dsec(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0) / 1000; }
+// #5800: входные моменты — московское стеночное время (UTC+3), не UTC.
+function dsec(y, mo, d, h, mi) { return (Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0) - 3 * 3600 * 1000) / 1000; }
 
 assertEqual(
     planning.downtimeRangeNote([{ start: dsec(2026, 6, 10), end: dsec(2026, 6, 12) }], '2026-06-10', '2026-06-10'),

@@ -8,7 +8,8 @@
 //
 // rules: none (defect #4346)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 // ── Минимальный DOM-стаб ──
 function StubNode(tag) {
@@ -55,7 +56,7 @@ function assertEqual(actual, expected, name) {
 }
 
 var DAY = 86400;
-var now = Math.floor(Date.UTC(2026, 6, 24, 11, 0) / 1000);   // 24.07.2026 11:00 — «сейчас»
+var now = Math.floor((Date.UTC(2026, 6, 24, 11, 0) - 3 * 3600 * 1000) / 1000);   // 24.07.2026 11:00 — «сейчас»   // #5800: время МСК
 
 // 2 просроченных (план в прошлом, не выполнены) + 1 выполненное досрочно + фон.
 var cuts = [
@@ -120,8 +121,8 @@ assert(btnLabels.indexOf('Урегулировать') >= 0 && btnLabels.indexOf
     var shift = makeController([todayCut]);
     shift.slitters = [{ id: '1', label: 'Станок 1' }];
     shift.shiftEvents = [
-        { id: 'e1', ts: Math.floor(Date.UTC(2026, 6, 24, 8, 0) / 1000), type: 'Начало смены', slitterId: '1' },
-        { id: 'e2', ts: Math.floor(Date.UTC(2026, 6, 24, 10, 40) / 1000), type: 'Конец смены', slitterId: '1' }
+        { id: 'e1', ts: Math.floor((Date.UTC(2026, 6, 24, 8, 0) - 3 * 3600 * 1000) / 1000), type: 'Начало смены', slitterId: '1' },
+        { id: 'e2', ts: Math.floor((Date.UTC(2026, 6, 24, 10, 40) - 3 * 3600 * 1000) / 1000), type: 'Конец смены', slitterId: '1' }
     ];
     shift.updateDeviationsButton();
     assertEqual(shift.devBtn.textContent, 'Отклонения 1/0',

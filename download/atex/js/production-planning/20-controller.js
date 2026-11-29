@@ -592,6 +592,7 @@
     }
     function getJsonOnce(ctx, path) {
         return fetch(ctx.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
             return resp.text().then(function(text) {
                 var data;
                 try { data = text ? JSON.parse(text) : null; }
@@ -661,6 +662,7 @@
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body.toString()
             }).then(function(resp) {
+                C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
                 return resp.text().then(function(text) {
                     var result;
                     try { result = text ? JSON.parse(text) : {}; }
@@ -718,6 +720,7 @@
             // Content-Type не ставим: его с границей multipart проставляет сам fetch по FormData.
             return fetch(self.url(path), { method: 'POST', credentials: 'same-origin', body: fd })
                 .then(function(resp) {
+                    C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
                     return resp.text().then(function(txt) {
                         if (!resp.ok) {
                             _trace.fail(resp.status, txt.slice(0, 200));
@@ -4605,12 +4608,12 @@
 
         var vacByDay = {};
         function vacationForDay(dayKey, sec) {
-            if (!(dayKey in vacByDay)) { var d = new Date(Number(sec) * 1000); d.setHours(0, 0, 0, 0); vacByDay[dayKey] = self.vacationSlitterIdsForDay(d.getTime()); }
+            if (!(dayKey in vacByDay)) { vacByDay[dayKey] = self.vacationSlitterIdsForDay(C.startOfLocalDayMs(Number(sec) * 1000)); }
             return vacByDay[dayKey];
         }
         var dayOffMemo = {};
         function machineDayOff(sid, off) { var k = sid + ':' + off; if (k in dayOffMemo) return dayOffMemo[k]; var v = self.balanceDayOff(sid, planBaseMidnightMs + off * 86400000); dayOffMemo[k] = v; return v; }
-        function slitterDayBlocked(sid, plan) { var sec = Number(plan && plan.planDate); if (!isFinite(sec) || sec <= 0) return false; var d = new Date(sec * 1000); d.setHours(0, 0, 0, 0); return self.slitterOnVacationDay(sid, d.getTime()); }
+        function slitterDayBlocked(sid, plan) { var sec = Number(plan && plan.planDate); if (!isFinite(sec) || sec <= 0) return false; return self.slitterOnVacationDay(sid, C.startOfLocalDayMs(sec * 1000)); }
 
         var res = computeSlitterReassignment(movable, fixed, {
             slitters: self.slitters, weights: planOptions, dayCapacityMin: dayCapacityMin,
@@ -5045,8 +5048,7 @@
                     var actualMid = null;
                     if (isFinite(pdNum) && pdNum > 0) {
                         var pdMs = pdNum >= 1e12 ? pdNum : pdNum * 1000;
-                        var pdDate = new Date(pdMs);
-                        if (!isNaN(pdDate.getTime())) actualMid = new Date(pdDate.getFullYear(), pdDate.getMonth(), pdDate.getDate(), 0, 0, 0, 0).getTime();
+                        actualMid = mskMidnightOf(pdMs);   // московская полночь дня; битая дата → null
                     }
                     var actualLabel = actualMid != null ? formatPlanDayHeading(actualMid, 0) : 'другой день';
                     // #4418: говорим ПРАВДУ о результате. Задание могло разорваться по дням: часть
@@ -5141,13 +5143,13 @@
     // Арифметика по компонентам даты (как dayKeyFromOffset) — переживает перевод часов.
     // Ничего не нашли за горизонт — отдаём сегодня (лучше показать день, чем потерять задание).
     AtexProductionPlanning.prototype.nearestFreeDayMs = function(slitterId) {
-        var now = new Date(controllerNowMs(this));
+        var now = mskParts(controllerNowMs(this));   // «сегодня» — московский день сервера
         var sid = String(slitterId == null ? '' : slitterId);
         for (var i = 0; i < CALENDAR_HORIZON_DAYS; i++) {
-            var ms = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, 0, 0, 0, 0).getTime();
+            var ms = mskWallToMs(now.y, now.mo, now.d + i);
             if (this.dayOpenForWork(sid, ms)) return ms;
         }
-        return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+        return mskWallToMs(now.y, now.mo, now.d);
     };
 
     // #4566: МОЖНО ЛИ ставить станку работу в этот день — ОДИН предикат вместо трёх проверок по
@@ -5239,10 +5241,10 @@
         var closed = this.shiftClosedSlittersToday();
         var parts = Object.keys(closed).map(function(sid) {
             var slitter = (self.slitters || []).filter(function(s) { return String(s.id) === String(sid); })[0];
-            var d = new Date(Number(closed[sid]) * 1000);
+            var d = mskParts(Number(closed[sid]) * 1000);
             var p2 = function(x) { return (x < 10 ? '0' : '') + x; };
             return (slitter && slitter.label ? slitter.label : ('#' + sid))
-                + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                + ' · ' + p2(d.h) + ':' + p2(d.mi);
         });
         return parts.length ? ('Смена закрыта: ' + parts.join(', ')) : '';
     };
@@ -6036,12 +6038,12 @@
     }
 
     // #4572: unix-секунды → DATETIME 'ГГГГ-ММ-ДД ЧЧ:ММ:СС' для записи «Закончено». Само значение
-    // выбирает чистое правило `doneCloseMoment`; здесь только формат.
+    // выбирает чистое правило `doneCloseMoment`; здесь только формат (московская стена сервера).
     function formatDateTimeStamp(tsSec) {
-        var d = new Date(Number(tsSec) * 1000);
+        var d = mskParts(Number(tsSec) * 1000);
         function p(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
-            + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        return d.y + '-' + p(d.mo) + '-' + p(d.d)
+            + ' ' + p(d.h) + ':' + p(d.mi) + ':' + p(d.s);
     }
 
     // #3475: «Удалить» — снести все задания выбранного дня. Показывает подтверждение
@@ -7827,8 +7829,8 @@
         // есть просроченные относительно даты планирования. Если все позиции укладываются
         // в свой срок (dueKey ≥ planDateKey), окно не нужно — объединяем в один кластер.
         var planBaseMs = planBaseMidnightFrom(this.filter && this.filter.date, controllerNowMs(this));
-        var pbmD = new Date(planBaseMs);
-        var planDateKey = pbmD.getFullYear() * 10000 + (pbmD.getMonth() + 1) * 100 + pbmD.getDate();
+        var pbmD = mskParts(planBaseMs);
+        var planDateKey = pbmD.y * 10000 + pbmD.mo * 100 + pbmD.d;
 
         // Необеспеченные позиции, сгруппированные по совместимому профилю:
         // сырьё + направление намотки + длина намотки.
@@ -8163,8 +8165,7 @@
         var genVacationByDay = {};
         function vacationSetForDay(dayKey, planDateSec) {
             if (!(dayKey in genVacationByDay)) {
-                var d = new Date(Number(planDateSec) * 1000); d.setHours(0, 0, 0, 0);
-                genVacationByDay[dayKey] = self.vacationSlitterIdsForDay(d.getTime());
+                genVacationByDay[dayKey] = self.vacationSlitterIdsForDay(C.startOfLocalDayMs(Number(planDateSec) * 1000));
             }
             return genVacationByDay[dayKey];
         }
@@ -8306,8 +8307,7 @@
                 slitterDayBlocked: function(slitterId, plan){
                     var sec = Number(plan && plan.planDate);
                     if (!isFinite(sec) || sec <= 0) return false;
-                    var d = new Date(sec * 1000); d.setHours(0, 0, 0, 0);
-                    return self.slitterOnVacationDay(slitterId, d.getTime());
+                    return self.slitterOnVacationDay(slitterId, C.startOfLocalDayMs(sec * 1000));
                 },
                 log: function(ev){
                     if (ev.event === 'start') console.log('[pp] ⚖ выравнивание загрузки — старт:', fmt(ev.load));
@@ -8619,8 +8619,8 @@
                         day: (function() {
                             var ts = Number(cutMainValue);
                             if (!isFinite(ts) || ts <= 0) return '';
-                            var dt = new Date(ts * 1000), pz = function(x) { return (x < 10 ? '0' : '') + x; };
-                            return pz(dt.getDate()) + '.' + pz(dt.getMonth() + 1) + '.' + dt.getFullYear();
+                            var dt = mskParts(ts * 1000), pz = function(x) { return (x < 10 ? '0' : '') + x; };
+                            return pz(dt.d) + '.' + pz(dt.mo) + '.' + dt.y;
                         })(),
                         after: plannedRuns,
                         details: 'создано задание на ' + plannedRuns + ' проходов' +
@@ -12562,9 +12562,9 @@
             }
         }
         function clockOf(tsSec) {
-            var d = new Date(Number(tsSec) * 1000);
-            return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2)
-                + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+            var d = mskParts(Number(tsSec) * 1000);
+            return ('0' + d.d).slice(-2) + '.' + ('0' + d.mo).slice(-2)
+                + ' ' + ('0' + d.h).slice(-2) + ':' + ('0' + d.mi).slice(-2);
         }
         try {
             console.warn('[pp] ⚠️ #4438: план разошёлся с хранимой наладкой — свожу встык сразу после записи. '

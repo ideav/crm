@@ -948,11 +948,13 @@
     // Действия
     // ------------------------------------------------------------------
 
+    // Фильтр заказов по умолчанию: с вчерашнего дня.
+    function defaultFilterFrom() {
+        return C.localIsoDateFromMs(C.addLocalDaysMs(C.serverNowMs(), -1));
+    }
+
     function todayIso() {
-        var now = new Date();
-        return now.getFullYear() + '-' +
-            String(now.getMonth() + 1).padStart(2, '0') + '-' +
-            String(now.getDate()).padStart(2, '0');
+        return C.localIsoDateFromMs(C.serverNowMs());   // московская дата сервера (#5800)
     }
 
     function loadOrders() {
@@ -1698,8 +1700,7 @@
         var toEl = document.getElementById('atex-orders-to');
         var searchEl = document.getElementById('atex-orders-search');
         if (fromEl) {
-            var yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
-            state.filterFrom = yesterday.toISOString().slice(0, 10);
+            state.filterFrom = defaultFilterFrom();
             fromEl.value = state.filterFrom;
             fromEl.addEventListener('change', function() { state.filterFrom = fromEl.value; loadOrders(); });
         }
@@ -1997,6 +1998,8 @@
 
     // Чистые функции — для модульных тестов (без DOM/сети).
     window.AtexOrdersTesting = {
+        todayIso: todayIso,
+        defaultFilterFrom: defaultFilterFrom,
         normalizeFieldName: normalizeFieldName,
         normalizeSearchText: normalizeSearchText,
         parseWidth: parseWidth,

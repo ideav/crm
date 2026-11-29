@@ -44,7 +44,8 @@ function assert(cond, name) {
     if (cond) passed++; else process.exitCode = 1;
 }
 
-function utc(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0, 0); }
+// Момент по московскому стеночному времени (время atex — серверное, #5800).
+function utc(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0, 0) - 3 * 3600 * 1000; }
 
 // ── 1) Обрезка Примечаний до 10 символов (#4238); пусто → «Отпуск» ───────────────────────────────────
 (function () {

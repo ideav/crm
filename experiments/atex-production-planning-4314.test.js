@@ -18,7 +18,8 @@
 //
 // rules: DUR-setup-on-change
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 var planning = require('../download/atex/js/production-planning.js').planning;
 
 var passed = 0, total = 0;

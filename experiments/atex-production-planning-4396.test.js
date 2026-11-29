@@ -19,7 +19,8 @@
 //
 // rules: none (defect #4396)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 // ── Минимальный DOM-стаб (как в atex-production-planning-4381.test.js) ──
 function StubNode(tag) {

@@ -49,6 +49,12 @@
     var localDateMs = C.localDateMs;
     var localIsoDateFromMs = C.localIsoDateFromMs;
     var startOfLocalDayMs = C.startOfLocalDayMs;
+    var addLocalDaysMs = C.addLocalDaysMs;
+    var localDayKey = C.localDayKey;
+    var localDow = C.localDow;
+    var mskParts = C.mskParts;
+    var mskWallToMs = C.mskWallToMs;
+    var serverNowMs = C.serverNowMs;
 
     // ───────────────────────── Чистое ядро ─────────────────────────
 
@@ -162,9 +168,7 @@
     }
 
     function todayISO() {
-        var d = new Date();
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        return localIsoDateFromMs(serverNowMs());
     }
 
     function normalizeMode(mode) {
@@ -182,9 +186,8 @@
         if (/^\d{9,13}$/.test(s)) {
             var num = Number(s);
             var ms = num >= 1e12 ? num : num * 1000;
-            var stamp = new Date(ms);
-            var year = stamp.getFullYear();
-            if (!isNaN(stamp.getTime()) && year >= 2001 && year <= 2100) return ms;
+            var year = mskParts(ms).y;
+            if (isFinite(ms) && year >= 2001 && year <= 2100) return ms;
         }
         var iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
         if (iso) return localDateMs(iso[1], iso[2], iso[3], iso[4], iso[5], iso[6]);
@@ -225,9 +228,8 @@
 
     // Миллисекунды → ключ дня ГГГГММДД (локальный день).
     function dayKeyFromMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return null;
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        if (isNaN(Number(ms))) return null;
+        return localDayKey(Number(ms));
     }
 
     // Рабочий ли день. calendarByDay: { ГГГГММДД: 'Праздничный день'|'Рабочий день' } (исключения);
@@ -242,34 +244,32 @@
 
     // Рабочий ли календарный день (по мс). Пустая/битая дата → считаем рабочим (не помечаем).
     function dayIsWorking(ms, calendarByDay) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return true;
-        return dayTypeWorking(dayKeyFromMs(d.getTime()), d.getDay(), calendarByDay);
+        if (isNaN(Number(ms))) return true;
+        return dayTypeWorking(dayKeyFromMs(Number(ms)), localDow(Number(ms)), calendarByDay);
     }
 
     function shiftIsoDate(iso, days) {
         var ms = parseDateTimeMs(iso);
-        if (ms == null) ms = Date.now();
-        var d = new Date(ms);
-        return localIsoDateFromMs(new Date(d.getFullYear(), d.getMonth(), d.getDate() + Number(days || 0), 0, 0, 0, 0).getTime());
+        if (ms == null) ms = serverNowMs();
+        return localIsoDateFromMs(addLocalDaysMs(ms, Number(days || 0)));
     }
 
     function formatDateShort(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1);
+        return pad(d.d) + '.' + pad(d.mo);
     }
 
     function formatDateFull(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear();
+        return pad(d.d) + '.' + pad(d.mo) + '.' + d.y;
     }
 
     function formatTime(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return pad(d.h) + ':' + pad(d.mi);
     }
 
     function rangeLabel(startMs, endMs) {
@@ -281,18 +281,18 @@
     function ganttRange(anchorIso, mode) {
         var normalized = normalizeMode(mode);
         var anchorMs = parseDateTimeMs(anchorIso);
-        if (anchorMs == null) anchorMs = startOfLocalDayMs(Date.now());
+        if (anchorMs == null) anchorMs = startOfLocalDayMs(serverNowMs());
         var anchorDay = startOfLocalDayMs(anchorMs);
         var startMs, endMs;
         if (normalized === 'week') {
-            var wd = new Date(anchorDay).getDay();
+            var wd = localDow(anchorDay);
             var mondayOffset = (wd + 6) % 7;
             startMs = anchorDay - mondayOffset * GANTT_DAY_MS;
             endMs = startMs + 7 * GANTT_DAY_MS;
         } else if (normalized === 'month') {
-            var m = new Date(anchorDay);
-            startMs = new Date(m.getFullYear(), m.getMonth(), 1, 0, 0, 0, 0).getTime();
-            endMs = new Date(m.getFullYear(), m.getMonth() + 1, 1, 0, 0, 0, 0).getTime();
+            var m = mskParts(anchorDay);
+            startMs = mskWallToMs(m.y, m.mo, 1);
+            endMs = mskWallToMs(m.y, m.mo + 1, 1);
         } else {
             var days = normalized === 'three' ? 3 : 1;
             startMs = anchorDay;
@@ -317,8 +317,8 @@
         var range = ganttRange(anchorIso, mode);
         var dir = Number(direction) || 0;
         if (range.mode === 'month') {
-            var d = new Date(range.startMs);
-            return localIsoDateFromMs(new Date(d.getFullYear(), d.getMonth() + dir, 1, 0, 0, 0, 0).getTime());
+            var d = mskParts(range.startMs);
+            return localIsoDateFromMs(mskWallToMs(d.y, d.mo + dir, 1));
         }
         var step = range.mode === 'week' ? 7 : (range.mode === 'three' ? 3 : 1);
         return shiftIsoDate(range.startIso, dir * step);
@@ -349,7 +349,7 @@
     // производства» (deep-link ?from=..&to=..). mode подбирается по длине (px/мин, подсветка).
     function ganttRangeFromTo(fromIso, toIso) {
         var fromMs = parseDateTimeMs(fromIso);
-        if (fromMs == null) fromMs = startOfLocalDayMs(Date.now());
+        if (fromMs == null) fromMs = startOfLocalDayMs(serverNowMs());
         var startMs = startOfLocalDayMs(fromMs);
         var toMs = parseDateTimeMs(toIso);
         var endDayMs = toMs == null ? startMs : startOfLocalDayMs(toMs);
@@ -378,14 +378,14 @@
     function modeRangeFromDate(dateIso, mode) {
         var normalized = normalizeMode(mode);
         var startMs = parseDateTimeMs(dateIso);
-        if (startMs == null) startMs = Date.now();
+        if (startMs == null) startMs = serverNowMs();
         var startDayMs = startOfLocalDayMs(startMs);
         var fromIso = localIsoDateFromMs(startDayMs);
         var toIso;
         if (normalized === 'month') {
             // «Месяц» от даты: то же число следующего месяца минус день (окно ≈ месяц).
-            var d = new Date(startDayMs);
-            var nextMonthMs = new Date(d.getFullYear(), d.getMonth() + 1, d.getDate(), 0, 0, 0, 0).getTime();
+            var d = mskParts(startDayMs);
+            var nextMonthMs = mskWallToMs(d.y, d.mo + 1, d.d);
             toIso = localIsoDateFromMs(nextMonthMs - GANTT_DAY_MS);
         } else {
             var span = normalized === 'week' ? 7 : (normalized === 'three' ? 3 : 1);
@@ -419,7 +419,7 @@
 
     function cutStatus(cut, nowMs, managerMode) {
         var now = Number(nowMs);
-        if (!isFinite(now)) now = Date.now();
+        if (!isFinite(now)) now = serverNowMs();
         // #5145: режим продаж — план к сроку и факт, без производственных статусов.
         if (managerMode) {
             var managerEndMs = parseDateTimeMs(cut && cut.endDate);
@@ -504,9 +504,8 @@
     }
 
     function floorToHourMs(ms) {
-        var d = new Date(ms);
-        d.setMinutes(0, 0, 0);
-        return d.getTime();
+        var p = mskParts(ms);
+        return mskWallToMs(p.y, p.mo, p.d, p.h);
     }
     function ceilToHourMs(ms) {
         var f = floorToHourMs(ms);
@@ -531,7 +530,7 @@
             if (maxMs == null || barEndMs > maxMs) maxMs = barEndMs;
         });
         if (minMs == null || maxMs == null) {
-            var dayMs = range && range.startMs != null ? startOfLocalDayMs(range.startMs) : startOfLocalDayMs(Date.now());
+            var dayMs = range && range.startMs != null ? startOfLocalDayMs(range.startMs) : startOfLocalDayMs(serverNowMs());
             minMs = dayMs + startHour * GANTT_HOUR_MS;
             maxMs = dayMs + endHour * GANTT_HOUR_MS;
         }
@@ -820,7 +819,7 @@
             }
         });
         if (!order.length) {
-            var dayMs0 = range && range.startMs != null ? startOfLocalDayMs(range.startMs) : startOfLocalDayMs(Date.now());
+            var dayMs0 = range && range.startMs != null ? startOfLocalDayMs(range.startMs) : startOfLocalDayMs(serverNowMs());
             return [{ startMs: dayMs0 + startHour * GANTT_HOUR_MS, endMs: dayMs0 + endHour * GANTT_HOUR_MS + tailMs }];
         }
         return order.sort(function(a, b) { return a - b; }).map(function(d) { return byDay[d]; });
@@ -885,7 +884,7 @@
         scale.segments.forEach(function(seg, si) {
             ticks.push({
                 ms: seg.startMs,
-                hour: new Date(seg.startMs).getHours(),
+                hour: mskParts(seg.startMs).h,
                 leftPx: seg.leftPx,
                 label: formatTime(seg.startMs),
                 dateLabel: formatDateShort(seg.startMs),
@@ -903,7 +902,7 @@
                 if (leftPx - seg.leftPx < minPx || (hasNextDay && segEndPx - leftPx < minPx)) continue;
                 ticks.push({
                     ms: ms,
-                    hour: new Date(ms).getHours(),
+                    hour: mskParts(ms).h,
                     leftPx: leftPx,
                     label: formatTime(ms),
                     dateLabel: '',
@@ -1145,10 +1144,10 @@
         if (setup.material > 0) lines.push('Смена сырья: ' + setup.material + ' мин');
         // #3700: суммарное «Резка и Лидер» (если отчёт отдал cut_time).
         if (cut && cut.cutTimeMin != null) lines.push('Резка и лидер: ' + Math.max(0, stripNum(cut.cutTimeMin)) + ' мин');
-        if (tr.planMs != null) lines.push('План: ' + formatDateTimeMinute(new Date(tr.planMs)));
-        if (tr.actualStartMs != null) lines.push('Старт факт: ' + formatDateTimeMinute(new Date(tr.actualStartMs)));
-        if (tr.actualEndMs != null) lines.push('Финиш факт: ' + formatDateTimeMinute(new Date(tr.actualEndMs)));
-        if (tr.deadlineMs != null) lines.push('Дедлайн: ' + formatDateTimeMinute(new Date(tr.deadlineMs)));
+        if (tr.planMs != null) lines.push('План: ' + formatDateTimeMinute(tr.planMs));
+        if (tr.actualStartMs != null) lines.push('Старт факт: ' + formatDateTimeMinute(tr.actualStartMs));
+        if (tr.actualEndMs != null) lines.push('Финиш факт: ' + formatDateTimeMinute(tr.actualEndMs));
+        if (tr.deadlineMs != null) lines.push('Дедлайн: ' + formatDateTimeMinute(tr.deadlineMs));
         lines.push('Статус: ' + status.label);
         // #4847: ссылки нет (нет WRITE на «Задание в производство») — и строки «открыть» нет.
         if (linkify !== false) lines.push('→ открыть в планировании');
@@ -2064,7 +2063,7 @@
         return this._metadataPromise;
     };
 
-    AtexCutGantt.prototype.nowMs = function() { return Date.now(); };
+    AtexCutGantt.prototype.nowMs = function() { return serverNowMs(); };
 
     AtexCutGantt.prototype.loadSlitters = function() {
         return this.getJson('object/' + encodeURIComponent(this.slitterTable) + '/?JSON_OBJ&LIMIT=0,1000').then(function(rows) {

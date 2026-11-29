@@ -150,7 +150,7 @@
         var op = String(action || (ctx._ppOp || 'plan'));
         if (!ctx._journalSession || ctx._journalSessionOp !== op) {
             ctx._journalSessionOp = op;
-            ctx._journalSession = op + '-' + Math.floor(Date.now() / 1000);
+            ctx._journalSession = op + '-' + Math.floor(serverNowMs() / 1000);
             ctx._journalRows = 0;
         }
         return ctx._journalSession;
@@ -215,7 +215,7 @@
         put(r.after, journalNum(rec.after));
         put(r.details, journalText(rec.details));
         put(r.user, String((ctx.user && (ctx.user.name || ctx.user.login)) || ctx.userName || ''));
-        return addMainValueField(jm.meta, f, Math.floor(Date.now() / 1000));
+        return addMainValueField(jm.meta, f, Math.floor(serverNowMs() / 1000));   // время сервера (#5800)
     }
 
     // Отправка одной готовой строки. Ошибка гасится здесь — действие продолжается.
@@ -383,13 +383,13 @@
         if (!journalMeta(ctx)) return Promise.resolve(0);
         var byId = {};
         (snapshot || []).forEach(function(c) { byId[String(c.id)] = c; });
-        // #4636: день по плановому старту — «в какой день это стояло и куда уехало».
+        // #4636: день по плановому старту — «в какой день это стояло и куда уехало» (по Москве).
         var dayOf = function(ts) {
             var n = Number(ts);
             if (!isFinite(n) || n <= 0) return '';
-            var d = new Date(n * 1000);
+            var d = mskParts(n * 1000);
             var p = function(x) { return (x < 10 ? '0' : '') + x; };
-            return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear();
+            return p(d.d) + '.' + p(d.mo) + '.' + d.y;
         };
         var runsOf = function(id) {
             var c = byId[String(id)];

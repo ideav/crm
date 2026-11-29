@@ -57,6 +57,36 @@
     var formatDateTimeMinute = C.formatDateTimeMinute;
     var el = C.el;   // DOM-контроллер — 20-controller.js
 
+    // Время планирования — московское время сервера (UTC+3 круглый год, #5800): начало дня,
+    // ключ дня, день недели, рабочий день «Календаря», отпуска, полночь базы плана, конец смены и
+    // «сейчас» считаются этими помощниками. Пояс и часы браузера в планировании не участвуют.
+    var mskParts = C.mskParts;          // мс → { y, mo, d, h, mi, s } московской стены
+    var mskWallToMs = C.mskWallToMs;    // московская стена → мс (переполнение дня/месяца — как Date.UTC)
+    var serverNowMs = C.serverNowMs;    // «сейчас» сервера: часы устройства + сдвиг по заголовку Date
+    // Московские части момента ms; не число или вне диапазона Date → null.
+    function mskPartsOrNull(ms) {
+        var n = Number(ms);
+        if (!isFinite(n) || isNaN(new Date(n).getTime())) return null;
+        return mskParts(n);
+    }
+    // Московская полночь дня момента ms; негодный момент → null.
+    function mskMidnightOf(ms) {
+        var p = mskPartsOrNull(ms);
+        return p ? mskWallToMs(p.y, p.mo, p.d) : null;
+    }
+    // Ключ московского дня ГГГГММДД; негодный момент → null.
+    function mskDayKeyOf(ms) {
+        var p = mskPartsOrNull(ms);
+        return p ? p.y * 10000 + p.mo * 100 + p.d : null;
+    }
+    // «ГГГГ-ММ-ДДTЧЧ:ММ[:СС]» / «ГГГГ-ММ-ДД ЧЧ:ММ[:СС]» без пояса — московская стена → мс.
+    // Другой формат → null (разбирает вызывающий).
+    function mskWallStringMs(s) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(s == null ? '' : s).trim());
+        if (!m) return null;
+        return mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+    }
+
     // #4665: подбор ТИПОРАЗМЕРА упаковки (короб и норма укладки) — общий модуль
     // download/atex/js/packaging-size.js. В браузере он подключён шаблоном
     // (window.AtexPackagingSize), в Node приезжает соседним файлом рядом с бандлом.
@@ -765,10 +795,9 @@
         if (/^\d{9,13}$/.test(s)) {
             var num = Number(s);
             var ms = num >= 1e12 ? num : num * 1000;
-            var d = new Date(ms);
-            var year = d.getFullYear();
-            if (!isNaN(d.getTime()) && year >= 2001 && year <= 2100) {
-                return year * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+            var p = mskPartsOrNull(ms);
+            if (p && p.y >= 2001 && p.y <= 2100) {
+                return p.y * 10000 + p.mo * 100 + p.d;
             }
         }
         return batchDateKey(s);
@@ -789,11 +818,10 @@
         else {
             var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
             if (!m) return null;
-            ms = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0).getTime();
+            ms = mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3]));
         }
-        var d = new Date(ms);
-        if (isNaN(d.getTime())) return null;
-        var cutMid = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+        var cutMid = mskMidnightOf(ms);
+        if (cutMid == null) return null;
         return Math.round((cutMid - base) / 86400000);
     }
 
@@ -817,10 +845,10 @@
     function dayKeyFromOffset(baseMidnightMs, dayOffset) {
         var base = Number(baseMidnightMs), off = Number(dayOffset);
         if (!isFinite(base) || !isFinite(off)) return null;
-        var b = new Date(base);
-        if (isNaN(b.getTime())) return null;
-        var d = new Date(b.getFullYear(), b.getMonth(), b.getDate() + Math.round(off), 0, 0, 0, 0);
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        var b = mskPartsOrNull(base);
+        if (!b) return null;
+        var d = mskParts(mskWallToMs(b.y, b.mo, b.d + Math.round(off)));
+        return d.y * 10000 + d.mo * 100 + d.d;
     }
 
     // #3599: видимость по ДИАПАЗОНУ дат [dateFrom; dateTo] (раньше — один день). Пустые
@@ -956,32 +984,23 @@
         return msg == null ? '' : String(msg).trim();
     }
 
-    // Текущая дата как «ГГГГ-ММ-ДД» для <input type=date> (только браузер).
+    // Сегодня сервера (Москва) как «ГГГГ-ММ-ДД» для <input type=date>.
     function todayISO() {
-        var d = new Date();
-        var m = String(d.getMonth() + 1); if (m.length < 2) m = '0' + m;
-        var day = String(d.getDate()); if (day.length < 2) day = '0' + day;
-        return d.getFullYear() + '-' + m + '-' + day;
+        return C.localIsoDateFromMs(serverNowMs());
     }
 
-    // #3602: миллисекунды → «ГГГГ-ММ-ДД» (локальный день) для значения фильтра дат.
+    // #3602: миллисекунды → «ГГГГ-ММ-ДД» (московский день) для значения фильтра дат.
     function isoDateFromMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return '';
-        var m = String(d.getMonth() + 1); if (m.length < 2) m = '0' + m;
-        var day = String(d.getDate()); if (day.length < 2) day = '0' + day;
-        return d.getFullYear() + '-' + m + '-' + day;
+        if (!mskPartsOrNull(ms)) return '';
+        return C.localIsoDateFromMs(Number(ms));
     }
 
     // #3508 п.1: сдвиг даты фильтра «ГГГГ-ММ-ДД» на ±N дней (стрелки листания).
-    // Пустую/чужую дату трактуем как сегодня — первый клик задаёт конкретный день.
+    // Пустую/чужую дату трактуем как сегодня сервера — первый клик задаёт конкретный день.
     function shiftPlanDate(dateStr, deltaDays) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
-        var d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0) : new Date();
-        d.setDate(d.getDate() + deltaDays);
-        var mm = String(d.getMonth() + 1); if (mm.length < 2) mm = '0' + mm;
-        var dd = String(d.getDate()); if (dd.length < 2) dd = '0' + dd;
-        return d.getFullYear() + '-' + mm + '-' + dd;
+        var p = mskParts(m ? mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3])) : serverNowMs());
+        return C.localIsoDateFromMs(mskWallToMs(p.y, p.mo, p.d + deltaDays));
     }
 
     // #3475: «ГГГГ-ММ-ДД» → «ДД.ММ.ГГГГ» для подписей (подтверждение/тост удаления дня).
@@ -1009,20 +1028,21 @@
         if (baseMidnightMs == null || baseMidnightMs === '') return '';
         var base = Number(baseMidnightMs);
         if (!isFinite(base)) return '';
-        var d = new Date(base + (Number(dayOffset) || 0) * 86400000);
-        if (isNaN(d.getTime())) return '';
-        var wd = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][d.getDay()];
+        var t = base + (Number(dayOffset) || 0) * 86400000;
+        var d = mskPartsOrNull(t);
+        if (!d) return '';
+        var wd = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][C.localDow(t)];
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return wd + ', ' + pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear();
+        return wd + ', ' + pad(d.d) + '.' + pad(d.mo) + '.' + d.y;
     }
 
-    // Полночь (мс) базовой даты планирования: дата из фильтра «.atex-pp-input»
-    // («ГГГГ-ММ-ДД»), даже если в прошлом; без выбранной даты — сегодня (nowMs).
+    // Московская полночь (мс) базовой даты планирования: дата из фильтра «.atex-pp-input»
+    // («ГГГГ-ММ-ДД»), даже если в прошлом; без выбранной даты — сегодня сервера (nowMs).
     function planBaseMidnightFrom(dateStr, nowMs) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
-        var d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0)
-                  : new Date(Number(nowMs) || Date.now());
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+        var ms = m ? mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3]))
+                   : (Number(nowMs) || serverNowMs());
+        return C.startOfLocalDayMs(ms);
     }
 
     // #4396: «день вставки» формы нового задания. Валиден только полный «ГГГГ-ММ-ДД» (то же, что
@@ -1035,46 +1055,45 @@
     }
 
     // #3764: unix-секунды → значение `<input type="datetime-local">` («ГГГГ-ММ-ДДTЧЧ:ММ»,
-    // локальное время — как и отображение DATETIME через new Date(sec*1000)). Пусто/мусор → ''.
+    // московское время сервера). Пусто/мусор → ''.
     function unixToDatetimeLocal(sec) {
         var n = Number(sec);
         if (!isFinite(n) || n <= 0) return '';
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return '';
+        var d = mskPartsOrNull(n * 1000);
+        if (!d) return '';
         function pad(x) { return (x < 10 ? '0' : '') + x; }
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
-            'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return d.y + '-' + pad(d.mo) + '-' + pad(d.d) + 'T' + pad(d.h) + ':' + pad(d.mi);
     }
 
-    // #3764: значение `<input type="datetime-local">` → unix-секунды (локальное время). null —
+    // #3764: значение `<input type="datetime-local">` (московское время) → unix-секунды. null —
     // пусто/нераспознано. Секунды обнуляем (поле даёт минутную точность).
     function datetimeLocalToUnix(value) {
         var s = String(value == null ? '' : value).trim();
         var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s);
         if (!m) return null;
-        var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0, 0);
-        if (isNaN(d.getTime())) return null;
-        return Math.floor(d.getTime() / 1000);
+        var ms = mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), 0);
+        if (!mskPartsOrNull(ms)) return null;
+        return Math.floor(ms / 1000);
     }
 
-    // #3787: unix-секунды → «DD.MM.YYYY» (время дописываем, только если не полночь — отпуск
-    // обычно цельными днями, «00:00» был бы шумом). Пусто/мусор → ''.
+    // #3787: unix-секунды → «DD.MM.YYYY» по Москве (время дописываем, только если не полночь —
+    // отпуск обычно цельными днями, «00:00» был бы шумом). Пусто/мусор → ''.
     function formatDowntimeBound(sec) {
         var n = Number(sec);
         if (!isFinite(n) || n <= 0) return '';
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return '';
+        var d = mskPartsOrNull(n * 1000);
+        if (!d) return '';
         function pad(x) { return (x < 10 ? '0' : '') + x; }
-        var s = pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear();
-        if (d.getHours() || d.getMinutes()) s += ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        var s = pad(d.d) + '.' + pad(d.mo) + '.' + d.y;
+        if (d.h || d.mi) s += ' ' + pad(d.h) + ':' + pad(d.mi);
         return s;
     }
 
-    // #3787: «ГГГГ-ММ-ДД» → полночь (мс, локально); null при нераспознанном (без подмены «сегодня»).
+    // #3787: «ГГГГ-ММ-ДД» → московская полночь (мс); null при нераспознанном (без подмены «сегодня»).
     function isoDayMidnightMs(dateStr) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
         if (!m) return null;
-        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0).getTime();
+        return mskWallToMs(Number(m[1]), Number(m[2]), Number(m[3]));
     }
 
     // #3787: подпись об отпуске(ах) станка, пересекающих отображаемый диапазон [dateFrom; dateTo]
@@ -1244,7 +1263,7 @@
 
     function nextCutMainValue(cuts, nowMs, state) {
         var ms = Number(nowMs);
-        if (!isFinite(ms) || ms <= 0) ms = Date.now();
+        if (!isFinite(ms) || ms <= 0) ms = serverNowMs();
         var byTime = Math.floor(ms / 1000);
         var byExisting = maxNumericCutNumber(cuts) + 1;
         var byState = state && isFinite(Number(state.last)) ? Number(state.last) + 1 : 1;
@@ -1264,7 +1283,7 @@
 
     function controllerNowMs(controller) {
         if (controller && typeof controller.nowMs === 'function') return controller.nowMs();
-        return Date.now();
+        return serverNowMs();   // «сейчас» сервера, не часы планшета (#5800)
     }
 
     function traceCutCreatePayload(scope, meta, reqIds, fields, controller, requiredKeys) {
@@ -1602,10 +1621,10 @@
     function formatPlanStamp(ts) {
         var n = Number(ts);
         if (!isFinite(n) || n <= 0) return '—';
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return '—';
+        var d = mskPartsOrNull(n * 1000);
+        if (!d) return '—';
         function p2(x) { return (x < 10 ? '0' : '') + x; }
-        return p2(d.getDate()) + '.' + p2(d.getMonth() + 1) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+        return p2(d.d) + '.' + p2(d.mo) + ' ' + p2(d.h) + ':' + p2(d.mi);
     }
 
     // #4518: КАЛЕНДАРНЫЙ ДЕНЬ планового старта (unix-секунды → YYYYMMDD). Нужен там, где «сдвиг
@@ -1613,9 +1632,7 @@
     function planStartDayKey(ts) {
         var n = Number(ts);
         if (!isFinite(n) || n <= 0) return null;
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return null;
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        return mskDayKeyOf(n * 1000);
     }
 
     // #4417: РАЗБОР непринятого плана «Упорядочить» — что именно поменялось у каждого задания.
@@ -2448,14 +2465,14 @@
         return isNaN(t) ? Infinity : t;
     }
 
-    // #3769: YYYYMMDD-ключ (как у planDateDayKey/batchDateKey для дат) → Date (полночь
-    // местного времени) для арифметики по календарным дням. Невалидный/Infinity → null.
+    // #3769: YYYYMMDD-ключ (как у planDateDayKey/batchDateKey для дат) → Date (московская
+    // полночь) для арифметики по календарным дням. Невалидный/Infinity → null.
     function dayKeyToDate(key) {
         var n = Number(key);
         if (!isFinite(n) || n < 10000101 || n > 99991231) return null;
         var y = Math.floor(n / 10000), m = Math.floor(n / 100) % 100, d = n % 100;
         if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-        var dt = new Date(y, m - 1, d);
+        var dt = new Date(mskWallToMs(y, m, d));
         return isNaN(dt.getTime()) ? null : dt;
     }
 
@@ -2463,8 +2480,9 @@
     function formatDayKey(key) {
         var dt = dayKeyToDate(key);
         if (!dt) return '';
+        var p = mskParts(dt.getTime());
         var p2 = function(x) { return (x < 10 ? '0' : '') + x; };
-        return p2(dt.getDate()) + '.' + p2(dt.getMonth() + 1) + '.' + dt.getFullYear();
+        return p2(p.d) + '.' + p2(p.mo) + '.' + p.y;
     }
 
     // #4064: на сколько ДНЕЙ размещение (placementDayKey, YYYYMMDD) позже срока (dueKey, YYYYMMDD).
@@ -2606,6 +2624,8 @@
             if (!isFinite(num)) return null;
             return Math.floor(num >= 1e12 ? num / 1000 : num);
         }
+        var wall = mskWallStringMs(s);   // DATETIME без пояса — московская стена сервера
+        if (wall != null) return isNaN(wall) ? null : Math.floor(wall / 1000);
         var t = Date.parse(s);
         return isNaN(t) ? null : Math.floor(t / 1000);
     }
@@ -3144,9 +3164,9 @@
         });
         var close = nextFact;
         if (isFinite(shiftEndMin) && shiftEndMin > 0) {
-            var d = new Date(factTs * 1000);
-            var shiftEnd = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate(),
-                Math.floor(shiftEndMin / 60), Math.round(shiftEndMin % 60), 0, 0).getTime() / 1000);
+            var d = mskParts(factTs * 1000);   // конец смены — по московской стене дня факта
+            var shiftEnd = Math.floor(mskWallToMs(d.y, d.mo, d.d,
+                Math.floor(shiftEndMin / 60), Math.round(shiftEndMin % 60), 0) / 1000);
             if (close == null || shiftEnd < close) close = shiftEnd;
         }
         if (close == null || close < factTs) close = factTs;
@@ -3419,10 +3439,9 @@
         if (!/^\d+$/.test(s)) return false;
         var n = Number(s);
         if (!isFinite(n) || n < 1000000000) return false;
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return false;
-        var year = d.getFullYear();
-        return year >= 2001 && year <= 2100;
+        var d = mskPartsOrNull(n * 1000);
+        if (!d) return false;
+        return d.y >= 2001 && d.y <= 2100;
     }
 
     function refSearchHelper() {
@@ -3625,7 +3644,7 @@
         var op = String(action || (ctx._ppOp || 'plan'));
         if (!ctx._journalSession || ctx._journalSessionOp !== op) {
             ctx._journalSessionOp = op;
-            ctx._journalSession = op + '-' + Math.floor(Date.now() / 1000);
+            ctx._journalSession = op + '-' + Math.floor(serverNowMs() / 1000);
             ctx._journalRows = 0;
         }
         return ctx._journalSession;
@@ -3690,7 +3709,7 @@
         put(r.after, journalNum(rec.after));
         put(r.details, journalText(rec.details));
         put(r.user, String((ctx.user && (ctx.user.name || ctx.user.login)) || ctx.userName || ''));
-        return addMainValueField(jm.meta, f, Math.floor(Date.now() / 1000));
+        return addMainValueField(jm.meta, f, Math.floor(serverNowMs() / 1000));   // время сервера (#5800)
     }
 
     // Отправка одной готовой строки. Ошибка гасится здесь — действие продолжается.
@@ -3858,13 +3877,13 @@
         if (!journalMeta(ctx)) return Promise.resolve(0);
         var byId = {};
         (snapshot || []).forEach(function(c) { byId[String(c.id)] = c; });
-        // #4636: день по плановому старту — «в какой день это стояло и куда уехало».
+        // #4636: день по плановому старту — «в какой день это стояло и куда уехало» (по Москве).
         var dayOf = function(ts) {
             var n = Number(ts);
             if (!isFinite(n) || n <= 0) return '';
-            var d = new Date(n * 1000);
+            var d = mskParts(n * 1000);
             var p = function(x) { return (x < 10 ? '0' : '') + x; };
-            return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear();
+            return p(d.d) + '.' + p(d.mo) + '.' + d.y;
         };
         var runsOf = function(id) {
             var c = byId[String(id)];
@@ -7781,12 +7800,10 @@
         return cur >= we;
     }
 
-    // #3898: полночь (локального) дня для метки в мс. Шкала календарная — как dayKeyFromMs.
+    // #3898: московская полночь дня для метки в мс. Шкала календарная — как dayKeyFromMs.
     function startOfDayMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return NaN;
-        d.setHours(0, 0, 0, 0);
-        return d.getTime();
+        var mid = mskMidnightOf(ms);
+        return mid == null ? NaN : mid;
     }
 
     // #3898: длина окна отпуска [startSec; endSec] (unix-сек) в КАЛЕНДАРНЫХ днях — сколько
@@ -7825,11 +7842,9 @@
         return m ? (Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1])) : null;
     }
 
-    // #3788: миллисекунды → ключ дня ГГГГММДД (локальный день).
+    // #3788: миллисекунды → ключ дня ГГГГММДД (московский день).
     function dayKeyFromMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return null;
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        return mskDayKeyOf(ms);
     }
 
     // #3788: рабочий ли день. calendarByDay: { ГГГГММДД: 'Праздничный день'|'Рабочий день' }
@@ -7842,11 +7857,12 @@
         return dow !== 0 && dow !== 6;
     }
 
-    // #3788: рабочий ли календарный день (по мс). Пустая/битая дата → считаем рабочим (не блокируем).
+    // #3788: рабочий ли календарный (московский) день (по мс). Пустая/битая дата → считаем рабочим
+    // (не блокируем).
     function dayIsWorking(ms, calendarByDay) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return true;
-        return dayTypeWorking(dayKeyFromMs(d.getTime()), d.getDay(), calendarByDay);
+        var key = mskDayKeyOf(ms);
+        if (key == null) return true;
+        return dayTypeWorking(key, C.localDow(Number(ms)), calendarByDay);
     }
 
     // #3788: нерабочие (выходные/праздничные) дни горизонта [0..horizonDays] от базы →
@@ -7857,14 +7873,14 @@
     function calendarBlockedRanges(calendarByDay, baseMidnightMs, horizonDays) {
         var base = Number(baseMidnightMs);
         if (!isFinite(base)) return [];
-        var bd = new Date(base);
-        if (isNaN(bd.getTime())) return [];
+        var bd = mskPartsOrNull(base);
+        if (!bd) return [];
         var H = Math.max(0, Number(horizonDays) || 0);
         var offs = [];
         for (var d = 0; d <= H; d++) {
-            // setDate(+d) — корректный календарный день (без накопления через DST, в МСК DST нет).
-            var day = new Date(bd.getFullYear(), bd.getMonth(), bd.getDate() + d, 0, 0, 0, 0);
-            if (!dayTypeWorking(dayKeyFromMs(day.getTime()), day.getDay(), calendarByDay)) offs.push(d);
+            // Московская полночь дня d по компонентам даты (UTC+3 без перевода часов).
+            var day = mskWallToMs(bd.y, bd.mo, bd.d + d);
+            if (!dayTypeWorking(dayKeyFromMs(day), C.localDow(day), calendarByDay)) offs.push(d);
         }
         var out = [];
         for (var i = 0; i < offs.length; ) {
@@ -15701,6 +15717,7 @@
     }
     function getJsonOnce(ctx, path) {
         return fetch(ctx.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
             return resp.text().then(function(text) {
                 var data;
                 try { data = text ? JSON.parse(text) : null; }
@@ -15770,6 +15787,7 @@
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: body.toString()
             }).then(function(resp) {
+                C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
                 return resp.text().then(function(text) {
                     var result;
                     try { result = text ? JSON.parse(text) : {}; }
@@ -15827,6 +15845,7 @@
             // Content-Type не ставим: его с границей multipart проставляет сам fetch по FormData.
             return fetch(self.url(path), { method: 'POST', credentials: 'same-origin', body: fd })
                 .then(function(resp) {
+                    C.noteResponseDate(resp);   // часы сервера по заголовку Date (#5800)
                     return resp.text().then(function(txt) {
                         if (!resp.ok) {
                             _trace.fail(resp.status, txt.slice(0, 200));
@@ -19714,12 +19733,12 @@
 
         var vacByDay = {};
         function vacationForDay(dayKey, sec) {
-            if (!(dayKey in vacByDay)) { var d = new Date(Number(sec) * 1000); d.setHours(0, 0, 0, 0); vacByDay[dayKey] = self.vacationSlitterIdsForDay(d.getTime()); }
+            if (!(dayKey in vacByDay)) { vacByDay[dayKey] = self.vacationSlitterIdsForDay(C.startOfLocalDayMs(Number(sec) * 1000)); }
             return vacByDay[dayKey];
         }
         var dayOffMemo = {};
         function machineDayOff(sid, off) { var k = sid + ':' + off; if (k in dayOffMemo) return dayOffMemo[k]; var v = self.balanceDayOff(sid, planBaseMidnightMs + off * 86400000); dayOffMemo[k] = v; return v; }
-        function slitterDayBlocked(sid, plan) { var sec = Number(plan && plan.planDate); if (!isFinite(sec) || sec <= 0) return false; var d = new Date(sec * 1000); d.setHours(0, 0, 0, 0); return self.slitterOnVacationDay(sid, d.getTime()); }
+        function slitterDayBlocked(sid, plan) { var sec = Number(plan && plan.planDate); if (!isFinite(sec) || sec <= 0) return false; return self.slitterOnVacationDay(sid, C.startOfLocalDayMs(sec * 1000)); }
 
         var res = computeSlitterReassignment(movable, fixed, {
             slitters: self.slitters, weights: planOptions, dayCapacityMin: dayCapacityMin,
@@ -20154,8 +20173,7 @@
                     var actualMid = null;
                     if (isFinite(pdNum) && pdNum > 0) {
                         var pdMs = pdNum >= 1e12 ? pdNum : pdNum * 1000;
-                        var pdDate = new Date(pdMs);
-                        if (!isNaN(pdDate.getTime())) actualMid = new Date(pdDate.getFullYear(), pdDate.getMonth(), pdDate.getDate(), 0, 0, 0, 0).getTime();
+                        actualMid = mskMidnightOf(pdMs);   // московская полночь дня; битая дата → null
                     }
                     var actualLabel = actualMid != null ? formatPlanDayHeading(actualMid, 0) : 'другой день';
                     // #4418: говорим ПРАВДУ о результате. Задание могло разорваться по дням: часть
@@ -20250,13 +20268,13 @@
     // Арифметика по компонентам даты (как dayKeyFromOffset) — переживает перевод часов.
     // Ничего не нашли за горизонт — отдаём сегодня (лучше показать день, чем потерять задание).
     AtexProductionPlanning.prototype.nearestFreeDayMs = function(slitterId) {
-        var now = new Date(controllerNowMs(this));
+        var now = mskParts(controllerNowMs(this));   // «сегодня» — московский день сервера
         var sid = String(slitterId == null ? '' : slitterId);
         for (var i = 0; i < CALENDAR_HORIZON_DAYS; i++) {
-            var ms = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, 0, 0, 0, 0).getTime();
+            var ms = mskWallToMs(now.y, now.mo, now.d + i);
             if (this.dayOpenForWork(sid, ms)) return ms;
         }
-        return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+        return mskWallToMs(now.y, now.mo, now.d);
     };
 
     // #4566: МОЖНО ЛИ ставить станку работу в этот день — ОДИН предикат вместо трёх проверок по
@@ -20348,10 +20366,10 @@
         var closed = this.shiftClosedSlittersToday();
         var parts = Object.keys(closed).map(function(sid) {
             var slitter = (self.slitters || []).filter(function(s) { return String(s.id) === String(sid); })[0];
-            var d = new Date(Number(closed[sid]) * 1000);
+            var d = mskParts(Number(closed[sid]) * 1000);
             var p2 = function(x) { return (x < 10 ? '0' : '') + x; };
             return (slitter && slitter.label ? slitter.label : ('#' + sid))
-                + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+                + ' · ' + p2(d.h) + ':' + p2(d.mi);
         });
         return parts.length ? ('Смена закрыта: ' + parts.join(', ')) : '';
     };
@@ -21145,12 +21163,12 @@
     }
 
     // #4572: unix-секунды → DATETIME 'ГГГГ-ММ-ДД ЧЧ:ММ:СС' для записи «Закончено». Само значение
-    // выбирает чистое правило `doneCloseMoment`; здесь только формат.
+    // выбирает чистое правило `doneCloseMoment`; здесь только формат (московская стена сервера).
     function formatDateTimeStamp(tsSec) {
-        var d = new Date(Number(tsSec) * 1000);
+        var d = mskParts(Number(tsSec) * 1000);
         function p(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
-            + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        return d.y + '-' + p(d.mo) + '-' + p(d.d)
+            + ' ' + p(d.h) + ':' + p(d.mi) + ':' + p(d.s);
     }
 
     // #3475: «Удалить» — снести все задания выбранного дня. Показывает подтверждение
@@ -22936,8 +22954,8 @@
         // есть просроченные относительно даты планирования. Если все позиции укладываются
         // в свой срок (dueKey ≥ planDateKey), окно не нужно — объединяем в один кластер.
         var planBaseMs = planBaseMidnightFrom(this.filter && this.filter.date, controllerNowMs(this));
-        var pbmD = new Date(planBaseMs);
-        var planDateKey = pbmD.getFullYear() * 10000 + (pbmD.getMonth() + 1) * 100 + pbmD.getDate();
+        var pbmD = mskParts(planBaseMs);
+        var planDateKey = pbmD.y * 10000 + pbmD.mo * 100 + pbmD.d;
 
         // Необеспеченные позиции, сгруппированные по совместимому профилю:
         // сырьё + направление намотки + длина намотки.
@@ -23272,8 +23290,7 @@
         var genVacationByDay = {};
         function vacationSetForDay(dayKey, planDateSec) {
             if (!(dayKey in genVacationByDay)) {
-                var d = new Date(Number(planDateSec) * 1000); d.setHours(0, 0, 0, 0);
-                genVacationByDay[dayKey] = self.vacationSlitterIdsForDay(d.getTime());
+                genVacationByDay[dayKey] = self.vacationSlitterIdsForDay(C.startOfLocalDayMs(Number(planDateSec) * 1000));
             }
             return genVacationByDay[dayKey];
         }
@@ -23415,8 +23432,7 @@
                 slitterDayBlocked: function(slitterId, plan){
                     var sec = Number(plan && plan.planDate);
                     if (!isFinite(sec) || sec <= 0) return false;
-                    var d = new Date(sec * 1000); d.setHours(0, 0, 0, 0);
-                    return self.slitterOnVacationDay(slitterId, d.getTime());
+                    return self.slitterOnVacationDay(slitterId, C.startOfLocalDayMs(sec * 1000));
                 },
                 log: function(ev){
                     if (ev.event === 'start') console.log('[pp] ⚖ выравнивание загрузки — старт:', fmt(ev.load));
@@ -23728,8 +23744,8 @@
                         day: (function() {
                             var ts = Number(cutMainValue);
                             if (!isFinite(ts) || ts <= 0) return '';
-                            var dt = new Date(ts * 1000), pz = function(x) { return (x < 10 ? '0' : '') + x; };
-                            return pz(dt.getDate()) + '.' + pz(dt.getMonth() + 1) + '.' + dt.getFullYear();
+                            var dt = mskParts(ts * 1000), pz = function(x) { return (x < 10 ? '0' : '') + x; };
+                            return pz(dt.d) + '.' + pz(dt.mo) + '.' + dt.y;
                         })(),
                         after: plannedRuns,
                         details: 'создано задание на ' + plannedRuns + ' проходов' +
@@ -27671,9 +27687,9 @@
             }
         }
         function clockOf(tsSec) {
-            var d = new Date(Number(tsSec) * 1000);
-            return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2)
-                + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+            var d = mskParts(Number(tsSec) * 1000);
+            return ('0' + d.d).slice(-2) + '.' + ('0' + d.mo).slice(-2)
+                + ' ' + ('0' + d.h).slice(-2) + ':' + ('0' + d.mi).slice(-2);
         }
         try {
             console.warn('[pp] ⚠️ #4438: план разошёлся с хранимой наладкой — свожу встык сразу после записи. '

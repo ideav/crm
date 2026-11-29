@@ -13,7 +13,8 @@
 //
 // rules: none (defect #4555)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 var mod = require('../download/atex/js/production-planning.js');
 var planning = mod.planning;
 var Controller = mod.Controller;

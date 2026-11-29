@@ -44,6 +44,12 @@
     var localDateMs = C.localDateMs;
     var localIsoDateFromMs = C.localIsoDateFromMs;
     var startOfLocalDayMs = C.startOfLocalDayMs;
+    var addLocalDaysMs = C.addLocalDaysMs;
+    var localDayKey = C.localDayKey;
+    var localDow = C.localDow;
+    var mskParts = C.mskParts;
+    var mskWallToMs = C.mskWallToMs;
+    var serverNowMs = C.serverNowMs;
 
     // ───────────────────────── Чистое ядро ─────────────────────────
 
@@ -113,9 +119,7 @@
     var CUT_TIME_COLUMNS = ['cut_time', 'cut_cut_leader_min', 'cut_run_leader_min'];
 
     function todayISO() {
-        var d = new Date();
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        return localIsoDateFromMs(serverNowMs());
     }
 
     function normalizeCalendarMode(mode) {
@@ -133,9 +137,8 @@
         if (/^\d{9,13}$/.test(s)) {
             var num = Number(s);
             var ms = num >= 1e12 ? num : num * 1000;
-            var stamp = new Date(ms);
-            var year = stamp.getFullYear();
-            if (!isNaN(stamp.getTime()) && year >= 2001 && year <= 2100) return ms;
+            var year = mskParts(ms).y;
+            if (isFinite(ms) && year >= 2001 && year <= 2100) return ms;
         }
         var iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
         if (iso) return localDateMs(iso[1], iso[2], iso[3], iso[4], iso[5], iso[6]);
@@ -149,27 +152,26 @@
     // границы месяцев и переходы летнего времени).
     function shiftIsoDate(iso, days) {
         var ms = parseCalendarDateTimeMs(iso);
-        if (ms == null) ms = Date.now();
-        var d = new Date(ms);
-        return localIsoDateFromMs(new Date(d.getFullYear(), d.getMonth(), d.getDate() + Number(days || 0), 0, 0, 0, 0).getTime());
+        if (ms == null) ms = serverNowMs();
+        return localIsoDateFromMs(addLocalDaysMs(ms, Number(days || 0)));
     }
 
     function formatCalendarDateShort(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1);
+        return pad(d.d) + '.' + pad(d.mo);
     }
 
     function formatCalendarDateFull(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear();
+        return pad(d.d) + '.' + pad(d.mo) + '.' + d.y;
     }
 
     function formatCalendarTime(ms) {
-        var d = new Date(ms);
+        var d = mskParts(ms);
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return pad(d.h) + ':' + pad(d.mi);
     }
 
     function calendarRangeLabel(startMs, endMs) {
@@ -181,18 +183,18 @@
     function calendarRange(anchorIso, mode) {
         var normalized = normalizeCalendarMode(mode);
         var anchorMs = parseCalendarDateTimeMs(anchorIso);
-        if (anchorMs == null) anchorMs = startOfLocalDayMs(Date.now());
+        if (anchorMs == null) anchorMs = startOfLocalDayMs(serverNowMs());
         var anchorDay = startOfLocalDayMs(anchorMs);
         var startMs, endMs;
         if (normalized === 'week') {
-            var wd = new Date(anchorDay).getDay();
+            var wd = localDow(anchorDay);
             var mondayOffset = (wd + 6) % 7;
             startMs = anchorDay - mondayOffset * CALENDAR_DAY_MS;
             endMs = startMs + 7 * CALENDAR_DAY_MS;
         } else if (normalized === 'month') {
-            var m = new Date(anchorDay);
-            startMs = new Date(m.getFullYear(), m.getMonth(), 1, 0, 0, 0, 0).getTime();
-            endMs = new Date(m.getFullYear(), m.getMonth() + 1, 1, 0, 0, 0, 0).getTime();
+            var m = mskParts(anchorDay);
+            startMs = mskWallToMs(m.y, m.mo, 1);
+            endMs = mskWallToMs(m.y, m.mo + 1, 1);
         } else {
             var days = normalized === 'three' ? 3 : 1;
             startMs = anchorDay;
@@ -222,8 +224,8 @@
         var dir = Number(direction) || 0;
         var normalized = range.mode;
         if (normalized === 'month') {
-            var d = new Date(range.startMs);
-            return localIsoDateFromMs(new Date(d.getFullYear(), d.getMonth() + dir, 1, 0, 0, 0, 0).getTime());
+            var d = mskParts(range.startMs);
+            return localIsoDateFromMs(mskWallToMs(d.y, d.mo + dir, 1));
         }
         var step = normalized === 'week' ? 7 : (normalized === 'three' ? 3 : 1);
         return shiftIsoDate(range.startIso, dir * step);
@@ -254,7 +256,7 @@
 
     function cutCalendarStatus(cut, nowMs) {
         var now = Number(nowMs);
-        if (!isFinite(now)) now = Date.now();
+        if (!isFinite(now)) now = serverNowMs();
         var planMs = parseCalendarDateTimeMs(cut && cut.planDate);
         var startMs = parseCalendarDateTimeMs(cut && cut.startDate);
         var endMs = parseCalendarDateTimeMs(cut && cut.endDate);
@@ -305,10 +307,10 @@
         lines.push('Резка ' + (formatCutNumber(cut && cut.number) || ('#' + ((cut && cut.id) || ''))));
         var slitter = cut && cut.slitter && cut.slitter.label;
         if (slitter) lines.push('Станок: ' + slitter);
-        if (range.planMs != null) lines.push('План: ' + formatDateTimeMinute(new Date(range.planMs)));
-        if (range.actualStartMs != null) lines.push('Старт факт: ' + formatDateTimeMinute(new Date(range.actualStartMs)));
-        if (range.actualEndMs != null) lines.push('Финиш факт: ' + formatDateTimeMinute(new Date(range.actualEndMs)));
-        if (range.deadlineMs != null) lines.push('Дедлайн: ' + formatDateTimeMinute(new Date(range.deadlineMs)));
+        if (range.planMs != null) lines.push('План: ' + formatDateTimeMinute(range.planMs));
+        if (range.actualStartMs != null) lines.push('Старт факт: ' + formatDateTimeMinute(range.actualStartMs));
+        if (range.actualEndMs != null) lines.push('Финиш факт: ' + formatDateTimeMinute(range.actualEndMs));
+        if (range.deadlineMs != null) lines.push('Дедлайн: ' + formatDateTimeMinute(range.deadlineMs));
         lines.push('Статус: ' + status.label);
         return lines.join('\n');
     }
@@ -520,7 +522,7 @@
         });
     };
 
-    AtexMachineCalendar.prototype.nowMs = function() { return Date.now(); };
+    AtexMachineCalendar.prototype.nowMs = function() { return serverNowMs(); };
 
     // Справочник станков: object/{slitter}?JSON_OBJ. При ошибке прав — пусто,
     // станки будут взяты из самих резок (slittersFromCuts).
