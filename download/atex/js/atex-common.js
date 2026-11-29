@@ -60,32 +60,52 @@
             .replace(/'/g, '&#39;');
     }
 
-    // ─────────────────────────── Даты (локальное время браузера) ───────────────────────────
+    // ─────────────────────────── Даты (время сервера — Москва) ───────────────────────────
+    // «Местное» время atex — московское время сервера, не пояс браузера (#5800).
 
-    // dd.mm.yyyy hh:mm
+    // dd.mm.yyyy hh:mm московского времени момента (Date или мс).
     function formatDateTimeMinute(date) {
-        return pad2(date.getDate()) + '.' + pad2(date.getMonth() + 1) + '.' + date.getFullYear() +
-            ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+        var p = mskParts(date instanceof Date ? date.getTime() : date);
+        return pad2(p.d) + '.' + pad2(p.mo) + '.' + p.y + ' ' + pad2(p.h) + ':' + pad2(p.mi);
     }
 
-    // Локальная дата-время → мс; несуществующая дата (31.02) → null.
+    // Московская дата-время → мс; несуществующая дата (31.02) → null.
     function localDateMs(year, month, day, hour, minute, second) {
-        var d = new Date(Number(year), Number(month) - 1, Number(day),
-            Number(hour) || 0, Number(minute) || 0, Number(second) || 0, 0);
-        if (isNaN(d.getTime())) return null;
-        if (d.getFullYear() !== Number(year) || d.getMonth() !== Number(month) - 1 || d.getDate() !== Number(day)) return null;
-        return d.getTime();
+        var y = Number(year), mo = Number(month), d = Number(day);
+        var ms = mskWallToMs(y, mo, d, Number(hour) || 0, Number(minute) || 0, Number(second) || 0);
+        if (!isFinite(ms)) return null;
+        var p = mskParts(ms);
+        if (p.y !== y || p.mo !== mo || p.d !== d) return null;
+        return ms;
     }
 
-    // мс → yyyy-mm-dd по локальному времени
+    // мс → yyyy-mm-dd по Москве
     function localIsoDateFromMs(ms) {
-        var d = new Date(ms);
-        return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        var p = mskParts(ms);
+        return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d);
     }
 
+    // Московская полночь дня момента ms.
     function startOfLocalDayMs(ms) {
-        var d = new Date(ms);
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+        var p = mskParts(ms);
+        return mskWallToMs(p.y, p.mo, p.d);
+    }
+
+    // Московская полночь дня момента ms, сдвинутого на n календарных дней (n может быть < 0).
+    function addLocalDaysMs(ms, n) {
+        var p = mskParts(ms);
+        return mskWallToMs(p.y, p.mo, p.d + (Number(n) || 0));
+    }
+
+    // Ключ московского дня ГГГГММДД.
+    function localDayKey(ms) {
+        var p = mskParts(ms);
+        return p.y * 10000 + p.mo * 100 + p.d;
+    }
+
+    // День недели московского дня (0 = Вс … 6 = Сб).
+    function localDow(ms) {
+        return new Date(Number(ms) + MSK_OFFSET_MS).getUTCDay();
     }
 
     // ─────────────────────────── Серверное время (Москва) ───────────────────────────
@@ -243,6 +263,9 @@
         localDateMs: localDateMs,
         localIsoDateFromMs: localIsoDateFromMs,
         startOfLocalDayMs: startOfLocalDayMs,
+        addLocalDaysMs: addLocalDaysMs,
+        localDayKey: localDayKey,
+        localDow: localDow,
         MSK_OFFSET_MS: MSK_OFFSET_MS,
         serverNowMs: serverNowMs,
         noteServerDate: noteServerDate,
