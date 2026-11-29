@@ -860,8 +860,8 @@
         var pool = [];
         stockRolls.forEach(function(r) {
             var whole = norm(r.status) === MR.ROLL_STATUS.STOCK;
-            if (holderOf[r.id]) { if (spare[r.id] > 0) pool.push({ id: String(r.id), materialId: String(r.materialId), format: num(r.format), left: spare[r.id], kind: 'leftover' }); }
-            else pool.push({ id: String(r.id), materialId: String(r.materialId), format: num(r.format), left: num(r.rest), kind: whole ? 'whole' : 'leftover' });
+            if (holderOf[r.id]) { if (spare[r.id] > 0) pool.push({ id: String(r.id), materialId: String(r.materialId), material: String(r.material || ''), format: num(r.format), left: spare[r.id], kind: 'leftover' }); }
+            else pool.push({ id: String(r.id), materialId: String(r.materialId), material: String(r.material || ''), format: num(r.format), left: num(r.rest), kind: whole ? 'whole' : 'leftover' });
         });
         pool.sort(function(a, b) { return (a.kind === b.kind ? 0 : a.kind === 'leftover' ? -1 : 1) || a.format - b.format || num(a.id) - num(b.id); });
         var demand = list.map(function(j) {
@@ -881,7 +881,7 @@
             var left = g.meters, got = { whole: 0, leftover: 0 }, hi = g.min + num(tolerance);
             d.pool.forEach(function(s) {
                 if (!(left > 0) || !(s.left > 0)) return;
-                if (s.materialId !== g.materialId || s.format < g.min || s.format > hi) return;
+                if (!LP.sameMaterial({ id: s.materialId, name: s.material }, { id: g.materialId, name: g.material }) || s.format < g.min || s.format > hi) return;
                 var m = Math.min(left, s.left);
                 s.left -= m; left -= m; got[s.kind] += m;
             });

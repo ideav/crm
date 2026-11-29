@@ -454,7 +454,7 @@
         var material = mat && !/^(намотка|вт\.?|каучук|акрил)/i.test(mat[1]) ? mat[1] : '';
         var gl = /(каучук|акрил\S*|hot\s*melt)/i.exec(s);
         return { width: width, length: length, perRoll: perRoll, core: core ? core[1] : '', winding: winding,
-            material: material, glue: gl ? gl[1] : '', matte: /матов/i.test(s), perRollRaw: perRollRaw, qtyIn: qtyIn };
+            material: material, glue: gl ? gl[1] : '', matte: /матов/i.test(s), perRollRaw: perRollRaw, qtyIn: qtyIn, text: s };
     }
 
     // Количество строки в рулонах. «Заказано количество» в 1С — рулоны, кроме двух случаев:
@@ -919,56 +919,28 @@
         return pad2(d.getUTCDate()) + '.' + pad2(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear();
     }
 
-    // Основа по обозначению сырья из номенклатуры 1С: «П/П» — полипропилен, «П/Гл», «П/М» (глянец, матовая) — бумага.
-    // Допущение тест-цикла (cycle.py); остальные обозначения не угадываются.
-    function baseHint(token) {
-        var t = norm(token);
-        if (/^п\/п$|^пп$/.test(t)) return 'пп';
-        if (/^п\/(гл|м|мат)$|^бумага$/.test(t)) return 'бумага';
-        return '';
+    // Сырьё позиции по номенклатуре 1С — правило заказчика (labelMaterialCode, #5799): код марки
+    // или кросса («0043/0060»). Запись справочника — та, у которой те же номера в начале названия.
+    // materials — [{ id, name, base, glue }]. Комментарий 1С на сырьё не влияет: в нём ручной подбор
+    // мастер-рулонов (владелец, #5552). → { ok, id, name, base, code } | { ok:false, reason, code }
+    function materialCode(label) {
+        return lp && label ? lp.labelMaterialCode(label.text != null ? label.text : label.material) : { code: '', reason: 'нет правила сырья' };
     }
-
-    // Номер марки сырья по правилу планировщика («Сырье» в «Плане на производство»: 43, 44, 45, 47, 52, 53, 55, 56):
-    // П/Гл — 43, ЭКО — 44, ТОП — 45, Vellum — 56; П/П — по клею и «матовый»: каучук 47 / матовый 55, акрил 52 / матовый 53.
-    // Совпадает с «Планом» в 98 % строк. → число или 0.
-    function materialNumber(label) {
-        var t = label && label.material ? norm(label.material).replace(/\s+/g, '') : '';
-        if (/^п\/гл|^пгл/.test(t)) return 43;
-        if (t === 'эко') return 44;
-        if (t === 'топ') return 45;
-        if (/^vellum/.test(t)) return 56;
-        if (t === 'п/п' || t === 'пп') {
-            var acryl = /^акрил/.test(norm(label.glue));
-            return acryl ? (label.matte ? 53 : 52) : (label.matte ? 55 : 47);
-        }
-        return 0;
-    }
-
-    // Сырьё позиции по обозначению и клею из номенклатуры. materials — [{ id, name, base, glue }].
-    // Комментарий 1С на сырьё не влияет: в нём ручной подбор мастер-рулонов (владелец, #5552).
-    // → { ok, id, name, base } | { ok:false, reason }
     function matchMaterial(label, materials) {
         var token = label && label.material ? String(label.material).trim() : '';
         var glue = label && label.glue ? norm(label.glue) : '';
         var list = materials || [];
-        if (!token) return { ok: false, reason: 'в номенклатуре 1С нет обозначения материала' };
         if (!list.length) return { ok: false, reason: 'справочник «Сырьё этикетки» пуст' };
-        var exact = list.filter(function(m) { return norm(m.name) === norm(token) || (glue && norm(m.name) === norm(token + ' ' + glue)); });
+        var exact = token ? list.filter(function(m) { return norm(m.name) === norm(token) || (glue && norm(m.name) === norm(token + ' ' + glue)); }) : [];
         if (exact.length === 1) return { ok: true, id: exact[0].id, name: exact[0].name, base: exact[0].base };
-        var no = materialNumber(label);
-        if (no) {
-            var prefix = '00' + no + ' ';
-            var byNo = list.filter(function(m) { return norm(m.name).indexOf(prefix) === 0; });
-            if (byNo.length === 1) return { ok: true, id: byNo[0].id, name: byNo[0].name, base: byNo[0].base };
-        }
-        var hint = baseHint(token);
-        if (!hint) return { ok: false, reason: 'материал «' + token + '» из 1С не опознан' };
-        var cand = list.filter(function(m) { return norm(m.base) === hint; });
-        if (glue) cand = cand.filter(function(m) { return !m.glue || norm(m.glue) === glue; });
-        if (cand.length === 1) return { ok: true, id: cand[0].id, name: cand[0].name, base: cand[0].base };
-        return { ok: false, reason: cand.length
-            ? 'материалу «' + token + '» подходит несколько записей сырья (' + cand.map(function(m) { return m.name; }).join(', ') + ')'
-            : 'материалу «' + token + '» (основа «' + hint + '») нет сырья в справочнике' };
+        var rule = materialCode(label);
+        if (!rule.code) return { ok: false, code: '', reason: 'сырьё по номенклатуре не определяется: ' + rule.reason };
+
+        var byCode = list.filter(function(m) { return lp.materialMarks(m.name).join('/') === rule.code; });
+        if (byCode.length === 1) return { ok: true, id: byCode[0].id, name: byCode[0].name, base: byCode[0].base, code: rule.code };
+        return { ok: false, code: rule.code, reason: byCode.length
+            ? 'сырью «' + rule.code + '» подходит несколько записей (' + byCode.map(function(m) { return m.name; }).join(', ') + ')'
+            : 'сырья «' + rule.code + '» нет в справочнике «Сырьё этикетки»' };
     }
 
     // Предупреждения по типам: текст без чисел и названий в «…» → { type, count, rows: [номер строки], samples: [текст] }.
@@ -1355,7 +1327,7 @@
         findHeader: findHeader,
         parseNomenclature: parseNomenclature,
         matchMaterial: matchMaterial,
-        materialNumber: materialNumber,
+        materialCode: materialCode,
         addDays: addDays,
         settingValue: settingValue,
         groupWarnings: groupWarnings,
