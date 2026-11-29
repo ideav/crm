@@ -8,6 +8,9 @@
 //
 // Run with: node experiments/atex-packer-5003-autorefresh.test.js
 
+// Время пульта — московское, не планшета (#5800): моменты ниже (new Date(г, м, д, ч, мин))
+// заданы московским стеночным временем.
+process.env.TZ = 'Europe/Moscow';
 var mod = require('../download/atex/js/packer.js');
 var core = mod.core;
 

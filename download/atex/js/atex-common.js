@@ -16,8 +16,11 @@
 // Сюда попадает только то, что было ОДИНАКОВЫМ (или отличалось лишь защитой от пустых
 // значений) в нескольких файлах. Функции с другим поведением под тем же именем остаются
 // у себя: `toNumber` дашбордов (вырезает всё, кроме цифр), `matchesName` выгрузки (export.js),
-// `el` сторожа планшета и поиска по справочнику, `unixToLocalTime` резчика втулок (время МСК,
-// а не планшета).
+// `el` сторожа планшета и поиска по справочнику.
+//
+// Время пультов — только серверное: московские части момента (`mskParts`) и «сейчас»
+// сервера (`serverNowMs`, сдвиг по заголовку `Date` ответов). Пояс и часы планшета
+// не используются нигде.
 //
 // Правило: правишь этот файл — поднимай версию во ВСЕХ шаблонах, где он подключён
 // (experiments/asset-version-bump.test.js), иначе у планшетов окажется смесь старого
@@ -83,6 +86,51 @@
     function startOfLocalDayMs(ms) {
         var d = new Date(ms);
         return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+    }
+
+    // ─────────────────────────── Серверное время (Москва) ───────────────────────────
+    // Пульты пишут и показывают время сервера, не планшета (#5339 D12, #5800): пояс
+    // сервера — Москва, UTC+3 круглый год, поэтому дата и время считаются фиксированным
+    // сдвигом от UTC. «Сейчас» — часы устройства плюс сдвиг, измеренный по заголовку
+    // `Date` ответов сервера: часы планшетов врут на минуты и часы.
+
+    var MSK_OFFSET_MS = 3 * 3600 * 1000;
+    var serverClockOffsetMs = 0;
+
+    function serverNowMs() { return Date.now() + serverClockOffsetMs; }
+
+    // Заголовок Date ответа → сдвиг часов устройства. Нет/негодный — сдвиг прежний.
+    function noteServerDate(headerValue, deviceMs) {
+        var server = Date.parse(str(headerValue));
+        if (!isFinite(server)) return false;
+        serverClockOffsetMs = server - (deviceMs != null ? deviceMs : Date.now());
+        return true;
+    }
+
+    // Заголовок Date из ответа fetch (если есть) → сдвиг часов.
+    function noteResponseDate(response) {
+        var h = response && response.headers && typeof response.headers.get === 'function'
+            ? response.headers.get('Date') : null;
+        return h ? noteServerDate(h, Date.now()) : false;
+    }
+
+    // Unix (сек или мс) → мс; 0/мусор → 0.
+    function unixToMs(value) {
+        var n = toNumber(value);
+        if (!n) return 0;
+        return n >= 1e12 ? n : n * 1000;
+    }
+
+    // Московские «стеночные» части момента ms.
+    function mskParts(ms) {
+        var d = new Date(Number(ms) + MSK_OFFSET_MS);
+        return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(),
+            h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
+    }
+
+    // Московское «стеночное» время → момент (мс).
+    function mskWallToMs(y, mo, d, h, mi, sec) {
+        return Date.UTC(y, mo - 1, d, h || 0, mi || 0, sec || 0) - MSK_OFFSET_MS;
     }
 
     // ─────────────────────────── Метаданные: таблица по имени ───────────────────────────
@@ -155,6 +203,7 @@
     // { error } / { err } в ответе → ошибка с этим текстом.
     function fetchJson(url, options) {
         return fetch(url, options || { credentials: 'same-origin' }).then(function(response) {
+            noteResponseDate(response);
             return response.text().then(function(text) {
                 var data = null;
                 if (text) {
@@ -194,6 +243,13 @@
         localDateMs: localDateMs,
         localIsoDateFromMs: localIsoDateFromMs,
         startOfLocalDayMs: startOfLocalDayMs,
+        MSK_OFFSET_MS: MSK_OFFSET_MS,
+        serverNowMs: serverNowMs,
+        noteServerDate: noteServerDate,
+        noteResponseDate: noteResponseDate,
+        unixToMs: unixToMs,
+        mskParts: mskParts,
+        mskWallToMs: mskWallToMs,
         aliasOf: aliasOf,
         matchesName: matchesName,
         tableByName: tableByName,

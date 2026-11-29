@@ -106,6 +106,8 @@
     var aliasOf = C.aliasOf;
     var matchesName = C.matchesName;
     var tableByName = C.tableByName;
+    var unixToMs = C.unixToMs;
+    var mskParts = C.mskParts;
 
     // #4665: справочник «Типоразмер» — сколько роликов и в какой короб укладывать.
     var packing = (PackagingSize && PackagingSize.core) || null;
@@ -187,31 +189,26 @@
         return String(Math.round(n * 1000) / 1000);
     }
 
-    // ── Дата/время задания: Unix → локальные дата и время ──
+    // ── Дата/время задания: Unix → дата и время сервера (Москва), не планшета ──
 
-    function unixToMs(value) {
-        var n = toNumber(value);
-        if (!n) return 0;
-        return n >= 1e12 ? n : n * 1000;
-    }
     function unixToLocalTime(value) {
         var ms = unixToMs(value);
         if (!ms) return '';
-        var d = new Date(ms);
-        return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+        var p = mskParts(ms);
+        return pad2(p.h) + ':' + pad2(p.mi);
     }
     function unixToLocalDate(value) {
         var ms = unixToMs(value);
         if (!ms) return '';
-        var d = new Date(ms);
-        return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '.' + d.getFullYear();
+        var p = mskParts(ms);
+        return pad2(p.d) + '.' + pad2(p.mo) + '.' + p.y;
     }
     // Момент события смены в том виде, в каком его принимает главное значение
-    // таблицы «Событие смены» (как в пульте слиттера).
+    // таблицы «Событие смены» (как в пульте слиттера): московское время момента
+    // now (Date или мс), по умолчанию — серверное «сейчас».
     function eventStamp(now) {
-        var d = now || new Date();
-        return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
-            pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+        var p = mskParts(now == null ? C.serverNowMs() : Number(now instanceof Date ? now.getTime() : now));
+        return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d) + ' ' + pad2(p.h) + ':' + pad2(p.mi) + ':' + pad2(p.s);
     }
 
     // ── Строка отчёта → позиция к упаковке ──
@@ -456,12 +453,12 @@
         return item;
     }
 
-    // Календарный день момента (Unix-сек или мс) — число ГГГГММДД по местному времени.
+    // Календарный день момента (Unix-сек или мс) — число ГГГГММДД по Москве.
     function dayKeyOf(value) {
         var ms = unixToMs(value);
         if (!ms) return 0;
-        var d = new Date(ms);
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        var p = mskParts(ms);
+        return p.y * 10000 + p.mo * 100 + p.d;
     }
 
     // #5035: строки отчёта `packers` → список упаковки и кандидаты «следующих заданий».
@@ -585,15 +582,15 @@
     }
 
     // #4929: подпись времени задания: сегодняшнее — временем, иное — с датой без года.
+    // День и время — московские; now (Date или мс) по умолчанию — серверное «сейчас».
     function taskWhenLabel(unix, now) {
         var ms = unixToMs(unix);
         if (!ms) return '—';
-        var d = new Date(ms);
-        var n = now || new Date();
-        var sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() &&
-            d.getDate() === n.getDate();
-        var time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-        return sameDay ? time : pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + ', ' + time;
+        var p = mskParts(ms);
+        var n = mskParts(now == null ? C.serverNowMs() : Number(now instanceof Date ? now.getTime() : now));
+        var sameDay = p.y === n.y && p.mo === n.mo && p.d === n.d;
+        var time = pad2(p.h) + ':' + pad2(p.mi);
+        return sameDay ? time : pad2(p.d) + '.' + pad2(p.mo) + ', ' + time;
     }
 
     // #4665: типоразмер позиции. Обычно он уже проставлен планированием — берём его по
@@ -1132,6 +1129,7 @@
             // с текущим — планшет без связи 15 минут получал ложное «часы не
             // совпадают» просто потому, что снимок состарился.
             if (serverDate) {
+                C.noteServerDate(resp.headers.get('Date'));
                 self.serverTimeMs = serverDate;
                 self.clientTimeAtFetch = new Date().getTime();
             }
@@ -1155,6 +1153,7 @@
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body.toString()
         }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var result;
                 try { result = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул не JSON: ' + text.slice(0, 200)); }
@@ -1209,7 +1208,7 @@
             var jumboRows = core.jumboRowsFromReport(list);
             self.jumbos = core.jumbosByTask(jumboRows);
             self.jumboStats = core.jumboStatsByTask(jumboRows);
-            var split = core.splitReportRows(list, self.serverTimeMs || new Date().getTime());
+            var split = core.splitReportRows(list, self.serverTimeMs || C.serverNowMs());
             self.items = split.items;
             self.nextItems = split.nextItems;
             self.applyPendingWrites();
@@ -1642,7 +1641,7 @@
         // Мета: станок, время задания, Σ план — резки ещё не было, факта нет.
         var meta = [];
         if (group.slitter) meta.push(group.slitter);
-        meta.push('задание ' + core.taskWhenLabel(group.taskUnix, new Date()));
+        meta.push('задание ' + core.taskWhenLabel(group.taskUnix));
         var plan = items.reduce(function(sum, item) { return sum + core.toNumber(item.planQty); }, 0);
         if (plan) meta.push('план ' + (Math.round(plan * 1000) / 1000));
         var metaNode = el('div', { class: 'atex-pk-meta' });
@@ -2009,7 +2008,7 @@
         var eventNote = [str(note).trim(), withNk ? core.nkNote(nk) : ''].filter(Boolean).join('; ');
         return this.post('_m_set/' + item.gpId + '?JSON', gpFields).then(function() {
             return self.post('_m_new/' + self.meta.event.id + '?JSON&up=1', core.eventFields(self.meta.event, {
-                when: core.eventStamp(new Date()),
+                when: core.eventStamp(),
                 taskId: item.taskId,
                 userId: self.userId,
                 qty: qty,
@@ -2130,7 +2129,7 @@
         // (по заданиям могли начаться новые резки с новыми джамбо).
         return this.loadItems().then(function() {
             // #5003: свежесть экрана считается от этого момента.
-            self.loadedAt = new Date();
+            self.loadedAt = new Date(C.serverNowMs());
             self.offline = false;
             self.setLoading(false);
             self.render();
@@ -2171,7 +2170,7 @@
             modalOpen: !!openModal,
             unsavedEdits: core.hasUnsavedEdits(this.items),
             lastLoadMs: this.loadedAt ? this.loadedAt.getTime() : 0,
-            nowMs: new Date().getTime(),
+            nowMs: C.serverNowMs(),
             minGapMs: AUTO_REFRESH_GAP_MS
         });
         if (ok) this.refresh({ background: true });
@@ -2233,7 +2232,7 @@
                 // Без упаковочного места список не показываем (#4852), а отчёт без него
                 // отдал бы чужие позиции — он фильтруется по месту (#4681).
                 if (!self.hasPlace()) return null;
-                return self.loadItems().then(function() { self.loadedAt = new Date(); });
+                return self.loadItems().then(function() { self.loadedAt = new Date(C.serverNowMs()); });
             })
             .then(function() {
                 self.render();

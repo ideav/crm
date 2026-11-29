@@ -7,6 +7,9 @@
 //
 // Run with: node experiments/atex-packer.test.js
 
+// Время пульта — московское, не планшета (#5800): моменты ниже (new Date(г, м, д, ч, мин))
+// заданы московским стеночным временем.
+process.env.TZ = 'Europe/Moscow';
 var mod = require('../download/atex/js/packer.js');
 var core = mod.core;
 
@@ -188,7 +191,7 @@ assertEqual(core.validatePack({ qty: 110, suggested: 110, note: '' }), '',
     assertEqual(core.packedCount(items), 1, 'packedCount: сколько прячет переключатель');
 })();
 
-// ── Время задания → локальное HH:MM (round-trip, TZ-независимо) ──
+// ── Время задания → московское HH:MM ──
 (function() {
     var unix = Math.floor(new Date(2026, 7, 7, 8, 0, 0).getTime() / 1000);
     assertEqual(core.unixToLocalTime(unix), '08:00', 'unixToLocalTime: Unix → HH:MM');
