@@ -296,6 +296,7 @@ include "include/connection.php";
 # #5269/#5615: до диспетчера запросов — logChange() зовёт Ws_collect() уже в /my/register (newUser).
 # После connection.php: там могут стоять define WS_* раньше умолчаний модуля.
 require_once __DIR__ . "/include/ws_push.php";
+require_once __DIR__ . "/include/push.php";	# #5797: пуши мобильного приложения по уведомлениям (FCM)
 Secrets_guard($z);  # #1139: дефолтные секреты на сервере — отказ, а не воспроизводимый мастер-токен
 # Check the DB existence
 # #4539: проверочный запрос НЕ ставится под добивание (Sql_running/KILL QUERY). Он короткий по

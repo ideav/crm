@@ -93,8 +93,13 @@ function Ws_tx_end($commit){
         $buf["bulk"] = TRUE;
     unset($buf["bulk_tx"]);
 }
-# Уведомление пользователям базы (логины), уходит вместе с пачкой событий запроса
+# Уведомление уходит и на устройства мобильного приложения: Push_notify кладёт его в свой
+# буфер, отправка — после ответа (Push_flush в shutdown, include/push.php, crm#5797). Хук
+# до проверки Ws_enabled: пуши работают и без настроенного web-socket. Маркер PUSH_REGISTRY
+# задаёт include/push.php — ws_push.php работает и без него (демо-стенды, тесты).
 function Ws_notify($to, $data){
+    if(defined("PUSH_REGISTRY"))
+        Push_notify($to, $data, isset($GLOBALS["z"]) ? $GLOBALS["z"] : "");
     if(!is_array($to))
         $to = explode(",", (string)$to);
     $list = array();
