@@ -8,9 +8,9 @@ const root = path.join(__dirname, '..');
 const C = require(path.join(root, 'download', 'solutions', 'app.js'));
 
 // разбор учёток из колонки «Демо учётки»: «логин / пароль — роль»
-assert.deepStrictEqual(C.demoAccounts('hr / Onb-af8ada47 — HR по адаптации\nnewbie / Onb-6ae59010 — Новичок'), [
-  { login: 'hr', pass: 'Onb-af8ada47', role: 'HR по адаптации' },
-  { login: 'newbie', pass: 'Onb-6ae59010', role: 'Новичок' }
+assert.deepStrictEqual(C.demoAccounts('hr / Demo-0001 — HR по адаптации\nnewbie / Demo-0002 — Новичок'), [
+  { login: 'hr', pass: 'Demo-0001', role: 'HR по адаптации' },
+  { login: 'newbie', pass: 'Demo-0002', role: 'Новичок' }
 ]);
 // роль может содержать тире и скобки, пароль — до первого « — »; без роли пусто; мусорные строки отбрасываются
 assert.deepStrictEqual(C.demoAccounts('a / p1 — Мастер — цех №2 (Ковалёв Д. С.)\nb / p2\nмусор без дроби\nx / p3 — роль')[0],
@@ -24,7 +24,7 @@ assert.deepStrictEqual(C.demoAccounts('u / dva slova — роль')[0], { login:
 
 const s = C.normalize({
   id: '561', 'Решение': 'Онбординг', 'Опубликовано': '1', 'Адрес': 'onboarding',
-  'Демо ссылка': 'https://ideav.ru/onboard/', 'Демо учётки': 'hr / Onb-af8ada47 — HR по адаптации'
+  'Демо ссылка': 'https://ideav.ru/onboard/', 'Демо учётки': 'hr / Demo-0001 — HR по адаптации'
 });
 assert.strictEqual(s.demo, 'https://ideav.ru/onboard/');
 assert.strictEqual(s.demoAccounts.length, 1);
@@ -33,8 +33,8 @@ assert.strictEqual(s.demoAccounts.length, 1);
 const html = C.demoHtml(s, '#/apply/561');
 assert.ok(html.indexOf('<section class="sl-demo">') === 0, html);
 assert.ok(html.indexOf('href="https://ideav.ru/onboard/"') > 0, html);
-assert.ok(html.indexOf('>Открыть демо</a>') > 0, html);
-assert.ok(html.indexOf('<code>hr</code> / <code>Onb-af8ada47</code> — HR по адаптации') > 0, html);
+assert.ok(html.indexOf('Открыть демо') < 0, 'кнопка «Открыть демо» только в шапке, в блоке не дублируется');
+assert.ok(html.indexOf('<code>hr</code> / <code>Demo-0001</code> — HR по адаптации') > 0, html);
 const evil = C.normalize({ id: '2', 'Решение': 'X', 'Опубликовано': '1', 'Демо ссылка': 'https://ideav.ru/x/',
   'Демо учётки': 'a / p — <b>роль</b>' });
 assert.ok(C.demoHtml(evil, '#').indexOf('&lt;b&gt;роль&lt;/b&gt;') > 0);
@@ -47,9 +47,12 @@ assert.strictEqual(dirty.demoAccounts.length, 1);
 
 // без публичных учёток — «доступ по заявке» со ссылкой на заявку этого решения
 const ask = C.demoHtml(C.normalize({ id: '4', 'Решение': 'X', 'Опубликовано': '1', 'Демо ссылка': 'https://ideav.ru/wfm/' }), '#/apply/4');
-assert.ok(ask.indexOf('>Открыть демо</a>') > 0, ask);
+assert.ok(ask.indexOf('href="https://ideav.ru/wfm/"') > 0, ask);
 assert.ok(ask.indexOf('href="#/apply/4">оставьте заявку') > 0, ask);
 assert.ok(ask.indexOf('<code>') < 0, 'учёток нет — кодов нет');
+
+// при «Демо скоро» блока нет: шапка показывает «Демо скоро», учётки не светим
+assert.strictEqual(C.demoHtml(C.normalize({ id: '6', 'Решение': 'X', 'Опубликовано': '1', 'Демо ссылка': 'https://ideav.ru/x/', 'Демо скоро': '1', 'Демо учётки': 'a / p — r' }), '#'), '');
 
 // без демо-ссылки блока нет вовсе
 assert.strictEqual(C.demoHtml(C.normalize({ id: '5', 'Решение': 'X', 'Опубликовано': '1' }), '#'), '');
@@ -78,8 +81,10 @@ assert.strictEqual(j.filter(c => c.accounts.length === 0).length, 13, 'карт�
 const pwDir = 'C:/Users/Al/demo-accounts';
 if (fs.existsSync(pwDir)) {
   const L = require(path.join(root, 'docs', 'scripts', 'solutions-bl976-demo.cjs'));
+  const self = fs.readFileSync(__filename, 'utf8');
   for (const c of j) for (const a of c.accounts) {
     const map = L.readPasswords(pwDir, c.db);
+    assert.ok(self.indexOf(map[a.login]) < 0, 'в тесте настоящий пароль ' + c.db + '/' + a.login + ' — репозиторий публичный');
     assert.ok(map[a.login], c.slug + ': логин ' + a.login + ' есть в ' + c.db + '.txt');
     assert.ok(!/[\s;']/.test(map[a.login]), 'пароль без пробелов и служебных символов: ' + c.db + '/' + a.login);
   }

@@ -103,6 +103,8 @@ function main() {
     if (!row) { console.log(c.slug + ': записи с адресом «' + c.slug + '» нет — пропуск'); continue; }
     const lines = c.accounts.map(a => a.login + ' / ' + pw[c.db][a.login] + ' — ' + a.role);
     const want = { 'Демо ссылка': c.url, 'Демо учётки': lines.join('\n') };
+    // демо-база готова — флаг «Демо скоро» снять, иначе шапка покажет «Демо скоро», а блок «Демо» скроется
+    if (colId['Демо скоро']) want['Демо скоро'] = '';
     const set = {};
     for (const [k, v] of Object.entries(want)) {
       const was = row[k] == null ? '' : String(row[k]);
