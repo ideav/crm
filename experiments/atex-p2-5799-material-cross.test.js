@@ -7,14 +7,10 @@ function assert(cond, name) { total++; console.log((cond ? 'PASS' : 'FAIL') + ' 
 var LP = require('../download/atex/js/label-production.js').core;
 var rows = require('./atex-p2-5799-material-cross.fixture.json');
 
-// Клей не указан, а в файле сырьё есть — правило таких не отличает от «П/Гл» / «ЭКО» без сырья: предупреждение.
-var OPEN = ['П/Гл (Топ Продукт этикетка на втулку по ТУ) (П)', 'П/Гл намотка внутрь', 'ЭКО с прозрачным скотчем (П)'];
-var bad = rows.filter(function(r) {
-    if (OPEN.indexOf(r[0]) >= 0) return false;
-    return LP.labelMaterialCode('80 х 100 4000 шт. ' + r[0] + ' вт 76 (П)').code !== r[1];
-});
-assert(rows.length === 161 && bad.length === 0, 'номенклатура файла заказчика → сырьё из файла (' + (rows.length - OPEN.length - bad.length) + ' из ' + (rows.length - OPEN.length) + ')' + (bad.length ? ': ' + JSON.stringify(bad.slice(0, 5)) : ''));
-assert(OPEN.every(function(n) { return LP.labelMaterialCode('80 х 100 4000 шт. ' + n + ' вт 76').code === ''; }), 'без клея — сырья нет, а не догадка');
+// Клей не указан — ошибка в названии номенклатуры, сырья нет (владелец, #5799): 3 такие строки файла — ''.
+var bad = rows.filter(function(r) { return LP.labelMaterialCode('80 х 100 4000 шт. ' + r[0] + ' вт 76 (П)').code !== r[1]; });
+assert(rows.length === 161 && bad.length === 0, 'номенклатура файла заказчика → сырьё из файла (' + (rows.length - bad.length) + ' из ' + rows.length + ')' + (bad.length ? ': ' + JSON.stringify(bad.slice(0, 5)) : ''));
+assert(LP.labelMaterialCode('58 х 40 3000 шт. MCHR ZNAK 14 вт 76 (П)').code === '0053', 'MCHR ZNAK 14 → 0053');
 assert(LP.labelMaterialCode('80 х 100 4000 шт. Образец П/Гл каучук вт 76').code === '', 'образец — сырья нет');
 
 assert(JSON.stringify(LP.materialMarks('0043/0060')) === '["0043","0060"]', 'кросс → его марки');

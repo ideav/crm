@@ -683,7 +683,7 @@
     // Vellum каучук 0056/0072, П/П каучук 0047/0063, П/П матовый каучук 0055/0071, П/П акрил 0052/0064,
     // П/П матовый акрил 0053/0070, П/П прозрачный акрил 0057, П/Гл съёмный клей 0059, термо ПП каучук 0073;
     // подложка PET: П/Гл каучук 0074, П/П акрил 0075, П/П матовый акрил 0076;
-    // MCHR ZNAK 11 — 0056, MCHR ZNAK 12 — 0055. Клей не указан, «Образец», PET у других — сырья нет.
+    // MCHR ZNAK 11 — 0056, 12 — 0055, 14 — 0053. Клей не указан (ошибка в номенклатуре), «Образец», PET у других — сырья нет.
     // → { code: '0043/0060' } | { code: '', reason }
     function labelMaterialCode(nomenclature) {
         var s = String(nomenclature == null ? '' : nomenclature);
@@ -692,7 +692,7 @@
         var none = function(reason) { return { code: '', reason: reason }; };
         if (/^\s*образец/.test(t)) return none('образец — сырья нет');
         var mchr = /mchr\s*znak\s*(\d+)/.exec(t);
-        if (mchr) return mchr[1] === '11' ? { code: '0056' } : mchr[1] === '12' ? { code: '0055' } : none('марка MCHR ZNAK ' + mchr[1] + ' без сырья');
+        if (mchr) return mchr[1] === '11' ? { code: '0056' } : mchr[1] === '12' ? { code: '0055' } : mchr[1] === '14' ? { code: '0053' } : none('марка MCHR ZNAK ' + mchr[1] + ' без сырья');
         // Обозначение — первое известное слово («7-ми рядная П/гл каучук» → П/Гл).
         var words = t.split(/\s+/), kind = '';
         for (var i = 0; i < words.length && !kind; i++) {
