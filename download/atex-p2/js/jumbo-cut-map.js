@@ -173,6 +173,16 @@
         }).sort(function(a, b) { return (a.due || Infinity) - (b.due || Infinity) || a.min - b.min; });
     }
 
+    // Сырьё источника подходит группе: та же запись или марка из кросса позиции («0043/0060», #5799).
+    // a, b — { materialId, material }.
+    function sameMaterial(a, b) {
+        var g = typeof globalThis !== 'undefined' ? globalThis : null;
+        var lp = g && g.AtexLabelProduction ? g.AtexLabelProduction.core
+            : (typeof require === 'function' ? require('../../atex/js/label-production.js').core : null);
+        if (lp) return lp.sameMaterial({ id: a.materialId, name: a.material }, { id: b.materialId, name: b.material });
+        return String(a.materialId) === String(b.materialId);
+    }
+
     // Склад мастер-рулонов → источники покрытия (готовы сейчас).
     // rolls — [{ id, format, materialId, rest, status }].
     function stockSupply(rolls) {
@@ -180,7 +190,7 @@
             var s = norm(r.status);
             return s !== ROLL_STATUS.SCRAP && s !== ROLL_STATUS.USED && num(r.rest) > 0;
         }).map(function(r) {
-            return { id: String(r.id), materialId: String(r.materialId), format: num(r.format), meters: num(r.rest), readyAt: 0 };
+            return { id: String(r.id), materialId: String(r.materialId), material: String(r.material || ''), format: num(r.format), meters: num(r.rest), readyAt: 0 };
         });
     }
 
@@ -195,7 +205,7 @@
             var by = {};
             plan.forEach(function(r) {
                 var k = String(r.format);
-                if (!by[k]) by[k] = { jobId: String(j.id), materialId: String(j.materialId), format: r.format, meters: 0, readyAt: readyAt };
+                if (!by[k]) by[k] = { jobId: String(j.id), materialId: String(j.materialId), material: String(j.material || ''), format: r.format, meters: 0, readyAt: readyAt };
                 by[k].meters += r.length;
             });
             Object.keys(by).forEach(function(k) { out.push(by[k]); });
@@ -217,7 +227,7 @@
             var take = function(src) {
                 src.forEach(function(s) {
                     if (need <= 0 || s.left <= 0) return;
-                    if (String(s.materialId) !== String(g.materialId) || s.format < g.min || s.format > g.max) return;
+                    if (!sameMaterial(s, g) || s.format < g.min || s.format > g.max) return;
                     var m = Math.min(need, s.left);
                     s.left -= m;
                     need -= m;
@@ -295,7 +305,7 @@
         var available = W - minEdge;
         var items = [];
         (demand || []).filter(function(g) {
-            return String(g.materialId) === String(batch.materialId) && num(g.deficit) > 0 && num(g.min) > 0 && num(g.min) <= available;
+            return sameMaterial(g, batch) && num(g.deficit) > 0 && num(g.min) > 0 && num(g.min) <= available;
         }).sort(function(a, b) { return (a.due || Infinity) - (b.due || Infinity); })
             .slice(0, opts.maxGroups || 6).forEach(function(g, rank) {
                 items.push({ purpose: PURPOSE.DEFICIT, groupKey: g.key, min: num(g.min), max: Math.max(num(g.min), num(g.max)),
@@ -527,7 +537,7 @@
         Object.keys(strips).forEach(function(k) { strips[k].sort(byId); });
         var rr = R('masterRoll');
         var rolls = (raw.rolls || []).map(function(m) {
-            return { id: m.id, no: m.val, format: num(reqVal(m, rr.format)), length: num(reqVal(m, rr.length)), materialId: refId(m, rr.material),
+            return { id: m.id, no: m.val, format: num(reqVal(m, rr.format)), length: num(reqVal(m, rr.length)), materialId: refId(m, rr.material), material: reqVal(m, rr.material),
                 jobId: refId(m, rr.jumboJob), rest: num(reqVal(m, rr.rest)), status: reqVal(m, rr.status), warehouseId: refId(m, rr.warehouse) };
         }).sort(byId);
         var jr = R('jumboJob');
@@ -538,7 +548,7 @@
             var pulls = pullLengths(batch ? batch.geometry.length : 0, rollLength);
             var status = reqVal(j, jr.status).trim() || JOB_STATUS.PLANNED;
             return { id: j.id, start: num(j.val), minutes: num(reqVal(j, jr.duration)), status: status, done: isDoneStatus(status),
-                batchId: batch ? batch.id : '', batch: batch, materialId: batch ? batch.materialId : '', length: batch ? batch.geometry.length : 0,
+                batchId: batch ? batch.id : '', batch: batch, materialId: batch ? batch.materialId : '', material: batch ? batch.material : '', length: batch ? batch.geometry.length : 0,
                 edge: num(reqVal(j, jr.edgeWaste)), strips: st, rolls: own, created: own.length, pulls: pulls,
                 progress: pullProgress(st, pulls, own.length) };
         }).sort(function(a, b) { return a.start - b.start || num(a.id) - num(b.id); });
@@ -658,6 +668,7 @@
         loadState: loadState,
         core: {
             JOB_STATUS: JOB_STATUS,
+            sameMaterial: sameMaterial,
             ROLL_STATUS: ROLL_STATUS,
             PURPOSE: PURPOSE,
             SETTINGS: SETTINGS,

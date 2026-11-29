@@ -62,7 +62,7 @@
         var L = batch.geometry.length;
         var out = strips.map(function(s) {
             var g = demand.filter(function(x) {
-                return String(x.materialId) === String(batch.materialId) && s.format >= x.min && s.format <= x.max && left[x.key] > 0;
+                return jc.sameMaterial(x, batch) && s.format >= x.min && s.format <= x.max && left[x.key] > 0;
             })[0];
             var meters = s.count * L;
             if (!g) { stockMeters += meters; return { format: s.format, count: s.count, purpose: jc.PURPOSE.STOCK }; }
@@ -257,7 +257,7 @@
 
     AtexJumboCutting.prototype.demandForPicker = function() {
         return this.groups.filter(function(g) { return g.deficit > 0; }).map(function(g) {
-            return { key: g.key, materialId: g.materialId, min: g.min, max: g.max, opt: g.opt, deficit: g.deficit, due: g.due };
+            return { key: g.key, materialId: g.materialId, material: g.material, min: g.min, max: g.max, opt: g.opt, deficit: g.deficit, due: g.due };
         });
     };
 
@@ -265,7 +265,7 @@
         var b = this.currentBatch();
         if (!b) return;
         var s = this.state.settings;
-        var res = jc.cutMapVariants({ width: b.geometry.width, length: b.geometry.length, materialId: b.materialId },
+        var res = jc.cutMapVariants({ width: b.geometry.width, length: b.geometry.length, materialId: b.materialId, material: b.material },
             this.demandForPicker(), s.runningWidths, { minEdge: s.minEdge });
         this.variants = res.variants;
         this.pickReason = res.reason;
@@ -319,7 +319,7 @@
         el.classList.toggle('is-collapsed', !b);
         if (!b) { el.innerHTML = '<div class="atex-jb-empty"><b>Карта раскроя.</b> Выберите партию в «Партии джамбо к резке» — здесь появятся варианты карты.</div>'; return; }
         var g = b.geometry;
-        var deficitAll = this.groups.filter(function(x) { return x.deficit > 0 && x.materialId === b.materialId; });
+        var deficitAll = this.groups.filter(function(x) { return x.deficit > 0 && jc.sameMaterial(x, b); });
         var deficitM = deficitAll.reduce(function(a, x) { return a + x.deficit; }, 0);
         var html = '<h2 class="atex-jb-panel-title">Партия ' + esc(b.no) + ' · ' + esc(b.material) + ' · ' + esc(g.width) + ' мм × ' + jc.fmtNum(g.length) + ' м</h2>';
         if (g.nominalWidth && g.nominalWidth !== g.width) html += '<p class="atex-jb-muted">Ширина по справочнику сырья ' + esc(g.nominalWidth) + ' мм, раскрой — по факту партии.</p>';

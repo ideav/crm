@@ -654,6 +654,74 @@
         return { material: material, glue: gl ? gl[1] : '' };
     }
 
+    // ── Сырьё этикетки: марки и кроссы (ideav/crm#5799) ──
+    // Марка — запись «Сырья этикетки» с номером в начале названия («0043 SG/HM/YG»). Кросс — запись
+    // с несколькими номерами через «/» («0043/0060»): группа взаимозаменяемых марок, как «Вид сырья»
+    // MR377/MWR265 у резки. Позиция ссылается на кросс; мастер-рулон и партия джамбо — на марку.
+
+    // Номера марок из названия записи: «0043/0060» → ['0043', '0060'], «0043 SG/HM/YG» → ['0043'],
+    // «ПП белый каучук» → [].
+    function materialMarks(name) {
+        var m = /^\s*(\d{2,4}(?:\s*\/\s*\d{2,4})*)(?=\s|$)/.exec(String(name == null ? '' : name));
+        if (!m) return [];
+        return m[1].split('/').map(function(s) { s = s.trim(); return ('0000' + s).slice(-4); });
+    }
+
+    // Подходит ли сырьё b под сырьё a (и наоборот): та же запись или общая марка
+    // (рулон 0060 подходит позиции с кроссом 0043/0060). a, b — { id, name }.
+    function sameMaterial(a, b) {
+        var ai = String(a && a.id != null ? a.id : '').trim(), bi = String(b && b.id != null ? b.id : '').trim();
+        if (ai !== '' && ai === bi) return true;
+        var an = norm(a && a.name), bn = norm(b && b.name);
+        if (an !== '' && an === bn) return true;
+        var am = materialMarks(a && a.name), bm = materialMarks(b && b.name);
+        return am.some(function(x) { return bm.indexOf(x) >= 0; });
+    }
+
+    // Сырьё позиции по номенклатуре 1С — правило заказчика (файл «Сырье.xlsx», #5799):
+    // П/Гл каучук 0043/0060, ЭКО каучук 0044/0061, ТОП каучук 0045/0062, ТОП мороз 0046,
+    // Vellum каучук 0056/0072, П/П каучук 0047/0063, П/П матовый каучук 0055/0071, П/П акрил 0052/0064,
+    // П/П матовый акрил 0053/0070, П/П прозрачный акрил 0057, П/Гл съёмный клей 0059, термо ПП каучук 0073;
+    // подложка PET: П/Гл каучук 0074, П/П акрил 0075, П/П матовый акрил 0076;
+    // MCHR ZNAK 11 — 0056, MCHR ZNAK 12 — 0055. Клей не указан, «Образец», PET у других — сырья нет.
+    // → { code: '0043/0060' } | { code: '', reason }
+    function labelMaterialCode(nomenclature) {
+        var s = String(nomenclature == null ? '' : nomenclature);
+        var tail = /шт\.?\s+(.*)$/i.exec(s);
+        var t = (tail ? tail[1] : s).toLowerCase().replace(/ё/g, 'е');
+        var none = function(reason) { return { code: '', reason: reason }; };
+        if (/^\s*образец/.test(t)) return none('образец — сырья нет');
+        var mchr = /mchr\s*znak\s*(\d+)/.exec(t);
+        if (mchr) return mchr[1] === '11' ? { code: '0056' } : mchr[1] === '12' ? { code: '0055' } : none('марка MCHR ZNAK ' + mchr[1] + ' без сырья');
+        // Обозначение — первое известное слово («7-ми рядная П/гл каучук» → П/Гл).
+        var words = t.split(/\s+/), kind = '';
+        for (var i = 0; i < words.length && !kind; i++) {
+            var w = words[i];
+            kind = /^(п\/гл|пгл)$/.test(w) ? 'pgl' : w === 'эко' ? 'eco' : w === 'топ' ? 'top'
+                : /^vellum$/.test(w) ? 'vellum' : (w === 'п/п' || w === 'пп') ? 'pp' : w === 'термо' ? 'thermo' : '';
+        }
+        if (!kind) return none('обозначение «' + (String(tail ? tail[1] : s).trim().split(/\s+/)[0] || '') + '» не опознано');
+        var rubber = /каучук|куачук/.test(t), acryl = /акрил/.test(t), matte = /матов/.test(t);
+        var pet = /\bpet\b/.test(t);
+        // «прозрачный акрил» — сырьё, «с прозрачным скотчем» — нет.
+        var clear = /прозрачн\S*\s+(акрил|каучук|куачук)/.test(t);
+        if (kind === 'top' && /мороз/.test(t)) return { code: '0046' };
+        if (kind === 'pgl' && /съемн/.test(t)) return { code: '0059' };
+        if (pet) {
+            if (kind === 'pgl' && rubber) return { code: '0074' };
+            if (kind === 'pp' && acryl) return { code: matte ? '0076' : '0075' };
+            return none('подложка PET — сырья нет');
+        }
+        if (kind === 'thermo') return /пп|п\/п/.test(t) && rubber ? { code: '0073' } : none('термо — сырья нет');
+        if (kind === 'pp') {
+            if (acryl) return { code: clear ? '0057' : matte ? '0053/0070' : '0052/0064' };
+            if (rubber && !clear) return { code: matte ? '0055/0071' : '0047/0063' };
+            return none('у П/П не указан клей');
+        }
+        if (!rubber) return none('не указан клей');
+        return { code: { pgl: '0043/0060', eco: '0044/0061', top: '0045/0062', vellum: '0056/0072' }[kind] };
+    }
+
     // «Номенклатура 1С: <текст>; …» из «Примечания» позиции → текст номенклатуры или ''.
     function orderNomenclatureFromNote(note) {
         var m = /(?:^|;\s*)Номенклатура 1С:\s*([^;]*)/.exec(String(note == null ? '' : note));
@@ -879,6 +947,9 @@
             shapeMismatch: shapeMismatch,
             dieWithinLadder: dieWithinLadder,
             orderMaterial: orderMaterial,
+            materialMarks: materialMarks,
+            sameMaterial: sameMaterial,
+            labelMaterialCode: labelMaterialCode,
             orderNomenclatureFromNote: orderNomenclatureFromNote,
             DIE_PICK: DIE_PICK,
             pickDie: pickDie,

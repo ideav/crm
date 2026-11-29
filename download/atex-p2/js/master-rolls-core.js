@@ -132,8 +132,20 @@
         return c.length ? c[0] : '';
     }
 
+    // Сырьё рулона подходит заданию: та же запись или марка из кросса позиции («0043/0060», #5799).
+    function labelProduction() {
+        var g = typeof globalThis !== 'undefined' ? globalThis : null;
+        if (g && g.AtexLabelProduction) return g.AtexLabelProduction.core;
+        return typeof require === 'function' ? require('../../atex/js/label-production.js').core : null;
+    }
+    function sameMaterial(a, b) {
+        var lp = labelProduction();
+        if (lp) return lp.sameMaterial({ id: a.materialId, name: a.material }, { id: b.materialId, name: b.material });
+        return String(a.materialId) === String(b.materialId);
+    }
+
     function fits(roll, task) {
-        if (String(roll.materialId) !== String(task.materialId)) return 'другое сырьё: у рулона «' + (roll.material || roll.materialId) + '», заданию нужно «' + (task.material || task.materialId) + '»';
+        if (!sameMaterial(roll, task)) return 'другое сырьё: у рулона «' + (roll.material || roll.materialId) + '», заданию нужно «' + (task.material || task.materialId) + '»';
         var f = num(roll.format);
         if (f < task.minFormat || f > task.maxFormat) return 'формат ' + f + ' мм вне диапазона ножа ' + task.minFormat + '–' + task.maxFormat + ' мм';
         return '';
@@ -470,7 +482,8 @@
             inventoryPlan: inventoryPlan, writeOffPlan: writeOffPlan, stockByFormat: stockByFormat, taskNeeds: taskNeeds,
             autoPick: autoPick, journal: journal, nextRollNumbers: nextRollNumbers, holder: holder,
             moveFields: moveFields, rollUpdateFields: rollUpdateFields, newRollFields: newRollFields, receiptCheck: receiptCheck,
-            kvRecords: kvRecords, reqVal: reqVal, refId: refId, readSettings: readSettings, buildState: buildState
+            kvRecords: kvRecords, reqVal: reqVal, refId: refId, readSettings: readSettings, buildState: buildState,
+            sameMaterial: sameMaterial
         }
     };
 });
