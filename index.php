@@ -7537,48 +7537,54 @@ function Snapshot_build($db, $grants)
 	$meta = $rows = $menu = array();
 	$refOwners = array();	# цель ссылки => offline-таблицы, которые на неё ссылаются
 	$offlineIds = array();
-	$curOffline = FALSE;
-	foreach($data as $row){
-		if(is_null($row["req_t"])){	# строка самой таблицы
-			if(($row["id"] === $row["t"]) || ($row["up"] !== "0"))
-				die("Invalid Term id ".$row["id"]);	# тот же страж, что у metadata
-			$curTable = (int)$row["id"];
-			$tblAttrs = isset($tableAttrs[$curTable]) ? (string)$tableAttrs[$curTable] : "";
-			$parsed = FieldAttrsParse($tblAttrs);
-			$curOffline = FieldAttrsBool(isset($parsed["offline"]) ? $parsed["offline"] : FALSE);
-			if(!$curOffline) continue;
-			$offlineIds[$curTable] = TRUE;
-			$granted = isset($grants[$curTable]) ? (string)$grants[$curTable]
-				: (isset($grants[1]) ? (string)$grants[1] : "");
-			$tbl = array("id" => $curTable, "up" => (int)$row["up"], "type" => (int)$row["t"]
-				, "val" => (string)$row["val"], "unique" => (int)$row["uniq"]);
-			if($granted !== "") $tbl["granted"] = $granted;
-			if(isset($refsBy[$curTable])) $tbl["referenced"] = (int)$refsBy[$curTable];
-			if(strlen($tblAttrs)) $tbl["attrs"] = $tblAttrs;
-			$tbl["field_attrs"] = FieldAttrsPublic($tblAttrs);
-			$tblAlias = FieldAttrsAlias($tblAttrs, "");
-			if($tblAlias !== "") $tbl["alias"] = $tblAlias;
-			if(isset($grants["EXPORT"][$curTable]) || isset($grants["EXPORT"][1])) $tbl["export"] = "1";
-			if(isset($grants["DELETE"][$curTable]) || isset($grants["DELETE"][1])) $tbl["delete"] = "1";
-			$tbl["reqs"] = array();
-			$meta[$curTable] = $tbl;
-			continue;
-		}
-		if(!$curOffline) continue;	# реквизиты не-offline таблицы снапшоту не нужны
-		if(!is_null($row["ref_id"]) && $row["ref_id"] === $row["id"] && !$row["ord"])
-			continue;	# self-descriptor не колонка ($selfDesc в metadata)
-		if(isset($grants[$row["req_t"]]) && ($grants[$row["req_t"]] === "BARRED"))
-			continue;	# BARRED-колонка скрыта, как в metadata (docs/kb/roles.md:76)
-		$entry = array("num" => (int)$row["ord"], "id" => (int)$row["req_t"], "val" => (string)$row["req_val"]
-			, "orig" => (int)($row["ref"] ? $row["ref"] : $row["ref_id"])
-			, "type" => (string)($row["base_typ"] ?? "1"));
-		if($row["arr_id"]) $entry["arr_id"] = (int)$row["arr_id"];
-		if($row["ref"]){ $entry["ref"] = (int)$row["ref"]; $entry["ref_id"] = (int)$row["ref_id"]; }
-		$entry["attrs"] = (string)$row["attrs"];
-		$entry["field_attrs"] = FieldAttrsPublic($row["attrs"]);
-		if(isset($grants[$row["req_t"]])) $entry["granted"] = (string)$grants[$row["req_t"]];
-		$meta[$curTable]["reqs"][] = $entry;
-		if($row["ref"]) $refOwners[(int)$row["ref"]][$curTable] = TRUE;
+	$skipped = array();	# не-offline таблицы: строки этих obj дальше не рассматриваем
+	foreach($data as $row){	# построчно, как в case "metadata": obj.id едет на всех joined-строках
+	    if(($row["id"] === $row["t"]) || ($row["up"] !== "0"))
+		    die("Invalid Term id ".$row["id"]);	# тот же страж, что у metadata
+	    $selfDesc = !is_null($row["ref_id"]) && $row["ref_id"] === $row["id"] && !$row["ord"];
+	    if(isset($skipped[$row["id"]]))	# реквизиты не-offline таблицы снапшоту не нужны
+		    continue;
+	    if(!$selfDesc && !$row["ord"] && isset($reqsUsed[$row["id"]]))	# тип, занятый реквизитом, — не таблица
+		    continue;
+	    if((int)$row["t"] > 17)	# тип ссылки — не таблица
+		    continue;
+	    if(!isset($meta[$row["id"]])){	# первая строка таблицы: офлайн-гейт
+		    $tblAttrs = isset($tableAttrs[$row["id"]]) ? (string)$tableAttrs[$row["id"]] : "";
+		    $parsed = FieldAttrsParse($tblAttrs);
+		    if(!FieldAttrsBool(isset($parsed["offline"]) ? $parsed["offline"] : FALSE)){
+			    $skipped[$row["id"]] = TRUE;
+			    continue;
+		    }
+		    $offlineIds[(int)$row["id"]] = TRUE;
+		    $granted = isset($grants[$row["id"]]) ? (string)$grants[$row["id"]]
+			    : (isset($grants[1]) ? (string)$grants[1] : "");
+		    $tbl = array("id" => (int)$row["id"], "up" => (int)$row["up"], "type" => (int)$row["t"]
+			    , "val" => (string)$row["val"], "unique" => (int)$row["uniq"]);
+		    if($granted !== "") $tbl["granted"] = $granted;
+		    if(isset($refsBy[(int)$row["id"]])) $tbl["referenced"] = (int)$refsBy[(int)$row["id"]];
+		    if(strlen($tblAttrs)) $tbl["attrs"] = $tblAttrs;
+		    $tbl["field_attrs"] = FieldAttrsPublic($tblAttrs);
+		    $tblAlias = FieldAttrsAlias($tblAttrs, "");
+		    if($tblAlias !== "") $tbl["alias"] = $tblAlias;
+		    if(isset($grants["EXPORT"][(int)$row["id"]]) || isset($grants["EXPORT"][1])) $tbl["export"] = "1";
+		    if(isset($grants["DELETE"][(int)$row["id"]]) || isset($grants["DELETE"][1])) $tbl["delete"] = "1";
+		    $tbl["reqs"] = array();
+		    $meta[(int)$row["id"]] = $tbl;
+	    }
+	    if($selfDesc)	# self-descriptor не колонка
+		    continue;
+	    if(isset($grants[$row["req_t"]]) && ($grants[$row["req_t"]] === "BARRED"))
+		    continue;	# BARRED-колонка скрыта, как в metadata (docs/kb/roles.md:76)
+	    $entry = array("num" => (int)$row["ord"], "id" => (int)$row["req_t"], "val" => (string)$row["req_val"]
+		    , "orig" => (int)($row["ref"] ? $row["ref"] : $row["ref_id"])
+		    , "type" => (string)($row["base_typ"] ?? "1"));
+	    if($row["arr_id"]) $entry["arr_id"] = (int)$row["arr_id"];
+	    if($row["ref"]){ $entry["ref"] = (int)$row["ref"]; $entry["ref_id"] = (int)$row["ref_id"]; }
+	    $entry["attrs"] = (string)$row["attrs"];
+	    $entry["field_attrs"] = FieldAttrsPublic($row["attrs"]);
+	    if(isset($grants[$row["req_t"]])) $entry["granted"] = (string)$grants[$row["req_t"]];
+	    $meta[(int)$row["id"]]["reqs"][] = $entry;
+	    if($row["ref"]) $refOwners[(int)$row["ref"]][(int)$row["id"]] = TRUE;
 	}
 
 	# 2) rows: offline-таблицы + цели их ссылок — все записи роли, без пагинации, с масками
@@ -18307,7 +18313,15 @@ if(Validate_Token())
     		else
     			api_dump("[".implode(",", $meta)."]", "metadata_all.json");
 		    break;
-		    
+
+		# gram-mobile#5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON. Сбор —
+		# Snapshot_build(): offline-таблицы схемы (#5815), их записи в рамках грантов и масок роли,
+		# цели ссылок и пункты меню роли. Таблица без READ или BARRED в данные не попадает молча
+		# (прецедент — docs/kb/roles.md:236, #5786), ответ не роняется.
+		case "snapshot":
+			api_dump(json_encode(Snapshot_build($z, $GLOBALS["GRANTS"]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "snapshot.json");
+			break;
+
     	case "exit":
             # #1043: выход сессии гасит только её; exit?all=1, а также выход по ключу API — все токены пользователя
             if(isset($_REQUEST["all"]) || !Session_drop($GLOBALS["GLOBAL_VARS"]["token"]))

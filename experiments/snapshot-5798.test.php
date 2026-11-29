@@ -30,14 +30,16 @@ define(__NAMESPACE__."\\ADMINROLE", 145);
 defined("MYSQLI_ASSOC") || define("MYSQLI_ASSOC", 1);
 
 # --- база в памяти: id => [up, t, ord, val] ------------------------------------------------
+# t у up=0-объектов — как в ядре: таблица и термин несут базовый тип (≤17), тип ссылки несёт
+# id таблицы-цели (>17) — «Reference: the type is not a base type» (case "metadata").
 $GLOBALS["DB"] = array(
-    # типы
-    2001 => array(0, 3, 0, "Документ"), 2002 => array(0, 13, 0, "Сумма"),
+    # термины (типы реквизитов)
+    2002 => array(0, 13, 0, "Сумма"),
     # таблицы
-    1001 => array(0, 2001, 0, "Заявки"),     # offline
-    1002 => array(0, 2001, 0, "Комментарии"), # не offline
-    1003 => array(0, 2001, 0, "Поставщики"),  # справочник — цель ссылки
-    1004 => array(0, 2001, 0, "Секретное"),   # offline, но BARRED у роли
+    1001 => array(0, 8, 0, "Заявки"),      # offline
+    1002 => array(0, 8, 0, "Комментарии"), # не offline
+    1003 => array(0, 3, 0, "Поставщики"),  # справочник — цель ссылки
+    1004 => array(0, 8, 0, "Секретное"),   # offline, но BARRED у роли
     5021 => array(0, 1003, 0, "Поставщик"),   # тип ссылки на 1003
     153  => array(0, 13, 0, "Адрес"), 158 => array(0, 13, 0, "Параметры"), 391 => array(0, 13, 0, "Иконка"),
     # self-descriptors (up=id, t=id, ord=0) — флаг offline живёт здесь (#5815)
@@ -79,15 +81,18 @@ function db_rows($pred){
     return $out;
 }
 function Exec_sql($sql, $msg){
-    if($msg === "Snapshot: tables and reqs"){   # тот же сбор, что у metadata: obj + его реквизиты одной выборкой
-        $out = array();
+    if($msg === "Snapshot: tables and reqs"){   # тот же сбор, что у metadata: одна строка на (obj × req),
+        $out = array();                         # NULL-строка req_* — только у obj без реквизитов (настоящий LEFT JOIN)
         foreach(db_rows(function($id, $r){ return $r[0] === 0 && $id != $r[1] && $r[1] != 0; }) as $obj){
-            $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
-                , "req_t" => NULL, "ref_id" => NULL, "ref" => NULL, "attrs" => NULL, "ord" => NULL
-                , "base_typ" => NULL, "req_val" => NULL, "arr_id" => NULL);
-            foreach(db_rows(function($id, $r) use ($obj){ return $r[0] == $obj["id"]; }) as $req){
+            $reqs = db_rows(function($id, $r) use ($obj){ return $r[0] == $obj["id"]; });
+            if(!count($reqs))
+                $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
+                    , "req_t" => NULL, "ref_id" => NULL, "ref" => NULL, "attrs" => NULL, "ord" => NULL
+                    , "base_typ" => NULL, "req_val" => NULL, "arr_id" => NULL);
+            foreach($reqs as $req){
                 $typ = isset($GLOBALS["DB"][(int)$req["t"]]) ? $GLOBALS["DB"][(int)$req["t"]] : NULL;   # typs join
-                $ref = ($typ !== NULL && $typ[0] === 0 && $typ[1] != $req["t"] && isset($GLOBALS["DB"][(int)$typ[1]])) ? (int)$typ[1] : NULL; # refs join
+                $ref = ($typ !== NULL && isset($GLOBALS["DB"][(int)$typ[1]])
+                        && $GLOBALS["DB"][(int)$typ[1]][1] != $typ[1]) ? (int)$typ[1] : NULL;           # refs join: refs.id=typs.t, refs.t!=refs.id
                 $baseTyp = $ref !== NULL ? (string)$GLOBALS["DB"][$ref][1] : ($typ !== NULL ? (string)$typ[1] : NULL);
                 $refVal = $ref !== NULL ? $GLOBALS["DB"][$ref][3] : ($typ !== NULL ? $typ[3] : "");
                 $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
@@ -160,6 +165,10 @@ $code = "";
 foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request") as $fn)
     $code .= core_function($core, $fn);
 eval("namespace Test5798snap;\n".$code);
+# Диспетчеризация: кейс "snapshot" обязан стоять в switch ядра — в #5818 он однажды исчез
+# между проверкой и коммитом, и тест этого не заметил. Поведенчески кейс без живой базы
+# не проверить — точечная текстовая стража, законное исключение (TEXT-ASSERT-OK в PR).
+expect(strpos($core, 'case "snapshot":') !== FALSE, "диспетчеризация: кейс snapshot в switch ядра");
 require_once __DIR__."/../include/field_attrs.php";
 $GLOBALS["z"] = "db5798snap";
 
