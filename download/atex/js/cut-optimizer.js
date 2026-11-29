@@ -39,7 +39,7 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -53,8 +53,11 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var el = C.el;
+    var toNumber = C.toNumber;
 
     // Имена таблиц/реквизитов схемы atex (docs/atex_metadata.json). По именам
     // рабочее место находит конкретные числовые id в метаданных текущей сборки.
@@ -127,15 +130,6 @@
     var MINUTES_PER_DAY = 450;     // 1 рабочий день = 450 минут (для единицы «дни»)
 
     // ───────────────────────── Чистое ядро расчёта ─────────────────────────
-
-    // Терпимый разбор числа: принимает запятую как десятичный разделитель,
-    // отбрасывает пробелы; «пусто»/мусор → 0.
-    function toNumber(value) {
-        if (typeof value === 'number') return isFinite(value) ? value : 0;
-        var text = String(value == null ? '' : value).replace(/\s+/g, '').replace(',', '.');
-        var n = parseFloat(text);
-        return isFinite(n) ? n : 0;
-    }
 
     // Округление до 3 знаков, чтобы убрать артефакты float-арифметики.
     function round3(n) {
@@ -972,22 +966,6 @@
 
     // ─────────────────────────── Браузерный слой ───────────────────────────
     // Ниже — DOM-контроллер. Требует window/document/fetch; в Node не выполняется.
-
-    function el(tag, attrs, children) {
-        var node = document.createElement(tag);
-        if (attrs) Object.keys(attrs).forEach(function(k) {
-            if (k === 'class') node.className = attrs[k];
-            else if (k === 'text') node.textContent = attrs[k];
-            else if (k === 'html') node.innerHTML = attrs[k];
-            else if (k === 'dataset') Object.keys(attrs[k]).forEach(function(d) { node.dataset[d] = attrs[k][d]; });
-            else node.setAttribute(k, attrs[k]);
-        });
-        (children || []).forEach(function(c) {
-            if (c == null) return;
-            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-        });
-        return node;
-    }
 
     // Индекс колонки реквизита по имени в JSON_OBJ-строке (колонки идут в
     // порядке [главное значение, ...reqs]; раздел 6 гайда).

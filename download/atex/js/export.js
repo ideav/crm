@@ -25,7 +25,7 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
     if (typeof module === 'object' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') {
         window.AtexExport = api;
@@ -34,8 +34,10 @@
             else api.init();
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var pad2 = C.pad2;
 
     var FORMAT = 'atex-orders-tasks-export';
     var SCHEMA_VERSION = 1;
@@ -171,7 +173,6 @@
         return { ok: errors.length === 0, trees: trees, counts: counts, errors: errors, warnings: warnings };
     }
 
-    function pad2(n) { return (n < 10 ? '0' : '') + n; }
     // Имя файла: {ГГГГ-ММ-ДД_ЧЧ-ММ}[_заказы][_задания].json (now — Date).
     function exportFileName(now, trees) {
         var d = now || new Date();

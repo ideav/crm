@@ -27,7 +27,7 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -41,8 +41,14 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
     'use strict';
+    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var el = C.el;
+    var formatDateTimeMinute = C.formatDateTimeMinute;
+    var localDateMs = C.localDateMs;
+    var localIsoDateFromMs = C.localIsoDateFromMs;
+    var startOfLocalDayMs = C.startOfLocalDayMs;
 
     // ───────────────────────── Чистое ядро ─────────────────────────
 
@@ -91,12 +97,6 @@
             return formatted == null || formatted === '' ? s : String(formatted);
         }
         return s;
-    }
-
-    function formatDateTimeMinute(date) {
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' + date.getFullYear() +
-            ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
     }
 
     var GANTT_DAY_MS = 86400000;
@@ -176,14 +176,6 @@
         return 'day';   // #3683: период по умолчанию — «День»
     }
 
-    function localDateMs(year, month, day, hour, minute, second) {
-        var d = new Date(Number(year), Number(month) - 1, Number(day),
-            Number(hour) || 0, Number(minute) || 0, Number(second) || 0, 0);
-        if (isNaN(d.getTime())) return null;
-        if (d.getFullYear() !== Number(year) || d.getMonth() !== Number(month) - 1 || d.getDate() !== Number(day)) return null;
-        return d.getTime();
-    }
-
     function parseDateTimeMs(value) {
         var s = String(value == null ? '' : value).trim();
         if (s === '') return null;
@@ -200,17 +192,6 @@
         if (dmy) return localDateMs(dmy[3], dmy[2], dmy[1], dmy[4], dmy[5], dmy[6]);
         var parsed = Date.parse(s);
         return isNaN(parsed) ? null : parsed;
-    }
-
-    function localIsoDateFromMs(ms) {
-        var d = new Date(ms);
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-    }
-
-    function startOfLocalDayMs(ms) {
-        var d = new Date(ms);
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
     }
 
     // #3904: «ЧЧ:ММ» (LUNCH_START из «Настройки») → минуты от полуночи. Мусор/пусто → NaN
@@ -2030,22 +2011,6 @@
     };
 
     // ───────────────────────── DOM-хелпер ─────────────────────────
-
-    function el(tag, attrs, children) {
-        var node = document.createElement(tag);
-        if (attrs) Object.keys(attrs).forEach(function(k) {
-            if (k === 'class') node.className = attrs[k];
-            else if (k === 'text') node.textContent = attrs[k];
-            else if (k === 'html') node.innerHTML = attrs[k];
-            else if (k === 'dataset') Object.keys(attrs[k]).forEach(function(d) { node.dataset[d] = attrs[k][d]; });
-            else node.setAttribute(k, attrs[k]);
-        });
-        (children || []).forEach(function(c) {
-            if (c == null) return;
-            node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-        });
-        return node;
-    }
 
     // ───────────────────────── Контроллер ─────────────────────────
 
