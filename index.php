@@ -7497,13 +7497,15 @@ function Menu_layout_setting()
 # рядом с metadata, признак API ставит Api_always_json_mark). Сбор повторяет выдачу metadata
 # (тот же SQL и классификация строк case "metadata"): meta — только таблицы с флагом offline в
 # self-descriptor (команда _d_offline, PR #5815); rows — все записи роли offline-таблиц и целей
-# их ссылок (справочники целиком, тоже без пагинации) в механике object/?JSON_OBJ — i/u/o и
-# r[0] с главным значением; count — полное число видимых роли строк. Маски строк роли
-# (GRANTS["mask"]) применяются канонической Rec_masks_denial (python2node#1008, #5462); таблица
+# их ссылок (справочники целиком, тоже без пагинации) — i/u/o и r: r[0] главное значение, r[k] —
+# значение колонки meta.reqs[k-1] (Snapshot_row_values); count — полное число видимых роли строк.
+# Маски строк роли (GRANTS["mask"]) — та же проверка, что Rec_masks_denial на чтение (python2node#1008,
+# #5462), одним проходом по таблице (Snapshot_masks_denied, Snapshot_parents_denied); таблица
 # без READ или BARRED — исключается из rows молча, ответ не роняется (прецедент roles.md:236,
 # #5786); menu — пункты меню роли из таблицы 151 (name/url 153/icon 391/params 158, подчинены
-# роли через up), суперпользователю — меню роли admin (Superuser_role_menu_request, #5173).
-# Маркер offline в параметрах пункта (t158) парсится в поле offline пункта menu[] (#5798).
+# роли через up); чужую роль (FR_RoleID) и меню роли admin суперпользователю (#5173) выбирает
+# только администратор базы. Маркер offline в параметрах пункта (t158) парсится в поле offline
+# пункта menu[] (#5798).
 function Menu_offline_marked($val)
 {
 	return preg_match('/(^|[;\s])offline=1($|[;\s])/', (string)$val) === 1;
@@ -7518,6 +7520,7 @@ function Snapshot_build($db, $grants)
 	if(!defined("MENU_PARAMS")) define("MENU_PARAMS", 158);
 	if(!isset($GLOBALS["blocks"])) $GLOBALS["blocks"] = array();	# маски: Construct_WHERE заглядывает в blocks для значений с точкой
 	$GLOBALS["GRANTS"] = $grants;
+	$GLOBALS["SNAPSHOT_MASKS"] = array();	# таблица => [id записи вне масок роли => TRUE]
 
 	# 1) Тот же сбор, что у case "metadata": таблицы и реквизиты одним запросом
 	$data_set = Exec_sql("SELECT obj.id, obj.up, obj.t, obj.ord uniq, obj.val, req.id req_t, req.t ref_id, refs.id ref, req.val attrs, req.ord
@@ -7603,22 +7606,30 @@ function Snapshot_build($db, $grants)
 	$read = $offlineIds;
 	foreach($refOwners as $tid => $owners)
 	    $read[$tid] = TRUE;
-	# термины колонок таблицы и их позиции в r[] (главное значение — 0); ссылочные колонки —
-	# термин = ref_id, цель = ref (для донесения связей)
-	$colTerms = $colRef = array();
-	$maskedOf = $countOf = $listOf = $valsOf = array();	# по таблице: маски, count, список [up, ord, val], значения
+	# ссылочные колонки таблицы: позиция в r[] (главное значение — 0) => таблица-цель (для донесения связей)
+	$colRef = array();
+	$maskedOf = $deniedOf = $parentsDeniedOf = $countOf = $listOf = array();	# по таблице: маски, записи вне масок, count, список [up, ord, val]
 	foreach($meta as $tid => $tbl)
-	    foreach($tbl["reqs"] as $k => $req){
-		    if(isset($req["arr_id"])) continue;	# массивы в снапшоте не отдаются
-		    $term = isset($req["ref"]) ? (int)$req["ref_id"] : (int)$req["orig"];
-		    $colTerms[$tid][$term] = $k + 1;
-		    if(isset($req["ref"])) $colRef[$tid][$term] = (int)$req["ref"];
-	    }
+	    foreach($tbl["reqs"] as $k => $req)
+		    if(isset($req["ref"]) && !isset($req["arr_id"]))
+			    $colRef[$tid][$k + 1] = (int)$req["ref"];
 	foreach(array_keys($read) as $tid){
 		$lvl = Grant_1level($tid);
 		if(($lvl === FALSE) || ($lvl === "BARRED"))
 			continue;	# нет READ у роли — таблицы в данных нет, клиент получит пустоту молча (roles.md:236)
 		$maskedOf[$tid] = (isset($GLOBALS["GLOBAL_VARS"]["user"]) && ($GLOBALS["GLOBAL_VARS"]["user"] != "admin") && !empty($GLOBALS["GRANTS"]["mask"]));
+		$deniedOf[$tid] = $parentsDeniedOf[$tid] = array();
+		if($maskedOf[$tid]){	# запись вне масок роли не читается и по id (#1008, #5462) — одним проходом по таблице
+			if(!isset($GLOBALS["SNAPSHOT_MASKS"][$tid]))
+				$GLOBALS["SNAPSHOT_MASKS"][$tid] = Snapshot_masks_denied($tid);
+			$deniedOf[$tid] = $GLOBALS["SNAPSHOT_MASKS"][$tid];
+			$parents = array();
+			$data_set = Exec_sql("SELECT DISTINCT up FROM $z WHERE t=$tid AND up>1", "Snapshot: parents of $tid");
+			while($row = mysqli_fetch_array($data_set))
+				$parents[] = (int)$row["up"];
+			if(count($parents))
+				$parentsDeniedOf[$tid] = Snapshot_parents_denied($parents);	# подчинённая запись наследует маски родителя
+		}
 		$count = 0; $list = array(); $ord = array();
 		$nCut = isset($offlineN[$tid]) ? (int)$offlineN[$tid] : 0;
 		if($nCut > 0){
@@ -7626,14 +7637,14 @@ function Snapshot_build($db, $grants)
 			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
-				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
+				if(isset($deniedOf[$tid][(int)$row["id"]]) || isset($parentsDeniedOf[$tid][(int)$row["up"]]))
 					continue;	# запись вне масок роли не читается и по id (#1008, #5462)
 				$count++;
 			}
 			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id DESC LIMIT $nCut"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
-				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
+				if(isset($deniedOf[$tid][(int)$row["id"]]) || isset($parentsDeniedOf[$tid][(int)$row["up"]]))
 					continue;
 				$list[(int)$row["id"]] = array((int)$row["up"], (int)$row["val_ord"], (string)$row["val"]);
 			}
@@ -7642,7 +7653,7 @@ function Snapshot_build($db, $grants)
 			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
-				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
+				if(isset($deniedOf[$tid][(int)$row["id"]]) || isset($parentsDeniedOf[$tid][(int)$row["up"]]))
 					continue;	# запись вне масок роли не читается и по id (#1008, #5462)
 				$count++;
 				$list[(int)$row["id"]] = array((int)$row["up"], (int)$row["val_ord"], (string)$row["val"]);
@@ -7658,22 +7669,21 @@ function Snapshot_build($db, $grants)
 	foreach($refOwners as $tid => $owners)
 	    $refsOut[$tid] = array_keys($owners);
 
-	# 2б) значения колонок выданных записей: сырые значения строк (up=запись, t=термин колонки);
-	# ссылка — id записи-цели; цель запоминаем на донесение (обновление при появлении связи)
-	$refWanted = array();
+	# 2б) значения колонок выданных записей (Snapshot_row_values): r[0] — главное значение, r[k] —
+	# колонка meta.reqs[k-1], слоты массивовых колонок — "", ключи r[] сплошные 0..N; ссылка —
+	# id записи-цели, цель запоминаем на донесение (обновление при появлении связи)
+	$rowsOf = $refWanted = array();
 	foreach($listOf as $tid => $list){
-		if(!count($list) || !isset($colTerms[$tid]))
-			continue;
-		$data_set = Exec_sql("SELECT vals.up, vals.t, vals.val FROM $z vals WHERE vals.up IN(".implode(",", array_keys($list)).") AND vals.t IN(".implode(",", array_keys($colTerms[$tid])).")"
-			, "Snapshot: values of $tid");
-		while($row = mysqli_fetch_array($data_set)){
-			$rec = (int)$row["up"]; $term = (int)$row["t"];
-			$valsOf[$tid][$rec][$term] = Secret_req_hidden($term, $rec) ? PASSWORDSTARS : (string)$row["val"];
-			if(isset($colRef[$tid][$term]))
-				foreach(explode(",", (string)$row["val"]) as $one)
-					if(((int)$one > 0) && (trim($one) === (string)(int)$one))
-						$refWanted[$colRef[$tid][$term]][(int)$one] = TRUE;
-		}
+		$rowsOf[$tid] = array();
+		foreach($list as $id => $rec)
+			$rowsOf[$tid][] = array("i" => $id, "u" => $rec[0], "o" => $rec[1], "r" => array($rec[2]));
+		if(isset($meta[$tid]) && count($rowsOf[$tid]))
+			$rowsOf[$tid] = Snapshot_row_values($meta[$tid]["reqs"], $rowsOf[$tid]);
+		if(isset($colRef[$tid]))
+			foreach($rowsOf[$tid] as $one)
+				foreach($colRef[$tid] as $pos => $tt)
+					foreach(explode(",", $one["r"][$pos]) as $target)
+						if((int)$target > 0) $refWanted[$tt][(int)$target] = TRUE;
 	}
 	# 2в) связи: цели, выпавшие за край offline_n, донесённые записями — 1 hop, под масками;
 	# колонки донесённых записей — тем же механизмом значений
@@ -7689,44 +7699,33 @@ function Snapshot_build($db, $grants)
 			, "Snapshot: missing of $tt");
 		$added = array();
 		while($row = mysqli_fetch_array($data_set)){
-			if($maskedOf[$tt] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
+			if(isset($deniedOf[$tt][(int)$row["id"]]) || isset($parentsDeniedOf[$tt][(int)$row["up"]]))
 				continue;
-			$id = (int)$row["id"];
-			$listOf[$tt][$id] = array((int)$row["up"], (int)$row["val_ord"], (string)$row["val"]);
-			$added[$id] = TRUE;
+			$listOf[$tt][(int)$row["id"]] = TRUE;
+			$added[] = array("i" => (int)$row["id"], "u" => (int)$row["up"], "o" => (int)$row["val_ord"], "r" => array((string)$row["val"]));
 		}
-		if(count($added) && isset($colTerms[$tt])){
-			$data_set = Exec_sql("SELECT vals.up, vals.t, vals.val FROM $z vals WHERE vals.up IN(".implode(",", array_keys($added)).") AND vals.t IN(".implode(",", array_keys($colTerms[$tt])).")"
-				, "Snapshot: values of $tt");
-			while($row = mysqli_fetch_array($data_set)){
-				$rec = (int)$row["up"]; $term = (int)$row["t"];
-				$valsOf[$tt][$rec][$term] = Secret_req_hidden($term, $rec) ? PASSWORDSTARS : (string)$row["val"];
-			}
-		}
-		ksort($listOf[$tt]);
+		if(!count($added))
+			continue;
+		if(isset($meta[$tt]))
+			$added = Snapshot_row_values($meta[$tt]["reqs"], $added);
+		$rowsOf[$tt] = array_merge($rowsOf[$tt], $added);
+		usort($rowsOf[$tt], function($a, $b){ return $a["i"] - $b["i"]; });
 	}
-	# 2г) сборка строк: r[0] — главное значение, далее значения колонок по позициям reqs meta;
-	# слоты массивовых колонок (arr_id) остаются "" — ключи r[] всегда сплошные 0..N,
-	# json_encode отдаёт массив, а не объект (ревью #5828 п.1)
-	foreach($listOf as $tid => $list){
-		$rows[$tid] = array("count" => $countOf[$tid], "rows" => array());
-		$nSlots = isset($meta[$tid]) ? count($meta[$tid]["reqs"]) : 0;
-		foreach($list as $id => $rec){
-			$r = array_fill(0, $nSlots + 1, "");
-			$r[0] = (string)$rec[2];
-			if(isset($colTerms[$tid]))
-				foreach($colTerms[$tid] as $term => $pos)
-					$r[$pos] = isset($valsOf[$tid][$id][$term]) ? $valsOf[$tid][$id][$term] : "";
-			$rows[$tid]["rows"][] = array("i" => $id, "u" => $rec[0], "o" => $rec[1], "r" => $r);
-		}
-	}
+	foreach($rowsOf as $tid => $list)
+		$rows[$tid] = array("count" => $countOf[$tid], "rows" => $list);
 
 	# 3) menu: пункты меню роли — таблица 151, подчинены роли через up; суперпользователю —
 	# меню роли admin, явно выбранная роль (FR_RoleID) не перекрывается. Пункты отдаются все:
 	# фильтр offline делает клиент (как main.html).
-	Superuser_role_menu_request("MyRoleMenu");
-	$roleId = isset($_REQUEST["FR_RoleID"]) ? (int)$_REQUEST["FR_RoleID"]
-		: (isset($GLOBALS["GLOBAL_VARS"]["role_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["role_id"] : 0);
+	# Чужую роль (FR_RoleID) выбирает только администратор базы: прочим — меню своей роли.
+	$user = isset($GLOBALS["GLOBAL_VARS"]["user"]) ? (string)$GLOBALS["GLOBAL_VARS"]["user"] : "";
+	$ownRole = isset($GLOBALS["GLOBAL_VARS"]["role_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["role_id"] : 0;
+	if(($user === "admin") || ($user === $z)){
+		Superuser_role_menu_request("MyRoleMenu");
+		$roleId = isset($_REQUEST["FR_RoleID"]) ? (int)$_REQUEST["FR_RoleID"] : $ownRole;
+	}
+	else
+		$roleId = $ownRole;
 	if($roleId > 0){
 		$items = array();
 		$data_set = Exec_sql("SELECT id, val, ord FROM $z WHERE t=".MENU." AND up=$roleId AND id!=t ORDER BY ord, id"
@@ -7752,6 +7751,143 @@ function Snapshot_build($db, $grants)
 
 	return array("db" => (string)$db, "generated" => date("c")
 		, "meta" => $meta, "rows" => $rows, "refs" => $refsOut, "menu" => $menu);
+}
+# Значения колонок записей снапшота (#5798): r[0] — главное значение, r[k] — значение колонки
+# meta.reqs[k-1] сырым текстом. Обычное значение — строка up=запись, t=колонка; ссылка — строка
+# up=запись, t=запись-цель, val=колонка (docs/kb/schema.md), в r — id цели, у мульти-ссылки через
+# запятую. Пароль (базовый тип 6) и Token/Secret/xsrf чужого пользователя — звёздами, как в object/;
+# колонка-массив (подчинённая таблица) — пусто: её записи едут своей offline-таблицей.
+function Snapshot_row_values($reqs, $list)
+{
+	global $z;
+	$plain = $ref = $pos = array();
+	foreach($reqs as $k => $req){
+		$pos[(int)$req["id"]] = $k + 1;
+		if(isset($req["arr_id"]))
+			continue;
+		if(isset($req["ref"]))
+			$ref[(int)$req["id"]] = TRUE;
+		else
+			$plain[(int)$req["id"]] = ((string)$req["type"] === "6");
+	}
+	$at = array();
+	foreach($list as $n => $row){
+		$at[$row["i"]] = $n;
+		$list[$n]["r"] = array_merge($list[$n]["r"], array_fill(0, count($reqs), ""));
+	}
+	if(!count($plain) && !count($ref))
+		return $list;
+	foreach(array_chunk(array_keys($at), 1000) as $ids){
+		$data_set = Exec_sql("SELECT up, t, val FROM $z WHERE up IN(".implode(",", $ids).") ORDER BY up, ord, id", "Snapshot: values");
+		while($row = mysqli_fetch_array($data_set)){
+			$n = $at[(int)$row["up"]];
+			$t = (int)$row["t"];
+			if(isset($plain[$t])){
+				$v = (string)$row["val"];
+				if(($v !== "") && ($plain[$t] || Secret_req_hidden($t, (int)$row["up"])))
+					$v = PASSWORDSTARS;
+				$list[$n]["r"][$pos[$t]] = $v;
+			}
+			elseif(is_numeric($row["val"]) && isset($ref[(int)$row["val"]])){
+				$p = $pos[(int)$row["val"]];
+				$list[$n]["r"][$p] .= ($list[$n]["r"][$p] === "" ? "" : ",").$t;
+			}
+		}
+	}
+	return $list;
+}
+# Записи таблицы $tid вне масок строк роли (#5798) — та же проверка, что Rec_masks_denial на чтение,
+# но одним проходом по таблице: колонки с масками берутся один раз, их значения — одним запросом,
+# решение Mask_denial по одному значению кешируется. Возвращает [id записи => TRUE].
+function Snapshot_masks_denied($tid)
+{
+	global $z;
+	$masked = $reqs = array();
+	$data_set = Exec_sql("SELECT req.id, def.t FROM $z req JOIN $z def ON def.id=req.t WHERE req.up=$tid", "Snapshot: masked reqs");
+	while($row = mysqli_fetch_array($data_set)){
+		$reqs[(int)$row["id"]] = TRUE;
+		if(isset($GLOBALS["GRANTS"]["mask"][$row["id"]]))
+			$masked[(int)$row["id"]] = isset($GLOBALS["basics"][$row["t"]]) ? "val" : "ref";
+	}
+	if(isset($GLOBALS["GRANTS"]["mask"][$tid]))
+		$masked[$tid] = "val";	# маска на таблицу — по главному значению записи
+	if(!count($masked))
+		return array();
+	$vals = array();	# id записи => [колонка => [[значение, id строки значения]]]
+	if(isset($masked[$tid])){
+		$data_set = Exec_sql("SELECT id, val FROM $z WHERE t=$tid AND up!=0", "Snapshot: masked main values");
+		while($row = mysqli_fetch_array($data_set))
+			$vals[(int)$row["id"]][$tid][] = array($row["val"], (int)$row["id"]);
+	}
+	$valCols = $refCols = array();
+	foreach($masked as $req => $kind)
+		if($req !== $tid){
+			if($kind === "val") $valCols[] = $req;
+			else $refCols[] = "'$req'";
+		}
+	if(count($valCols) || count($refCols)){
+		$cond = array();
+		if(count($valCols)) $cond[] = "v.t IN(".implode(",", $valCols).")";
+		if(count($refCols)) $cond[] = "v.val IN(".implode(",", $refCols).")";
+		$data_set = Exec_sql("SELECT v.id, v.up, v.t, v.val FROM $z v JOIN $z r ON r.id=v.up WHERE r.t=$tid AND r.up!=0 AND (".implode(" OR ", $cond).")"
+			, "Snapshot: masked values");
+		while($row = mysqli_fetch_array($data_set)){
+			$t = (int)$row["t"];
+			if(isset($masked[$t]) && ($masked[$t] === "val") && ($t !== $tid))
+				$vals[(int)$row["up"]][$t][] = array($row["val"], (int)$row["id"]);
+			elseif(!isset($reqs[$t]) && is_numeric($row["val"]) && isset($masked[(int)$row["val"]]) && ($masked[(int)$row["val"]] === "ref"))
+				$vals[(int)$row["up"]][(int)$row["val"]][] = array((string)$t, 0);
+		}
+	}
+	$memo = $denied = array();
+	foreach($vals as $rec => $cols)
+		foreach($cols as $req => $list)
+			foreach($list as $pair){
+				$byId = FALSE;
+				foreach($GLOBALS["GRANTS"]["mask"][$req] as $mask => $level)
+					if(preg_match('/^\s*!?@/', (string)$mask)) $byId = TRUE;
+				$key = $req."|".$pair[0].($byId ? "|".$pair[1] : "");
+				if(!isset($memo[$key]))
+					$memo[$key] = Mask_denial($req, array($pair[0]), $masked[$req], array($pair[1]));
+				if($memo[$key] !== ""){
+					$denied[$rec] = TRUE;
+					continue 3;
+				}
+			}
+	return $denied;
+}
+# Родители подчинённых записей снапшота вне масок роли (#5798): подчинённая запись наследует маски
+# родителя и всех его предков, как в Rec_masks_denial. Родители группируются по таблице, каждая
+# таблица проверяется Snapshot_masks_denied один раз. Возвращает [id родителя => TRUE].
+function Snapshot_parents_denied($ids)
+{
+	global $z;
+	$denied = $byT = $ups = array();
+	foreach(array_chunk(array_values(array_unique(array_map("intval", $ids))), 1000) as $chunk){
+		$data_set = Exec_sql("SELECT id, t, up FROM $z WHERE id IN(".implode(",", $chunk).") AND up!=0", "Snapshot: parents");
+		while($row = mysqli_fetch_array($data_set)){
+			$byT[(int)$row["t"]][] = (int)$row["id"];
+			$ups[(int)$row["id"]] = (int)$row["up"];
+		}
+	}
+	foreach($byT as $t => $list){
+		if(!isset($GLOBALS["SNAPSHOT_MASKS"][$t]))
+			$GLOBALS["SNAPSHOT_MASKS"][$t] = Snapshot_masks_denied($t);
+		foreach($list as $id)
+			if(isset($GLOBALS["SNAPSHOT_MASKS"][$t][$id]))
+				$denied[$id] = TRUE;
+	}
+	$grand = array();
+	foreach($ups as $id => $up)
+		if(!isset($denied[$id]) && ($up > 1))
+			$grand[] = $up;
+	if(count($grand)){
+		$gd = Snapshot_parents_denied($grand);
+		foreach($ups as $id => $up)
+			if(isset($gd[$up]))
+				$denied[$id] = TRUE;
+	}
+	return $denied;
 }
 # Колонка фильтра листинга таблицы по ключу F_/FR_/TO_ (issue #5238): id реквизита по имени или
 # id, id таблицы по её имени или id, U (родитель) и I (id записи). В запросе рабочего места есть и
