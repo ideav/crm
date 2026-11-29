@@ -2048,6 +2048,7 @@
 
     AtexCutGantt.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);   // серверное «сейчас» — по заголовку Date (#5800)
             return resp.text().then(function(text) {
                 try { return JSON.parse(text); }
                 catch (e) { throw new Error('Некорректный JSON: ' + text.slice(0, 200)); }

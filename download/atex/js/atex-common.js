@@ -119,11 +119,29 @@
 
     function serverNowMs() { return Date.now() + serverClockOffsetMs; }
 
+    // «Сегодня» по умолчанию (фильтр даты) считается при старте, до первого ответа сервера, —
+    // по часам устройства. Подписчики узнают, когда часы сервера стали известны, и пересчитывают.
+    var serverClockKnown = false;
+    var serverClockWaiters = [];
+    function onServerClock(cb) {
+        if (typeof cb !== 'function') return;
+        if (serverClockKnown) { cb(); return; }
+        serverClockWaiters.push(cb);
+    }
+
     // Заголовок Date ответа → сдвиг часов устройства. Нет/негодный — сдвиг прежний.
     function noteServerDate(headerValue, deviceMs) {
         var server = Date.parse(str(headerValue));
         if (!isFinite(server)) return false;
         serverClockOffsetMs = server - (deviceMs != null ? deviceMs : Date.now());
+        if (!serverClockKnown) {
+            serverClockKnown = true;
+            var waiters = serverClockWaiters;
+            serverClockWaiters = [];
+            waiters.forEach(function(cb) {
+                try { cb(); } catch (e) { if (typeof console !== 'undefined') console.error(e); }
+            });
+        }
         return true;
     }
 
@@ -269,6 +287,7 @@
         MSK_OFFSET_MS: MSK_OFFSET_MS,
         serverNowMs: serverNowMs,
         noteServerDate: noteServerDate,
+        onServerClock: onServerClock,
         noteResponseDate: noteResponseDate,
         unixToMs: unixToMs,
         mskParts: mskParts,
