@@ -106,14 +106,13 @@
         return login && pass ? { login: login, pass: pass, role: role } : null;
       }).filter(Boolean);
     },
-    // блок «Демо» на странице решения: кнопка «Открыть демо» на демо-базу и 1–2 учётки;
-    // без публичных учёток — «доступ по заявке»; без демо-ссылки блока нет
+    // блок «Демо» на странице решения: 1–2 учётки (кнопка «Открыть демо» — в шапке, здесь не дублируется);
+    // без публичных учёток — «доступ по заявке»; без демо-ссылки или при «Демо скоро» блока нет
     demoHtml: function (s, askHref) {
-      if (!s.demo) return '';
+      if (!s.demo || s.demoSoon) return '';
       var e = Core.esc;
       var h = '<section class="sl-demo"><h2 class="sl-h2">Демо</h2>' +
-        '<p class="sl-muted">Открытая демо-копия на вымышленных данных.</p>' +
-        '<a class="sl-btn" href="' + e(s.demo) + '" target="_blank" rel="noopener">Открыть демо</a>';
+        '<p class="sl-muted"><a href="' + e(s.demo) + '" target="_blank" rel="noopener">Открытая демо-копия</a> на вымышленных данных.</p>';
       if (s.demoAccounts.length) {
         h += '<ul class="sl-list sl-acc">' + s.demoAccounts.map(function (a) {
           return '<li><code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>' +
