@@ -94,6 +94,36 @@
       if (!p) return '';
       return p.to ? 'от ' + Core.rub(p.from) + ' до ' + Core.rub(p.to) + ' ₽' : 'от ' + Core.rub(p.from) + ' ₽';
     },
+    // учётки демо-доступа (backlogram#976): строка колонки «Демо учётки» в формате
+    // «логин / пароль — роль», роль может содержать тире; мусорные строки отбрасываются
+    demoAccounts: function (s) {
+      return Core.splitLines(s).map(function (l) {
+        var d = l.indexOf(' — ');
+        var left = d < 0 ? l : l.slice(0, d), role = d < 0 ? '' : l.slice(d + 3).trim();
+        var i = left.indexOf(' / ');
+        var login = i > 0 ? left.slice(0, i).trim() : '';
+        var pass = i > 0 ? left.slice(i + 3).trim() : '';
+        return login && pass ? { login: login, pass: pass, role: role } : null;
+      }).filter(Boolean);
+    },
+    // блок «Демо» на странице решения: кнопка «Открыть демо» на демо-базу и 1–2 учётки;
+    // без публичных учёток — «доступ по заявке»; без демо-ссылки блока нет
+    demoHtml: function (s, askHref) {
+      if (!s.demo) return '';
+      var e = Core.esc;
+      var h = '<section class="sl-demo"><h2 class="sl-h2">Демо</h2>' +
+        '<p class="sl-muted">Открытая демо-копия на вымышленных данных.</p>' +
+        '<a class="sl-btn" href="' + e(s.demo) + '" target="_blank" rel="noopener">Открыть демо</a>';
+      if (s.demoAccounts.length) {
+        h += '<ul class="sl-list sl-acc">' + s.demoAccounts.map(function (a) {
+          return '<li><code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>' +
+            (a.role ? ' — ' + e(a.role) : '') + '</li>';
+        }).join('') + '</ul>';
+      } else {
+        h += '<p class="sl-muted sl-acc-ask">Демо-доступы не публичные: <a href="' + e(askHref) + '">оставьте заявку</a>, пришлём логины.</p>';
+      }
+      return h + '</section>';
+    },
     // «Продукт — цена | URL» → {text, url}; без цены строку не показываем
     competitors: function (s) {
       return Core.splitLines(s).map(function (l) {
@@ -160,6 +190,7 @@
         term: String(row['Срок'] || '').trim(),
         competitors: Core.competitors(row['Цены конкурентов']),
         demo: Core.safeUrl(row['Демо ссылка']),
+        demoAccounts: Core.demoAccounts(row['Демо учётки']),
         demoSoon: Core.isOn(row['Демо скоро']),
         published: Core.isOn(row['Опубликовано']),
         order: row['Порядок'] === '' || row['Порядок'] == null ? 1e9 : Number(row['Порядок'])
@@ -373,12 +404,13 @@
   }
   function viewSolution(s) {
     if (!s) { app.innerHTML = '<p>Такого решения нет в каталоге. <a href="' + CATALOG + '">Вернуться к каталогу</a></p>'; return; }
-    var demo = s.demo && !s.demoSoon ? '<a class="sl-btn" href="' + esc(s.demo) + '" target="_blank" rel="noopener">Попробовать демо</a>'
+    var demo = s.demo && !s.demoSoon ? '<a class="sl-btn" href="' + esc(s.demo) + '" target="_blank" rel="noopener">Открыть демо</a>'
       : s.demoSoon ? '<span class="sl-btn alt" aria-disabled="true">Демо скоро</span>' : '';
     var hero = Core.heroFigure(s);
     var h = '<a class="sl-back" href="' + CATALOG + '">← Каталог</a>' + hero + '<h1 class="sl-h">' + esc(s.title) + '</h1><p class="sl-muted">' + esc(s.short) + '</p>' +
       tags(kinded(s.category ? [s.category] : [], 'cat').concat(kinded(s.industries, 'ind'), kinded(s.platforms, 'plat')));
     h += '<div class="sl-actions">' + demo + '<a class="sl-btn' + (demo ? ' alt' : '') + '" href="#/apply/' + s.id + '">' + (s.demo && !s.demoSoon ? 'Оставить заявку' : 'Запросить демо') + '</a></div>';
+    h += Core.demoHtml(s, '#/apply/' + s.id);
     h += '<h2 class="sl-h2">Какую боль закрывает</h2><p>' + esc(s.pain).replace(/\n+/g, '</p><p>') + '</p>';
     if (s.features.length) h += '<h2 class="sl-h2">Что умеет</h2><ul class="sl-list">' + s.features.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
     var ask = '#/apply/' + s.id;
