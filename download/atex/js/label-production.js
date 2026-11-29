@@ -702,7 +702,7 @@
         }
         if (!kind) return none('обозначение «' + (String(tail ? tail[1] : s).trim().split(/\s+/)[0] || '') + '» не опознано');
         var rubber = /каучук|куачук/.test(t), acryl = /акрил/.test(t), matte = /матов/.test(t);
-        var pet = /\bpet\b/.test(t);
+        var pet = /\bpet\b|пэт/.test(t);
         // «прозрачный акрил» — сырьё, «с прозрачным скотчем» — нет.
         var clear = /прозрачн\S*\s+(акрил|каучук|куачук)/.test(t);
         if (kind === 'top' && /мороз/.test(t)) return { code: '0046' };

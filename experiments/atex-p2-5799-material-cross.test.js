@@ -52,4 +52,6 @@ var LO = require('../download/atex-p2/js/label-orders.js').core;
 var nom = '80 х 100 4000 шт. П/Гл каучук вт 76 (П)';
 assert(LO.orderMaterialInfo({ orderNomenclature: nom, material: '0043/0060' }).differs === false, 'заказы: кросс по правилу — без подсветки');
 assert(LO.orderMaterialInfo({ orderNomenclature: nom, material: '0044/0061' }).differs === true, 'заказы: другой кросс — подсветка');
+assert(LO.orderMaterialInfo({ orderNomenclature: nom, material: '0060 SG/HM/YG' }).differs === false, 'заказы: марка из кросса правила — без подсветки');
+assert(LP.labelMaterialCode('15 х 15 20000 шт. П/П акрил подложка ПЭТ вт 40 (П)').code === '0075', 'подложка «ПЭТ» кириллицей — как PET');
 console.log(passed + '/' + total);
