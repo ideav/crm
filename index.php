@@ -3468,10 +3468,11 @@ function Grant_1level($id)  # Check READ grant on the object
 	
 	return FALSE;
 }
-# python2node#1449: карточка edit_obj/{id} без гранта на запись (Check_Grant READ) закрыта, если таблица
-# записи или её родителя явно BARRED, а также для служебных записей: пользователей (18) и ролей (42) вместе
-# с их подчинёнными (гранты 116, меню 151). Своя учётная запись и своя роль открываются как прежде.
-# Прочие записи без гранта открываются, как и раньше (умолчание не меняется).
+# python2node#1449: карточка edit_obj/{id} открывается не-администратору по гранту на запись (Check_Grant READ)
+# или, без гранта, только для справочника — таблицы, на которую ссылается таблица с грантом роли (Grant_1level,
+# та же проверка, что у списка object/). Явный BARRED на таблицу записи или её родителя закрывает всегда.
+# Пользователи (18) и роли (42) с подчинёнными (гранты 116, меню 151) по ссылке не открываются — только
+# своя учётная запись и своя роль.
 function Edit_obj_denied($id)
 {
 	global $z;
@@ -3493,7 +3494,7 @@ function Edit_obj_denied($id)
 		return $cur !== (int)$GLOBALS["GLOBAL_VARS"]["user_id"];
 	if($t === ROLE)
 		return $cur !== (int)$GLOBALS["GLOBAL_VARS"]["role_id"];
-	return FALSE;
+	return !Grant_1level($t);	# Справочник — цель ссылки из таблицы с грантом роли, как у списка object/
 }
 # python2node#1449: Token, Secret и xsrf пользователя видны только администратору базы и самому пользователю
 function Secret_req_hidden($req, $rec)
@@ -15676,7 +15677,7 @@ function ApplyMNew($id, $up, $files)
 					$ord = Calc_Order($up, $id);
 				}
 				elseif(Grant_1level($id) != "WRITE")
-					OpFail(t9n("[RU]У вас нет прав на создание объектов этого типа.[EN]You don't have permission to create this type of object"));
+					my_die(t9n("[RU]У вас нет прав на создание объектов этого типа.[EN]You don't have permission to create this type of object"), "403 Forbidden");
 				# Calc the default value
 				if($val == ""){
 					if($GLOBALS["REV_BT"][$base_typ] == "NUMBER"){
