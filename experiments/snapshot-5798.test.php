@@ -58,10 +58,11 @@ $GLOBALS["DB"] = array(
     # записи
     7001 => array(1, 1001, 0, "З-2026-0101"), 7002 => array(1, 1001, 0, "З-2026-0102"),
     7100 => array(7001, 1001, 1, "строка заявки"),   # подчинённая запись
-    # значения колонок (строка значения: up=запись, t=термин колонки, val=сырое значение)
-    7201 => array(7001, 5021, 0, "8001"), 7202 => array(7001, 2002, 0, "1200"),
-    7203 => array(7001, 5023, 0, "9500"), 7204 => array(7002, 5021, 0, "8002"),
-    7205 => array(7002, 2002, 0, "1300"), 7101 => array(7100, 5021, 0, "8001"),
+    # значения колонок — как пишет ядро (_m_new, «Insert new non-empty req» / «Insert new Ref req»):
+    # обычное — up=запись, t=колонка (id реквизита), val=значение; ссылка — up=запись, t=цель, val=колонка
+    7201 => array(7001, 8001, 1, "5011"), 7202 => array(7001, 5012, 1, "1200"),
+    7203 => array(7001, 9500, 1, "5013"), 7204 => array(7002, 8002, 1, "5011"),
+    7205 => array(7002, 5012, 1, "1300"), 7101 => array(7100, 8001, 1, "5011"),
     8001 => array(1, 1003, 0, "ООО Альфа"), 8002 => array(1, 1003, 0, "ООО Бета"),
     9001 => array(1, 1002, 0, "К1"),
     9500 => array(1, 1004, 0, "секрет"), 9501 => array(1, 1004, 0, "гриф-запись"),
@@ -142,6 +143,46 @@ function Exec_sql($sql, $msg){
             $out[] = array("id" => $row["id"], "t" => $row["t"], "val" => $row["val"], "up" => $row["up"], "val_ord" => $row["ord"]);
         return new FakeResult($out);
     }
+    if($msg === "Snapshot: values"){   # значения записей: up IN(...) ORDER BY up, ord, id
+        preg_match('/up IN\(([^)]+)\)/', $sql, $m);
+        $ids = array_map('intval', explode(",", $m[1]));
+        $out = db_rows(function($id, $r) use ($ids){ return in_array($r[0], $ids); });
+        usort($out, function($a, $b){ return array((int)$a["up"], (int)$a["ord"], (int)$a["id"]) <=> array((int)$b["up"], (int)$b["ord"], (int)$b["id"]); });
+        return new FakeResult($out);
+    }
+    if($msg === "Snapshot: masked reqs"){   # колонки таблицы и базовый тип их определения (def.t)
+        preg_match('/req\.up=(\d+)/', $sql, $m);
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($m){ return $r[0] == $m[1]; }) as $req)
+            if(isset($GLOBALS["DB"][(int)$req["t"]]))
+                $out[] = array("id" => $req["id"], "t" => (string)$GLOBALS["DB"][(int)$req["t"]][1]);
+        return new FakeResult($out);
+    }
+    if($msg === "Snapshot: masked values"){   # значения колонок с масками у записей таблицы
+        preg_match('/r\.t=(\d+)/', $sql, $mt);
+        $ts = preg_match('/v\.t IN\(([^)]+)\)/', $sql, $m1) ? array_map('intval', explode(",", $m1[1])) : array();
+        $vs = preg_match('/v\.val IN\(([^)]+)\)/', $sql, $m2) ? array_map(function($x){ return trim($x, "'"); }, explode(",", $m2[1])) : array();
+        return new FakeResult(db_rows(function($id, $r) use ($mt, $ts, $vs){
+            $own = isset($GLOBALS["DB"][$r[0]]) ? $GLOBALS["DB"][$r[0]] : NULL;
+            return $own !== NULL && $own[1] == $mt[1] && $own[0] != 0 && (in_array($r[1], $ts) || in_array((string)$r[3], $vs, TRUE));
+        }));
+    }
+    if(strpos($msg, "Snapshot: parents of ") === 0){   # родители подчинённых записей таблицы
+        preg_match('/t=(\d+)/', $sql, $m);
+        $ups = array();
+        foreach(db_rows(function($id, $r) use ($m){ return $r[1] == $m[1] && $r[0] > 1; }) as $row)
+            $ups[$row["up"]] = array("up" => $row["up"]);
+        return new FakeResult(array_values($ups));
+    }
+    if($msg === "Snapshot: parents"){
+        preg_match('/id IN\(([^)]+)\)/', $sql, $m);
+        $ids = array_map('intval', explode(",", $m[1]));
+        return new FakeResult(db_rows(function($id, $r) use ($ids){ return in_array($id, $ids) && $r[0] != 0; }));
+    }
+    if($msg === "Snapshot: masked main values"){
+        preg_match('/t=(\d+)/', $sql, $m);
+        return new FakeResult(db_rows(function($id, $r) use ($m){ return $r[1] == $m[1] && $r[0] != 0; }));
+    }
     if($msg === "Check grants to parent of this as ref"){   # таблицы, на которые ссылается колонка разрешённой таблицы
         preg_match('/ref\.t=(\d+)/', $sql, $m);
         $up = array();
@@ -172,6 +213,15 @@ function Exec_sql($sql, $msg){
 function Rec_masks_denial($id, $fields = NULL, $typ = 0, $write = TRUE){
     return in_array((int)$id, $GLOBALS["MASK_DENIED"]) ? "вне маски роли" : "";
 }
+# Сравнение значения с маской (Construct_WHERE + SELECT) без MySQL: значение «вне маски», если его
+# запись — в MASK_DENIED (ids у маски по значению — id строк значений, их up — запись).
+function Mask_denial($req, $list, $kind, $ids = array()){
+    foreach($ids as $vid)
+        if(isset($GLOBALS["DB"][$vid]) && in_array($GLOBALS["DB"][$vid][0], $GLOBALS["MASK_DENIED"]))
+            return "вне маски роли";
+    return "";
+}
+$GLOBALS["basics"] = array(3 => "SHORT", 8 => "CHARS", 13 => "NUMBER");
 
 # --- функции ядра как есть -----------------------------------------------------------------
 function core_function($src, $name){
@@ -195,7 +245,7 @@ function core_function($src, $name){
 $path = isset($argv[1]) ? $argv[1] : __DIR__."/../index.php";
 $core = file_get_contents($path);
 $code = "";
-foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request", "Menu_offline_marked", "Secret_req_hidden") as $fn)
+foreach(array("Snapshot_build", "Snapshot_row_values", "Snapshot_masks_denied", "Snapshot_parents_denied", "Grant_1level", "Superuser_role_menu_request", "Menu_offline_marked", "Secret_req_hidden") as $fn)
     $code .= core_function($core, $fn);
 eval("namespace Test5798snap;\n".$code);
 # Диспетчеризация: кейс "snapshot" обязан стоять в switch ядра — в #5818 он однажды исчез
