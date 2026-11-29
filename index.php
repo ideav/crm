@@ -1081,7 +1081,7 @@ function Api_always_json_mark($a){
         $GLOBALS["dumpAPI"] = 1;
     if($a === "_mail")	# #5494: ответ всегда JSON, 401 без токена тоже JSON
         $GLOBALS["dumpAPI"] = 1;
-    if($a === "snapshot")	# gram-mobile#5798: offline-снапшот — ответ всегда JSON, 401 без токена тоже JSON
+    if($a === "snapshot")	# #5798: offline-снапшот — ответ всегда JSON, 401 без токена тоже JSON
         $GLOBALS["dumpAPI"] = 1;
 }
 # <bad-path-5186>
@@ -7493,7 +7493,7 @@ function Menu_layout_setting()
     $v = strtolower(trim(str_replace(pack("CCC", 0xef, 0xbb, 0xbf), "", (string)file_get_contents($file, FALSE, NULL, 0, 64))));
     return in_array($v, array("top", "left", "auto"), TRUE) ? $v : "";
 }
-# gram-mobile#5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON (case "snapshot"
+# #5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON (case "snapshot"
 # рядом с metadata, признак API ставит Api_always_json_mark). Сбор повторяет выдачу metadata
 # (тот же SQL и классификация строк case "metadata"): meta — только таблицы с флагом offline в
 # self-descriptor (команда _d_offline, PR #5815); rows — все записи роли offline-таблиц и целей
@@ -7921,7 +7921,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 
 		case "&edit_typs":
 #			Check_Types_Grant(FALSE);
-			# gram-mobile#5798: attrs таблицы (self-descriptor up=id,t=id,ord=0) — из него UI читает
+			# #5798: attrs таблицы (self-descriptor up=id,t=id,ord=0) — из него UI читает
 			# флаг offline (#5815). Self-descriptor 1:1 к таблице (как его заводит и ищет _d_offline).
 			$data_set = Exec_sql("SELECT typs.id, typs.t, refs.id ref_val, typs.ord uniq
 							, CASE WHEN refs.id!=refs.t THEN refs.val ELSE typs.val END val
@@ -17382,7 +17382,7 @@ if(Validate_Token())
     		$next_act = $next_act=="" ? "edit_types" : $next_act;
     	else
 			die($GLOBALS["GLOBAL_VARS"]["role"].": ".t9n("[RU]У вас нет прав на редактирование типов(".$GLOBALS["GRANTS"][0].").[EN]You don't have permission to edit types (".$GLOBALS["GRANTS"][0].")."));
-	# gram-mobile#5798: offline-годность таблицы — флаг "offline" в self-descriptor
+	# #5798: offline-годность таблицы — флаг "offline" в self-descriptor
 	# таблицы (up=id, t=id, ord=0), создаётся при необходимости, как alias (#2967).
 	# Гейт _d_* уже проверил право на структуру базы; тут — право на саму таблицу.
 	function D_toggle_offline($id)
@@ -18319,7 +18319,7 @@ if(Validate_Token())
     			api_dump("[".implode(",", $meta)."]", "metadata_all.json");
 		    break;
 
-		# gram-mobile#5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON. Сбор —
+		# #5798: offline-снапшот роли — GET /{db}/snapshot, ответ всегда JSON. Сбор —
 		# Snapshot_build(): offline-таблицы схемы (#5815), их записи в рамках грантов и масок роли,
 		# цели ссылок и пункты меню роли. Таблица без READ или BARRED в данные не попадает молча
 		# (прецедент — docs/kb/roles.md:236, #5786), ответ не роняется.

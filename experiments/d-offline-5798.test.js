@@ -1,4 +1,4 @@
-// Обёртка гейта для experiments/d-offline-5798.test.php (gram-mobile#5798).
+// Обёртка гейта для experiments/d-offline-5798.test.php (#5798).
 // Предмет на PHP — флаг offline-годности таблицы (D_toggle_offline в index.php).
 
 const { spawnSync } = require('child_process');

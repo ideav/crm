@@ -1,6 +1,6 @@
 <?php
 namespace Test5798;
-# gram-mobile#5798: _d_offline — флаг offline-годности таблицы. Настоящая D_toggle_offline
+# #5798: _d_offline — флаг offline-годности таблицы. Настоящая D_toggle_offline
 # из index.php (eval в неймспейс теста: CI-php грузит ext mysqli — глобальные заглушки
 # mysqli_* рушатся, см. #5482); флаг живёт в self-descriptor таблицы (up=id, t=id, ord=0),
 # создаётся по требованию — как alias (#2967). Стабы: mysqli-очереди, Grant_1level,
