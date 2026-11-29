@@ -13,7 +13,8 @@
 //
 // rules: none (defect #4596)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
@@ -27,7 +28,8 @@ function assertEqual(actual, expected, name) {
     console.log((ok ? 'PASS' : 'FAIL') + ' — ' + name + (ok ? '' : ' (ожидалось ' + e + ', получено ' + a + ')'));
     if (ok) passed++; else process.exitCode = 1;
 }
-function tsAt(y, m, d, hh, mm) { return Math.floor(Date.UTC(y, m - 1, d, hh, mm, 0) / 1000); }
+// #5800: входные моменты — московское стеночное время (UTC+3).
+function tsAt(y, m, d, hh, mm) { return Math.floor((Date.UTC(y, m - 1, d, hh, mm, 0) - 3 * 3600 * 1000) / 1000); }
 function ids(list) { return (list || []).map(function(c) { return c.id; }); }
 
 var TODAY = 20260803;                  // понедельник 03.08.2026

@@ -6,7 +6,8 @@
 //
 // rules: SHIFT-cleanup
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
@@ -1017,7 +1018,7 @@ assertEqual(planning.batchDateKey('1772312400') < planning.batchDateKey('1780088
 
 // #3217: cut_no может приходить unix-штампом; в карточке очереди показываем
 // его как дату+время до минут, но обычные номера и id не превращаем в даты.
-assertEqual(planning.formatCutNumber('1780837651'), '07.06.2026 13:07',
+assertEqual(planning.formatCutNumber('1780826851'), '07.06.2026 13:07', // #5800: вход = 13:07 МСК (1780837651 − 10800)
     'formatCutNumber: timestamp cut_no → ДД.ММ.ГГГГ ЧЧ:ММ');
 assertEqual(planning.formatCutNumber('7'), '7',
     'formatCutNumber: обычный короткий номер не форматируется как дата');
@@ -1299,7 +1300,7 @@ assertEqual(sched[1], { cutId:'B', startMin:483.2, finishMin:487.2, setupMin:0, 
 
 // ── #3652: привязка резки к её рабочему дню «Даты план» (якорь) ──
 // dayOffsetFromBase: смещение календарного дня от базы (полночь дня фильтра «С»).
-process.env.TZ = process.env.TZ || 'UTC';
+process.env.TZ = 'Europe/Moscow';
 var s3652Base = Date.UTC(2026, 4, 20, 0, 0, 0); // 20.05.2026 00:00 UTC
 var s3652TsSame = String(Math.floor(Date.UTC(2026, 4, 20, 8, 0, 0) / 1000));   // 20.05 08:00
 var s3652Ts10 = String(Math.floor(Date.UTC(2026, 4, 30, 8, 0, 0) / 1000));     // 30.05 08:00 (+10 дней)
@@ -1803,7 +1804,7 @@ function runGenerateCutsDeferredGpTest() {
         var cutPost = posts.filter(function(p) { return p.path.indexOf('_m_new/1078') === 0; })[0];
         assertEqual(cutPost.path, '_m_new/1078?JSON&up=1',
             'runGenerateCuts #3225: _m_new резки не передаёт бессмысленный full=1');
-        assertEqual(cutPost.fields.t1078, 1780905600,
+        assertEqual(cutPost.fields.t1078, 1780894800, // #5800: 08:00 МСК
             'runGenerateCuts #3280: t1078 = плановое время старта (08:00 дня), а не время создания');
         assertEqual(cutPost.fields.t16403, 1,
             'runGenerateCuts #3215: t16403 пишет Кол-во план');

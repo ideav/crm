@@ -26,7 +26,8 @@
 //
 // rules: SETUP-early-deviation, SETUP-early-settle
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 global.window = { db: 'ateh', xsrf: 'x' };
 
 var P = require('../download/atex/js/production-planning.js').planning;

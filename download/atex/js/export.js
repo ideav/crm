@@ -173,11 +173,22 @@
         return { ok: errors.length === 0, trees: trees, counts: counts, errors: errors, warnings: warnings };
     }
 
-    // Имя файла: {ГГГГ-ММ-ДД_ЧЧ-ММ}[_заказы][_задания].json (now — Date).
+    // Момент (Date или мс; по умолчанию — серверное «сейчас») → московские части (#5800).
+    function mskPartsOf(now) {
+        var ms = now == null ? C.serverNowMs() : (now instanceof Date ? now.getTime() : Number(now));
+        return C.mskParts(ms);
+    }
+
+    // exportedAt: ГГГГ-ММ-ДДTЧЧ:ММ:СС+03:00 — московское время сервера.
+    function exportedAtStamp(now) {
+        var p = mskPartsOf(now);
+        return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d) + 'T' + pad2(p.h) + ':' + pad2(p.mi) + ':' + pad2(p.s) + '+03:00';
+    }
+
+    // Имя файла: {ГГГГ-ММ-ДД_ЧЧ-ММ}[_заказы][_задания].json (now — Date или мс, московское время).
     function exportFileName(now, trees) {
-        var d = now || new Date();
-        var stamp = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
-            + '_' + pad2(d.getHours()) + '-' + pad2(d.getMinutes());
+        var p = mskPartsOf(now);
+        var stamp = p.y + '-' + pad2(p.mo) + '-' + pad2(p.d) + '_' + pad2(p.h) + '-' + pad2(p.mi);
         return stamp + (trees.orders ? '_заказы' : '') + (trees.tasks ? '_задания' : '') + '.json';
     }
 
@@ -197,6 +208,7 @@
 
     Controller.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var j; try { j = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул не JSON: ' + text.slice(0, 200)); }
                 if (j && (j.error || j.err)) throw new Error(j.error || j.err);
@@ -214,6 +226,7 @@
             method: 'POST', credentials: 'same-origin',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
         }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var j; try { j = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул не JSON: ' + text.slice(0, 200)); }
                 if (j && (j.error || j.err)) throw new Error(j.error || j.err);
@@ -302,7 +315,7 @@
         if (!sel.orders && !sel.tasks) { this.notify('Отметьте хотя бы одно: заказы или задания', 'warn'); return; }
         var keys = TABLES.filter(function(t) { return sel[t.tree]; }).map(function(t) { return t.key; });
         this.setBusy(true, 'Чтение данных…');
-        var pkg = { format: FORMAT, version: SCHEMA_VERSION, exportedAt: new Date().toISOString(),
+        var pkg = { format: FORMAT, version: SCHEMA_VERSION, exportedAt: exportedAtStamp(),
             db: this.db, trees: { orders: !!sel.orders, tasks: !!sel.tasks }, tables: {}, counts: {} };
         // Читаем граф (нужные таблицы + предков для F_U); в ФАЙЛ кладём только выбранные деревья.
         return this.readGraph(keys).then(function(byKey) {
@@ -312,7 +325,7 @@
                     reqNames: (self.meta[key].reqs || []).map(function(r) { return r.val; }), records: records };
                 pkg.counts[key] = records.length;
             });
-            downloadJson(pkg, exportFileName(new Date(), pkg.trees));
+            downloadJson(pkg, exportFileName(null, pkg.trees));
             self.setBusy(false);
             self.notify('Выгружено: ' + keys.map(function(k) { return k + ' ' + pkg.counts[k]; }).join(', '), 'ok');
         }).catch(function(err) {
@@ -551,7 +564,7 @@
         init: init, Controller: Controller,
         // чистое ядро для тестов:
         buildIntegrityReport: buildIntegrityReport,
-        exportFileName: exportFileName,
+        exportFileName: exportFileName, exportedAtStamp: exportedAtStamp,
         refIdPart: refIdPart, isRefCell: isRefCell,
         FORMAT: FORMAT, SCHEMA_VERSION: SCHEMA_VERSION,
         TABLES: TABLES, CREATE_ORDER: CREATE_ORDER, DELETE_ORDER: DELETE_ORDER, REF_FIELDS: REF_FIELDS

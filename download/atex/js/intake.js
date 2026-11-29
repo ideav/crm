@@ -532,17 +532,14 @@
     // Ниже — DOM-контроллер. Требует window/document/fetch; в Node не выполняется.
 
     function nowUnix() {
-        return Math.floor(Date.now() / 1000);
+        return Math.floor(C.serverNowMs() / 1000);   // серверные часы, не планшета (#5800)
     }
 
     // Unix-штамп главного значения (колонка «дата/время») → «ДД.ММ.ГГГГ ЧЧ:ММ».
     function formatStamp(value) {
         var n = toNumber(value);
         if (!(n > 0)) return '—';
-        var d = new Date(n * 1000);
-        var pad = function(x) { return ('0' + x).slice(-2); };
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
-            ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return C.formatDateTimeMinute(n * 1000);   // московское время
     }
 
     function AtexIntake(root) {
@@ -570,6 +567,7 @@
     // GET → JSON. Бросает Error при сетевой/JSON-ошибке.
     AtexIntake.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 try { return JSON.parse(text); }
                 catch (e) { throw new Error('Некорректный JSON: ' + text.slice(0, 200)); }
@@ -590,6 +588,7 @@
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body.toString()
         }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var result;
                 try { result = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул не JSON: ' + text.slice(0, 200)); }
@@ -1360,5 +1359,6 @@
         controller.start();
     }
 
-    return { calc: calc, helpers: helpers, Controller: AtexIntake, init: init };
+    return { calc: calc, helpers: helpers, Controller: AtexIntake, init: init,
+        nowUnix: nowUnix, formatStamp: formatStamp };
 });

@@ -21,8 +21,8 @@ function assertEqual(actual, expected, name) {
 }
 
 // ── formatDateTime ──
-assertEqual(rs.formatDateTime('1777815000'), '03.05.2026 13:30', 'unix-штамп (сек) → ДД.ММ.ГГГГ ЧЧ:ММ (UTC)');
-assertEqual(rs.formatDateTime('1778065200'), '06.05.2026 11:00', 'другой штамп → корректная дата/время (UTC)');
+assertEqual(rs.formatDateTime('1777804200'), '03.05.2026 13:30', 'unix-штамп (сек) → ДД.ММ.ГГГГ ЧЧ:ММ (МСК, #5800)');
+assertEqual(rs.formatDateTime('1778054400'), '06.05.2026 11:00', 'другой штамп → корректная дата/время (МСК)');
 assertEqual(rs.formatDateTime(''), '', 'пусто → пусто');
 assertEqual(rs.formatDateTime(null), '', 'null → пусто');
 assertEqual(rs.formatDateTime('03.05.2026'), '03.05.2026', 'уже дата-строка → как есть');

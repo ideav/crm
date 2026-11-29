@@ -46,7 +46,8 @@ function assert(cond, name) {
     if (cond) passed++; else process.exitCode = 1;
 }
 
-function utc(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0, 0); }
+// Момент по московскому стеночному времени (время atex — серверное, #5800).
+function utc(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h || 0, mi || 0, 0, 0) - 3 * 3600 * 1000; }
 function kinds(rows) { return rows.map(function(r) { return r.kind; }).join(','); }
 
 // ── 1) mergeGroupRows: отпуск встаёт по времени старта, задания сохраняют порядок ──────────────────

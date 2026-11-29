@@ -20,7 +20,8 @@
 //
 // rules: SPLIT-boundaries
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 global.window = { db: 'ateh' };
 var mod = require('../download/atex/js/production-planning.js');
 var Controller = mod.Controller;
@@ -37,9 +38,10 @@ var meta = { id: '1078', reqs: [
     { id: '96069', val: 'Сырье/намотка, мин' },
     { id: '96778', val: 'Резка и Лидер' }
 ] };
-// planStart (unix-сек) при TZ=UTC: база 23.06 полночь; хвост дня у cutEnd — пт 26.06 16:01
+// planStart (unix-сек) при МСК: база 23.06 полночь; хвост дня у cutEnd — пт 26.06 16:01
 // (осталось 9 мин до 16:10 → в дне N влезает лишь сырьё 15); продолжение — пн 29.06 08:00.
-function sec(y, mo, d, h, mi) { return Date.UTC(y, mo, d, h, mi, 0) / 1000; }
+// #5800: входные моменты — московское стеночное время (UTC+3).
+function sec(y, mo, d, h, mi) { return (Date.UTC(y, mo, d, h, mi, 0) - 3 * 3600 * 1000) / 1000; }
 var TAIL = sec(2026, 5, 26, 16, 1);   // хвост у самого cutEnd: полный набор 45 не влезает, сырьё 15 — да
 function cut(id, plannedRuns, duration, matId, widths, batch, planSec, firstPart) {
     return { id: id, slitter: { id: 'S1' }, plannedRuns: plannedRuns, duration: duration,

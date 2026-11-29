@@ -86,7 +86,7 @@ assertEqual(calendar.cutCalendarStatus({
 assertEqual(calendar.cutCalendarStatus({
     planDate: '2026-06-11 08:00', startDate: '2026-06-11 08:05',
     endDate: '', duration: 60, status: '1'
-}, Date.parse('2026-06-11T08:30:00Z')), { key: 'unfinished', label: 'Не завершено' },
+}, Date.parse('2026-06-11T08:30:00+03:00')), { key: 'unfinished', label: 'Не завершено' },
     'cutCalendarStatus: непустой статус резки → не завершено');
 
 // ── cutCalendarItem: плашка по факт. старту/финишу + статус по дедлайну ──

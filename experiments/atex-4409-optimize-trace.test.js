@@ -16,7 +16,8 @@
 //
 // Run with: node experiments/atex-4409-optimize-trace.test.js
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 var fs = require('fs');
 var path = require('path');

@@ -2225,12 +2225,10 @@
         return cur >= we;
     }
 
-    // #3898: полночь (локального) дня для метки в мс. Шкала календарная — как dayKeyFromMs.
+    // #3898: московская полночь дня для метки в мс. Шкала календарная — как dayKeyFromMs.
     function startOfDayMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return NaN;
-        d.setHours(0, 0, 0, 0);
-        return d.getTime();
+        var mid = mskMidnightOf(ms);
+        return mid == null ? NaN : mid;
     }
 
     // #3898: длина окна отпуска [startSec; endSec] (unix-сек) в КАЛЕНДАРНЫХ днях — сколько
@@ -2269,11 +2267,9 @@
         return m ? (Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1])) : null;
     }
 
-    // #3788: миллисекунды → ключ дня ГГГГММДД (локальный день).
+    // #3788: миллисекунды → ключ дня ГГГГММДД (московский день).
     function dayKeyFromMs(ms) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return null;
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+        return mskDayKeyOf(ms);
     }
 
     // #3788: рабочий ли день. calendarByDay: { ГГГГММДД: 'Праздничный день'|'Рабочий день' }
@@ -2286,11 +2282,12 @@
         return dow !== 0 && dow !== 6;
     }
 
-    // #3788: рабочий ли календарный день (по мс). Пустая/битая дата → считаем рабочим (не блокируем).
+    // #3788: рабочий ли календарный (московский) день (по мс). Пустая/битая дата → считаем рабочим
+    // (не блокируем).
     function dayIsWorking(ms, calendarByDay) {
-        var d = new Date(Number(ms));
-        if (isNaN(d.getTime())) return true;
-        return dayTypeWorking(dayKeyFromMs(d.getTime()), d.getDay(), calendarByDay);
+        var key = mskDayKeyOf(ms);
+        if (key == null) return true;
+        return dayTypeWorking(key, C.localDow(Number(ms)), calendarByDay);
     }
 
     // #3788: нерабочие (выходные/праздничные) дни горизонта [0..horizonDays] от базы →
@@ -2301,14 +2298,14 @@
     function calendarBlockedRanges(calendarByDay, baseMidnightMs, horizonDays) {
         var base = Number(baseMidnightMs);
         if (!isFinite(base)) return [];
-        var bd = new Date(base);
-        if (isNaN(bd.getTime())) return [];
+        var bd = mskPartsOrNull(base);
+        if (!bd) return [];
         var H = Math.max(0, Number(horizonDays) || 0);
         var offs = [];
         for (var d = 0; d <= H; d++) {
-            // setDate(+d) — корректный календарный день (без накопления через DST, в МСК DST нет).
-            var day = new Date(bd.getFullYear(), bd.getMonth(), bd.getDate() + d, 0, 0, 0, 0);
-            if (!dayTypeWorking(dayKeyFromMs(day.getTime()), day.getDay(), calendarByDay)) offs.push(d);
+            // Московская полночь дня d по компонентам даты (UTC+3 без перевода часов).
+            var day = mskWallToMs(bd.y, bd.mo, bd.d + d);
+            if (!dayTypeWorking(dayKeyFromMs(day), C.localDow(day), calendarByDay)) offs.push(d);
         }
         var out = [];
         for (var i = 0; i < offs.length; ) {

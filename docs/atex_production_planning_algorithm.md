@@ -1382,6 +1382,35 @@ _Слиттер · atex · `production-planning.js` + `cut-layout.js`_
 плановую дату, время старта, длительность, число проходов и при необходимости продолжения на
 следующие дни.
 
+### Время планирования — московское время сервера (#5800)
+
+Все даты и время планирования считаются по **московскому времени сервера** (UTC+3 круглый год,
+без перевода часов); пояс и часы браузера не участвуют нигде. Помощники — `download/atex/js/atex-common.js`
+(`mskParts`, `mskWallToMs`, `startOfLocalDayMs`, `localDayKey`, `localDow`, `serverNowMs`), в бандле
+они доступны через заголовок `00-core-data.js` (`mskPartsOrNull`, `mskMidnightOf`, `mskDayKeyOf`,
+`mskWallStringMs`).
+
+- **Граница дня** — московская полночь: `startOfDayMs`, `dayKeyFromMs`, `planDateDayKey`,
+  `planStartDayKey`, `dayOffsetFromBase`, `dayKeyFromOffset`, `dayKeyToDate`.
+- **Рабочий день** — день недели и исключения «Календаря» по московскому ключу дня
+  (`dayIsWorking`, `calendarBlockedRanges`); суббота 01:00 МСК — выходной при любом поясе браузера.
+- **Отпуск** — календарные дни окна по Москве (`downtimeSpanDays`, `vacationSpanDaysOnDay`, отбор
+  станков в отпуске на день резки — `C.startOfLocalDayMs`); поля `datetime-local` формы простоя
+  показывают и читают московское время (`unixToDatetimeLocal`, `datetimeLocalToUnix`).
+- **Полночь базы плана** — `planBaseMidnightFrom`: день фильтра «С» или, без него, сегодня
+  **сервера** (`controllerNowMs` → `serverNowMs`: часы устройства плюс сдвиг по заголовку `Date`
+  ответов; `getJsonOnce` и пути записи отмечают заголовок через `C.noteResponseDate`). Тем же
+  «сегодня» живут `nearestFreeDayMs`, `todayISO`, `shiftPlanDate`.
+- **Конец смены** — `doneCloseMoment` ставит его на московскую стену дня факта; «Закончено»
+  пишется строкой `ГГГГ-ММ-ДД ЧЧ:ММ:СС` московского времени (`formatDateTimeStamp`), строка
+  DATETIME без пояса читается так же (`planTsSeconds`).
+- **Штампы «сейчас»** — главное значение новой резки (`nextCutMainValue`), строки «Журнала» и
+  метка его сессии — секунды сервера (`serverNowMs`). Подписи дней и времени (`formatPlanStamp`,
+  `formatPlanDayHeading`, `formatDayKey`, `formatDowntimeBound`, день в «Журнале») — московские.
+
+Страж — `experiments/atex-msk-clock-5800-planning.test.js` (бандл в поясе America/New_York, входы
+через `Date.UTC`, «сейчас» сервера задаётся `C.noteServerDate`).
+
 ### Окно станка для одной резки
 
 Каждая резка занимает окно из последовательных частей:

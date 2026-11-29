@@ -1014,11 +1014,9 @@
             var f = window.AtexRefSearch.formatDateTime(s);
             if (f) return String(f);
         }
-        var d = new Date(Number(s) * 1000);
-        if (isNaN(d.getTime())) return s;
-        function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
-            ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        var ms = Number(s) * 1000;
+        if (isNaN(new Date(ms).getTime())) return s;
+        return C.formatDateTimeMinute(ms);
     }
 
     // id реквизита таблицы по любому из имён (для записи t{reqId}=...).
@@ -1068,12 +1066,16 @@
         this.busy = false;
     }
 
+    // Сегодня по Москве (время сервера), ГГГГ-ММ-ДД — не по часам и поясу браузера.
+    function todayIso() { return C.localIsoDateFromMs(C.serverNowMs()); }
+
     AtexCutOptimizer.prototype.url = function(path) {
         return '/' + encodeURIComponent(this.db) + '/' + path;
     };
 
     AtexCutOptimizer.prototype.getJson = function(path) {
         return fetch(this.url(path), { credentials: 'same-origin' }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 try { return JSON.parse(text); }
                 catch (e) { throw new Error('Некорректный JSON: ' + text.slice(0, 200)); }
@@ -1096,6 +1098,7 @@
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: params.join('&')
         }).then(function(resp) {
+            C.noteResponseDate(resp);
             return resp.text().then(function(text) {
                 var data = null;
                 try { data = JSON.parse(text); } catch (e) {}
@@ -2274,11 +2277,6 @@
             var s = String(v == null ? '' : v).trim().toUpperCase();
             return (s === 'IN' || s === 'OUT') ? s : '';
         }
-        function todayIso() {
-            var d = new Date();
-            function pad(n) { return (n < 10 ? '0' : '') + n; }
-            return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-        }
     };
 
     AtexCutOptimizer.prototype.setBusy = function(on) {
@@ -2316,5 +2314,6 @@
         controller.start();
     }
 
-    return { core: core, Controller: AtexCutOptimizer, init: init };
+    return { core: core, Controller: AtexCutOptimizer, init: init,
+        formatBatchTimestamp: formatBatchTimestamp, todayIso: todayIso };
 });

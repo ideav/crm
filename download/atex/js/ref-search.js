@@ -499,17 +499,17 @@
     }
 
     // Форматирование значения DATETIME (type 4): unix-штамп (секунды) →
-    // «ДД.ММ.ГГГГ ЧЧ:ММ» в локальном времени. Пустое → ''. Не-числовое
+    // «ДД.ММ.ГГГГ ЧЧ:ММ» в московском времени сервера (UTC+3, #5800). Пустое → ''. Не-числовое
     // (уже дата-строка) → возвращается как есть.
     function formatDateTime(value) {
         if (value == null || value === '') return '';
         var s = String(value).trim();
         if (!/^\d+$/.test(s)) return s;
-        var d = new Date(Number(s) * 1000);
+        var d = new Date(Number(s) * 1000 + 3 * 3600 * 1000);   // московское время: UTC+3 без перехода на летнее
         if (isNaN(d.getTime())) return s;
         function pad(n) { return (n < 10 ? '0' : '') + n; }
-        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
-            ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear() +
+            ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
     }
 
     return {

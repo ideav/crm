@@ -20,7 +20,8 @@
 //
 // rules: SHIFT-overrun-tune
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
 

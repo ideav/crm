@@ -16,7 +16,8 @@
 //
 // rules: none (defect #4564)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
@@ -32,7 +33,8 @@ function assertEqual(actual, expected, name) {
 }
 function assert(cond, name) { assertEqual(!!cond, true, name); }
 
-function tsAt(y, m, d, hh, mm) { return Math.floor(Date.UTC(y, m - 1, d, hh, mm, 0) / 1000); }
+// #5800: входные моменты — московское стеночное время (UTC+3).
+function tsAt(y, m, d, hh, mm) { return Math.floor((Date.UTC(y, m - 1, d, hh, mm, 0) - 3 * 3600 * 1000) / 1000); }
 var TODAY = 20260803;
 
 // ── 1) чистое решение: кого двигаем, кого делим ───────────────────────────────
@@ -81,7 +83,7 @@ function overdueCut(over) {
 function settleOne(cut) {
     var g = { overdue: [cut], early: [] };
     return planning.deviationSettlePlan([cut], g, { todayKey: TODAY, shiftStartMin: 480,
-        freeDayMsFor: function() { return Date.UTC(2026, 7, 4); } });
+        freeDayMsFor: function() { return Date.UTC(2026, 7, 4) - 3 * 3600 * 1000; } });
 }
 var allDone = settleOne(overdueCut({ actualRuns: 10 }));
 assertEqual([allDone.splits.length, allDone.splits[0].restRuns, allDone.moves.length], [1, 0, 0],
@@ -119,7 +121,7 @@ assertEqual(planning.cutDoneRuns({}), null, 'cutDoneRuns: колонки нет 
         var all = [part].concat(neigh || []);
         return planning.deviationSettlePlan(all, { overdue: [part], early: [] },
             { todayKey: TODAY, shiftStartMin: 480, shiftEndMin: 970,
-              freeDayMsFor: function() { return Date.UTC(2026, 7, 4); } }).splits[0];
+              freeDayMsFor: function() { return Date.UTC(2026, 7, 4) - 3 * 3600 * 1000; } }).splits[0];
     }
     // Следующее задание станка началось по факту в 11:00 — закрываемся им, а не концом смены.
     var withNext = withNeighbours([{ id: 'n', slitter: { id: '1' }, plannedRuns: 3,
@@ -140,7 +142,7 @@ assertEqual(planning.cutDoneRuns({}), null, 'cutDoneRuns: колонки нет 
         { overdue: [{ id: 'late', slitter: { id: '1' }, plannedRuns: 20, actualRuns: 5,
            planDate: String(tsAt(2026, 7, 30, 8, 0)), startDate: String(tsAt(2026, 7, 30, 20, 34)), endDate: '' }], early: [] },
         { todayKey: TODAY, shiftStartMin: 480, shiftEndMin: 970,
-          freeDayMsFor: function() { return Date.UTC(2026, 7, 4); } }).splits[0];
+          freeDayMsFor: function() { return Date.UTC(2026, 7, 4) - 3 * 3600 * 1000; } }).splits[0];
     assertEqual(late.doneCloseTs, tsAt(2026, 7, 30, 20, 34),
         '#4572 закрытие НЕ раньше собственного начала (начало 20:34 при смене до 16:10)');
 })();

@@ -125,17 +125,20 @@ HTML/JS-шаблон в `templates/atex/`, который сервер встр�
 ### 2.1 Общие помощники — `download/atex/js/atex-common.js` (#5800)
 
 Одна копия помощников, которые нужны многим рабочим местам: `str`, `trimValue`, `toNumber`
-(пробелы и запятая; мусор → 0), `pad2`, `escapeHtml`, даты по локальному времени
-(`formatDateTimeMinute`, `localDateMs`, `localIsoDateFromMs`, `startOfLocalDayMs`), таблица по
+(пробелы и запятая; мусор → 0), `pad2`, `escapeHtml`, даты по московскому времени
+сервера (`formatDateTimeMinute`, `localDateMs`, `localIsoDateFromMs`, `startOfLocalDayMs`,
+`addLocalDaysMs`, `localDayKey`, `localDow`), таблица по
 имени из метаданных (`aliasOf`, `matchesName`, `tableByName` — имя или список синонимов), `el`
 (атрибут null/undefined не ставится, #3553), `getXsrf`, `fetchJson`, `postForm`.
 
 Серверное время пультов: `MSK_OFFSET_MS`, `mskParts(ms)` (московские год/месяц/день/час/минута/секунда
 момента), `mskWallToMs(...)` (обратно), `unixToMs` (секунды или мс → мс), `serverNowMs()` (часы
 устройства плюс сдвиг), `noteServerDate(заголовок)` / `noteResponseDate(ответ fetch)` — сдвиг по
-заголовку `Date`; `fetchJson` отмечает его сам. Пульты (слиттер, втулкорез, упаковщик) показывают
-и пишут время только через них: пояс и часы планшета не используются. Страж —
-`experiments/atex-msk-clock-5800.test.js` (процесс в поясе America/New_York, часы устройства сбиты).
+заголовку `Date`; `fetchJson` отмечает его сам. Все рабочие места atex — пульты, настольные места и
+планирование вместе с алгоритмом — показывают, пишут и делят по дням время только через них:
+пояс и часы браузера не используются нигде. Стражи — `experiments/atex-msk-clock-5800*.test.js`
+(процесс в поясе America/New_York, часы устройства сбиты). Гейт (`scripts/run-tests.sh`) идёт
+в поясе `Europe/Moscow`: тесты задают входные моменты стеночным временем завода.
 
 - Модуль кладёт себя в `window.AtexCommon`; UMD-обёртка рабочего места передаёт его в фабрику
   (`require('./atex-common.js')` в Node), IIFE-места (`orders.js`, `warehouse.js`, `portal.js`)

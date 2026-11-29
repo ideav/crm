@@ -18,7 +18,8 @@
 //
 // rules: none (defect #3898)
 
-process.env.TZ = 'UTC';
+// Время atex — московское (сервер, #5800): входные моменты — стеночное время завода.
+process.env.TZ = 'Europe/Moscow';
 global.window = { db: 'testdb', xsrf: 'x' };
 var api = require('../download/atex/js/production-planning.js');
 var planning = api.planning;
@@ -32,7 +33,8 @@ function assertEqual(actual, expected, name) {
 }
 function assert(cond, name) { assertEqual(!!cond, true, name); }
 
-function dayMs(y, m, d) { return Date.UTC(y, m - 1, d); }
+// #5800: «день» — полночь по Москве (UTC+3), стеночное время завода.
+function dayMs(y, m, d) { return Date.UTC(y, m - 1, d) - 3 * 3600 * 1000; }
 function sec(ms) { return Math.floor(ms / 1000); }
 
 // ── downtimeSpanDays: длина окна в КАЛЕНДАРНЫХ днях ──
