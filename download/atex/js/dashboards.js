@@ -22,7 +22,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -36,7 +37,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -466,10 +467,10 @@
     AtexDashboards.prototype.collect = function() {
         var self = this;
         return Promise.all([
-            this.getJson('report/order_pipeline?JSON_KV&FR_order_active=%25'),
-            this.getJson('report/material_stock?JSON_KV'),
+            this.getJson(S.report('orderPipeline', { FR_order_active: '%' })),
+            this.getJson(S.report('materialStock')),
             // Лёгкий агрегат: завершённые/отменённые заказы (их нет в order_pipeline).
-            this.getJson('report/orders_status_count?JSON_KV')
+            this.getJson(S.report('ordersStatusCount'))
         ]).then(function(res) {
             self.raw = { pipelineRows: res[0] || [], materialRows: res[1] || [] };
             self.statusCounts = res[2] || [];

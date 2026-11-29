@@ -27,7 +27,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -41,7 +42,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -113,13 +114,13 @@
         { id: 'month', label: 'Месяц', days: 0 }
     ];
 
-    var CUT_DURATION_COLUMNS = ['cut_duration', 'cut_duration_min', 'cut_duration_minutes'];
+    var CUT_DURATION_COLUMNS = S.CUT_PLANNING_COLUMNS.duration;
     // #3698: хранимые активности переналадки из cut_planning (пишет «Планирование
     // производства»). Если отчёт их отдаёт — берём готовые минуты вместо пересчёта.
-    var CUT_KNIFE_SETUP_COLUMNS = ['cut_knife_setup_min', 'cut_knife_setup', 'cut_setup_knife_min'];
-    var CUT_MATERIAL_WINDING_COLUMNS = ['cut_material_winding_min', 'cut_material_setup_min', 'cut_setup_material_min'];
+    var CUT_KNIFE_SETUP_COLUMNS = S.CUT_PLANNING_COLUMNS.knifeSetup;
+    var CUT_MATERIAL_WINDING_COLUMNS = S.CUT_PLANNING_COLUMNS.materialWinding;
     // #3700: хранимое «Резка и Лидер» (намотка + лидер) — в cut_planning поле cut_time.
-    var CUT_TIME_COLUMNS = ['cut_time', 'cut_cut_leader_min', 'cut_run_leader_min'];
+    var CUT_TIME_COLUMNS = S.CUT_PLANNING_COLUMNS.cutTime;
 
     // URL рабочего места «Планирование производства». Префикс пути = имя БД и
     // отличается между базами (на тест-базе /ateh/, в проде может быть иным), поэтому
@@ -1087,25 +1088,8 @@
         return rows;
     }
 
-    // #4229: резолв таблицы/колонки из метаданных (как tableByName/columnIndex у «Планирования»).
-    // Нужен, чтобы прочитать подчинённую станку таблицу «Отпуск» (id + индексы «Окончание»/«Примечания»).
-    function ganttMatchesName(entry, name) {
-        if (!entry) return false;
-        var t = String(name == null ? '' : name).trim().toLowerCase();
-        if (!t) return false;
-        if (String(entry.val == null ? '' : entry.val).trim().toLowerCase() === t) return true;
-        var alias = entry.alias;
-        if (alias == null && entry.attrs) {
-            try { var a = typeof entry.attrs === 'string' ? JSON.parse(entry.attrs) : entry.attrs; if (a && a.alias != null) alias = a.alias; }
-            catch (e) { /* attrs не JSON */ }
-        }
-        return String(alias == null ? '' : alias).trim().toLowerCase() === t;
-    }
-    function ganttTableByName(list, name) {
-        var arr = Array.isArray(list) ? list : (list == null ? [] : [list]);
-        for (var i = 0; i < arr.length; i++) if (ganttMatchesName(arr[i], name)) return arr[i];
-        return null;
-    }
+    // Таблица/колонка по имени из метаданных — AtexCommon.tableByName (имя или список имён).
+    var ganttTableByName = C.tableByName;
     // Индекс колонки реквизита в r[] (r[0] — главное значение, дальше реквизиты в порядке meta.reqs).
     function ganttColumnIndex(meta, reqName) {
         if (!meta) return -1;
@@ -1191,7 +1175,7 @@
     // отчёта cut_planning («Заказанное количество → Срок изготовления», #4051).
 
     // Колонки срока cut_planning (как SUPPLY_DUE_DATE_COLUMNS планирования): первая непустая.
-    var GANTT_DUE_DATE_COLUMNS = ['due_date', 'position_due_date', 'supply_due_date', 'supply_position_due_date'];
+    var GANTT_DUE_DATE_COLUMNS = S.CUT_PLANNING_COLUMNS.dueDate;
 
     // Дата (ISO «YYYY-MM-DD…» или «ДД.ММ.ГГГГ») → числовой ключ YYYYMMDD; не дата → null.
     function dueDateKey(value) {
@@ -2077,7 +2061,7 @@
     // #3675 п.3: раскладка ножей резок отчётом cut_strips (для расчёта смены ножей). Ошибка/нет
     // отчёта → пусто (наладка ножей деградирует до «сужение ролика», смена сырья считается всегда).
     AtexCutGantt.prototype.loadStrips = function() {
-        return this.getJson('report/cut_strips?JSON_KV&LIMIT=0,20000').catch(function() { return []; });
+        return this.getJson(S.report('cutStrips')).catch(function() { return []; });
     };
 
     // #3675 п.3: op-времена наладки из таблицы «Время операции, мин» (как у планировщика). Код
@@ -2161,7 +2145,7 @@
         var self = this;
         this.calendarByDay = {};
         this.calendarEnabled = false;
-        return this.getJson('object/' + encodeURIComponent('Календарь') + '/?JSON_OBJ&LIMIT=0,2000')
+        return this.getJson('object/' + encodeURIComponent(S.tableName('calendar')) + '/?JSON_OBJ&LIMIT=0,2000')
             .then(function(rows) {
                 self.calendarEnabled = true;
                 (rows || []).forEach(function(rec) {
@@ -2205,7 +2189,7 @@
         var slitters = this.slitters || [];
         if (!slitters.length) return Promise.resolve();
         return this.loadMetadata().then(function(all) {
-            var meta = ganttTableByName(Array.isArray(all) ? all : [all], 'Отпуск');
+            var meta = ganttTableByName(Array.isArray(all) ? all : [all], S.tableNames('downtime'));
             if (!meta) return;   // таблицы нет (старое окружение) → фича выключена
             var endIdx = ganttColumnIndex(meta, 'Окончание');
             var notesIdx = ganttColumnIndex(meta, 'Примечания');
@@ -2238,7 +2222,7 @@
     AtexCutGantt.prototype.loadCutWriteGrant = function() {
         var self = this;
         return this.loadMetadata().then(function(all) {
-            self.cutTableWrite = hasTableWrite(all, 'Задание в производство');
+            self.cutTableWrite = hasTableWrite(all, S.tableNames('cut'));
         }).catch(function() { /* метаданные не читаются — ссылки остаются */ });
     };
 
@@ -2249,7 +2233,7 @@
         var self = this;
         this.nominalWidthByMaterial = {};
         return this.loadMetadata().then(function(all) {
-            var meta = ganttTableByName(Array.isArray(all) ? all : [all], 'Вид сырья');
+            var meta = ganttTableByName(Array.isArray(all) ? all : [all], S.tableNames('material'));
             if (!meta) return;
             var widthIdx = ganttColumnIndex(meta, 'Ширина, мм');
             var nomIdx = ganttColumnIndex(meta, 'Номинальная ширина');
@@ -2272,7 +2256,7 @@
         var self = this;
         this.actualWidthIndex = {};
         return this.loadMetadata().then(function(all) {
-            var meta = ganttTableByName(Array.isArray(all) ? all : [all], 'Фактическая ширина резки');
+            var meta = ganttTableByName(Array.isArray(all) ? all : [all], S.tableNames('actualWidth'));
             if (!meta) return;
             var orderIdx = ganttColumnIndex(meta, 'Ширина в заказе');
             var codeIdx = ganttColumnIndex(meta, 'Код');
@@ -2302,7 +2286,7 @@
         var self = this;
         this._metadataPromise = null;   // #5248: метаданные свежие на каждую загрузку, но один запрос
         return Promise.all([
-            this.getJson('report/cut_planning?JSON_KV&LIMIT=0,5000'),
+            this.getJson(S.report('cutPlanning')),
             this.loadSlitters(),
             this.loadStrips(),
             this.loadOpTimes(),

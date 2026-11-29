@@ -39,7 +39,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -53,7 +54,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -62,15 +63,15 @@
     // Имена таблиц/реквизитов схемы atex (docs/atex_metadata.json). По именам
     // рабочее место находит конкретные числовые id в метаданных текущей сборки.
     var TABLE = {
-        material: 'Вид сырья',
-        actualWidth: 'Фактическая ширина резки',
-        order: 'Заказ',
-        position: ['Заказанное количество', 'Позиция заказа'],
-        sleeve: 'Диаметр втулки',
-        client: 'Клиент',
-        leader: 'Лидер',  // #3592: справочник «Лидер» (table/1132) — список для поля формы «В заказ»
-        maxStock: 'Максимальный запас',  // #4779: точки запаса (table/67113) — что целесообразно нарезать впрок
-        sleeveMaterial: 'Материал втулки'  // #4804: справочник материалов втулки (table/740264)
+        material: S.tableName('material'),
+        actualWidth: S.tableName('actualWidth'),
+        order: S.tableName('order'),
+        position: S.tableNames('position'),
+        sleeve: S.tableName('sleeve'),
+        client: S.tableName('client'),
+        leader: S.tableName('leader'),  // справочник «Лидер» — список для поля формы «В заказ»
+        maxStock: S.tableName('maxStock'),  // точки запаса — что целесообразно нарезать впрок
+        sleeveMaterial: S.tableName('sleeveMaterial')  // справочник материалов втулки
     };
     var MATERIAL_REQ = { width: 'Ширина, мм', length: 'Длина рулона, м', tolerance: 'Допуск, мм',
         cutFlag: 'Для расчета резки' };  // #4848: галка BOOLEAN — в расчёте только отмеченные
@@ -123,7 +124,7 @@
     // резок» × (намотка + лидер). Складываем БЕЗ промежуточных округлений — итог
     // округляется до целых минут один раз, при показе. Перевод в дни — по
     // MINUTES_PER_DAY рабочих минут.
-    var OP_TIMES_TABLE = 'Время операции, мин';
+    var OP_TIMES_TABLE = S.tableName('opTimes');
     var OP_TIMES_CODE_REQ = 'Код операции';
     var SETUP_ONCE_MIN = 45;       // единожды: настройка/переналадка станка на резку
     var DEFAULT_LEADER_MN = 2;     // лидер на проход (BETWEEN_CUTS), как в planning DEFAULT_OP_TIMES
@@ -1244,7 +1245,7 @@
     AtexCutOptimizer.prototype.loadMaterialBatches = function() {
         var self = this;
         this.batches = [];
-        return this.getJson('report/material_batches?JSON_KV&LIMIT=0,5000').then(function(rows) {
+        return this.getJson(S.report('materialBatches')).then(function(rows) {
             self.batches = (Array.isArray(rows) ? rows : []).map(function(row) {
                 return {
                     id: row.batch_id == null ? '' : String(row.batch_id),
@@ -2051,7 +2052,7 @@
         }
         // Отчёт ateh `nextOrder` отдаёт JSON_KV `[{"Заказ":"3690"}]`; на всякий
         // случай распознаём и иные имена колонки, иначе берём единственную колонку.
-        return this.getJson('report/nextOrder?JSON_KV').then(function(data) {
+        return this.getJson(S.report('nextOrder')).then(function(data) {
             var row = Array.isArray(data) ? data[0] : data;
             if (!row || typeof row !== 'object') return fromList();
             var names = ['Заказ', 'next', 'nextOrder', 'next_order', 'order_no'];

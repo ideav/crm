@@ -171,6 +171,7 @@ users.forEach(function(file) {
     var err = null;
     try {
         vm.runInNewContext(fs.readFileSync(path.join(JS, 'atex-common.js'), 'utf8'), sb);
+        vm.runInNewContext(fs.readFileSync(path.join(JS, 'atex-schema.js'), 'utf8'), sb);   // словарь схемы (пакет 2) — следующим тегом
         if (file === 'packer.js') vm.runInNewContext(fs.readFileSync(path.join(JS, 'packaging-size.js'), 'utf8'), sb);
         vm.runInNewContext(fs.readFileSync(path.join(JS, file), 'utf8'), sb, { filename: file });
     } catch (e) { err = e; }

@@ -22,7 +22,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -36,7 +37,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -111,12 +112,12 @@
     ];
 
     // Колонки отчёта, в которых может прийти длительность резки (минуты).
-    var CUT_DURATION_COLUMNS = ['cut_duration', 'cut_duration_min', 'cut_duration_minutes'];
+    var CUT_DURATION_COLUMNS = S.CUT_PLANNING_COLUMNS.duration;
     // #5145: хранимые активности для дедлайна — те же, что у Ганта: наладка (#3698) и
     // «Резка и Лидер» (#3700). Дедлайн = план + наладка + резка/лидер (конец планового окна).
-    var CUT_KNIFE_SETUP_COLUMNS = ['cut_knife_setup_min', 'cut_knife_setup', 'cut_setup_knife_min'];
-    var CUT_MATERIAL_WINDING_COLUMNS = ['cut_material_winding_min', 'cut_material_setup_min', 'cut_setup_material_min'];
-    var CUT_TIME_COLUMNS = ['cut_time', 'cut_cut_leader_min', 'cut_run_leader_min'];
+    var CUT_KNIFE_SETUP_COLUMNS = S.CUT_PLANNING_COLUMNS.knifeSetup;
+    var CUT_MATERIAL_WINDING_COLUMNS = S.CUT_PLANNING_COLUMNS.materialWinding;
+    var CUT_TIME_COLUMNS = S.CUT_PLANNING_COLUMNS.cutTime;
 
     function todayISO() {
         return localIsoDateFromMs(serverNowMs());
@@ -538,7 +539,7 @@
     AtexMachineCalendar.prototype.collect = function() {
         var self = this;
         return Promise.all([
-            this.getJson('report/cut_planning?JSON_KV&LIMIT=0,5000'),
+            this.getJson(S.report('cutPlanning')),
             this.loadSlitters()
         ]).then(function(res) {
             self.cuts = rowsToCuts(res[0] || []);

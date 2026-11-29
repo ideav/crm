@@ -39,7 +39,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -53,7 +54,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -66,7 +67,7 @@
 
     // Имена таблиц и реквизитов схемы atex. По именам рабочее место находит
     // конкретные числовые id в метаданных текущей сборки (а не хардкодит их).
-    var TABLE = { task: 'Задание на втулки', cutter: 'Втулкорез' };
+    var TABLE = { task: S.tableName('sleeveTask'), cutter: S.tableName('sleeveCutter') };
     // Реквизиты задания на втулки (боевая схема). Плановая дата — это главное
     // значение таблицы (первая колонка), поэтому в списке реквизитов её нет.
     var TASK_REQ = {
@@ -79,7 +80,7 @@
     var CUTTER_REQ = { diaMin: 'Диаметр min, мм', diaMax: 'Диаметр max, мм' };
 
     // Отчёт по заданиям на втулки и имена его колонок (см. docs/atex_workplaces.md §3.6).
-    var REPORT = 'sleeve_tasks';
+    var REPORT = S.REPORTS.sleeveTasks;
     var COL = {
         id: 'task_id',
         date: 'task_date',     // главное значение — Unix плановой даты
@@ -550,7 +551,7 @@
             : this.getJson('metadata');
         return ready.then(function(all) {
             var list = Array.isArray(all) ? all : [all];
-            self.meta.task = core.tableByName(list, TABLE.task);
+            self.meta.task = core.tableByName(list, S.tableNames('sleeveTask'));
             self.meta.cutter = core.tableByName(list, TABLE.cutter);
             if (!self.meta.task) throw new Error('В метаданных не найдена таблица «' + TABLE.task + '»');
             if (!self.meta.cutter) throw new Error('В метаданных не найдена таблица «' + TABLE.cutter + '»');
@@ -593,13 +594,14 @@
     AtexSleeveCutter.prototype.loadTasks = function() {
         var self = this;
         if (!this.selectedCutterId) { this.tasks = []; return Promise.resolve(); }
-        var path = 'report/' + REPORT + '?JSON_KV&LIMIT=0,5000' +
-            '&FR_' + COL.cutterId + '=' + encodeURIComponent(this.selectedCutterId);
+        var filters = {};
+        filters['FR_' + COL.cutterId] = this.selectedCutterId;
         var bounds = core.windowBoundsUnix(this.selectedDate);
         if (bounds) {
-            path += '&FR_' + COL.date + '=' + bounds.start + '&TO_' + COL.date + '=' + bounds.end;
+            filters['FR_' + COL.date] = bounds.start;
+            filters['TO_' + COL.date] = bounds.end;
         }
-        return this.getJson(path).then(function(rows) {
+        return this.getJson(S.reportUrl(REPORT, filters, S.LIMITS.sleeveTasks)).then(function(rows) {
             var list = Array.isArray(rows) ? rows : [];
             self.tasks = list.map(function(row) { return core.taskFromReportRow(row); });
             // #4786: отчёт старой сборки — карточки останутся без заказа/втулки, а палки

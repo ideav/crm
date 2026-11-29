@@ -81,10 +81,10 @@
     'use strict';
     var api;
     if (typeof module === 'object' && module.exports) {
-        api = factory(require('./packaging-size.js'), require('./atex-common.js'));
+        api = factory(require('./packaging-size.js'), require('./atex-common.js'), require('./atex-schema.js'));
         module.exports = api;
     } else {
-        api = factory(root.AtexPackagingSize, root.AtexCommon);
+        api = factory(root.AtexPackagingSize, root.AtexCommon, root.AtexSchema);
     }
     if (typeof window !== 'undefined') {
         window.AtexPacker = api;
@@ -96,7 +96,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(PackagingSize, C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(PackagingSize, C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -114,7 +114,7 @@
 
     // Имена таблиц и реквизитов схемы ateh: по ним рабочее место находит числовые id
     // в метаданных текущей сборки.
-    var TABLE = { gp: 'Партия ГП', event: 'Событие смены', place: 'Упаковочное место' };
+    var TABLE = { gp: S.tableName('finishedBatch'), event: S.tableName('shiftEvent'), place: S.tableName('packPlace') };
     // #5086: «Склад НК» — движение склада неполных коробов (целое: + на склад, − со склада).
     var GP_REQ = { packed: 'Упаковано шт', notes: 'Примечание', nk: 'Склад НК' };
     var EVENT_REQ = {
@@ -129,8 +129,8 @@
 
     // Отчёт с заданиями упаковщика и имена его колонок. Фильтр `FR_packer_no` оставляет
     // в отчёте только позиции выбранного упаковочного места (#4681).
-    var REPORT = 'packers';
-    var REPORT_LIMIT = 5000;
+    var REPORT = S.REPORTS.packers;
+    var REPORT_LIMIT = S.LIMITS.packers;
     var REPORT_PLACE_FILTER = 'FR_packer_no';
     var COL = {
         task: 'task', taskId: 'task_id', gpId: 'gp_id',
@@ -694,10 +694,9 @@
     // `{n}` фильтра — номер места, то самое главное значение таблицы «Упаковочное
     // место», которое стоит в правом верхнем углу. Места нет — фильтр не ставим.
     function itemsPath(place) {
-        var path = 'report/' + REPORT + '?JSON_KV&LIMIT=0,' + REPORT_LIMIT;
-        var no = str(place && place.label).trim();
-        if (no) path += '&' + REPORT_PLACE_FILTER + '=' + encodeURIComponent(no);
-        return path;
+        var filters = {};
+        filters[REPORT_PLACE_FILTER] = str(place && place.label).trim();
+        return S.reportUrl(REPORT, filters, REPORT_LIMIT);
     }
 
     // Проверка формы количества: пустой текст = всё в порядке, иначе — что не так.
@@ -1190,7 +1189,7 @@
     AtexPacker.prototype.loadSizes = function() {
         var self = this;
         if (!PackagingSize) { this.sizes = []; return Promise.resolve(); }
-        return this.getJson('report/' + PackagingSize.REPORT + '?JSON_KV&LIMIT=0,1000').then(function(rows) {
+        return this.getJson(S.report('packSizes')).then(function(rows) {
             self.sizes = packing.sizesFromReport(rows);
         }).catch(function(err) {
             console.error('atex-packer: справочник типоразмеров не прочитан — ' + err.message);

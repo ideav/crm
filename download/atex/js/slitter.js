@@ -24,7 +24,8 @@
 
 (function(root, factory) {
     'use strict';
-    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon);
+    var api = factory(typeof module === 'object' && module.exports ? require('./atex-common.js') : root.AtexCommon,
+        typeof module === 'object' && module.exports ? require('./atex-schema.js') : root.AtexSchema);
     if (typeof module === 'object' && module.exports) {
         module.exports = api;
     }
@@ -38,7 +39,7 @@
             }
         }
     }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function(C) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function(C, S) {
     'use strict';
     // Общие помощники — download/atex/js/atex-common.js (#5800).
     var el = C.el;
@@ -48,13 +49,13 @@
     // Имена таблиц и реквизитов схемы atex (docs/atex_metadata.json). По именам
     // рабочее место находит конкретные числовые id в метаданных текущей сборки.
     var TABLE = {
-        cut: 'Задание в производство',   // #3504: таблица «Производственная резка» переименована
-        event: 'Событие смены',
-        batch: 'Партия сырья',
-        material: 'Вид сырья',
-        slitter: 'Слиттер',
-        finishedBatch: 'Партия ГП',  // #3433: состав резки — для записи факт. рулонов
-        jumbo: 'Номер джамбо'        // #4860: расход джамбо под заданием (up = задание)
+        cut: S.tableName('cut'),
+        event: S.tableName('shiftEvent'),
+        batch: S.tableName('materialBatch'),
+        material: S.tableName('material'),
+        slitter: S.tableName('slitter'),
+        finishedBatch: S.tableName('finishedBatch'),  // состав резки — для записи факт. рулонов
+        jumbo: S.tableName('jumbo')  // расход джамбо под заданием (up = задание)
     };
     // #4860/#4914: реквизиты записи «Номера джамбо». Джамбо хранится записями
     // подчинённой таблицы (up = задание, главное значение = номер), по записи на
@@ -112,11 +113,11 @@
         winding: 'Тип намотки',  // #3566 #2: направление намотки (28144)
         leader: 'Лидер'          // #3566 #2: лидер (82519, ссылка) — реквизит задания
     };
-    var CUT_PLANNED_RUNS_NAMES = ['Кол-во резок план', 'Кол-во план'];
+    var CUT_PLANNED_RUNS_NAMES = S.CUT_REQ_NAMES.plannedRuns;
     // #4564: колонка отчёта slitter_cuts, отдающая «Кол-во резок факт» (та же в cut_planning).
-    var CUT_ACTUAL_RUNS_COLUMN = 'cut_runs_fact';
-    var CUT_RUN_LENGTH_NAMES = ['Метраж, м', 'Погонаж план, м', 'Длина, м'];
-    var CUT_STARTED_NAMES = ['Начато', 'Дата начала', 'Старт', 'Время начала'];
+    var CUT_ACTUAL_RUNS_COLUMN = S.CUT_PLANNING_COLUMNS.actualRuns[0];
+    var CUT_RUN_LENGTH_NAMES = S.CUT_REQ_NAMES.runLength;
+    var CUT_STARTED_NAMES = S.CUT_REQ_NAMES.started;
     // #3504: реквизит «Событие смены» переименован вслед за таблицей.
     // #4359: slitter — ссылка на станок («Слиттер», ref на справочник слиттеров): станок события
     // хранится ссылкой, а не только текстовой меткой в «Примечаниях».
@@ -2028,7 +2029,7 @@
     AtexSlitter.prototype.findCreatedJumbo = function(cut, number) {
         var known = {};
         (cut.jumbos || []).forEach(function(r) { if (r && r.id) known[String(r.id)] = true; });
-        return this.getJson('report/task_jumbo?JSON_KV&FR_task_id=' + encodeURIComponent(cut.id) + '&LIMIT=0,100')
+        return this.getJson(S.report('taskJumbo', { FR_task_id: cut.id }))
             .then(function(rows) {
                 var list = core.rowsToJumbos(Array.isArray(rows) ? rows : ((rows && rows.rows) || []));
                 var hit = list.filter(function(r) {
@@ -2083,7 +2084,7 @@
                     return String(t.val).trim().toLowerCase() === name.trim().toLowerCase();
                 })[0] || null;
             }
-            self.meta.cut = byName(TABLE.cut) || byName('Производственная резка'); // #3504: старое имя запасным
+            self.meta.cut = S.tableNames('cut').map(byName).filter(Boolean)[0] || null;   // текущее имя, затем прежнее
             self.meta.event = byName(TABLE.event);
             self.meta.batch = byName(TABLE.batch);
             self.meta.material = byName(TABLE.material);
@@ -2101,7 +2102,7 @@
     // сырого object/Слиттер. Тихий фолбэк на прямое чтение, если отчёта нет в сборке.
     AtexSlitter.prototype.loadSlitters = function() {
         var self = this;
-        return this.getJson('report/slitters_list?JSON_KV&LIMIT=0,1000').then(function(rows) {
+        return this.getJson(S.report('slittersList')).then(function(rows) {
             self.slitters = core.rowsToSlitters(Array.isArray(rows) ? rows : (rows && rows.rows) || []);
         }).catch(function() { return self.loadSlittersFromTable(); });
     };
@@ -2134,7 +2135,7 @@
     // до F5 (issue #4317; на боевой ateh это 56 партий из 62). Хвост общий для обеих веток загрузки.
     AtexSlitter.prototype.loadBatches = function() {
         var self = this;
-        return this.getJson('report/material_batches?JSON_KV&FR_is_active=%25&LIMIT=0,2000')
+        return this.getJson(S.report('materialBatches', { FR_is_active: '%' }))
             .then(function(rows) {
                 var list = Array.isArray(rows) ? rows : (rows && rows.rows) || [];
                 self.batches = core.rowsToActiveBatches(list);
@@ -2237,7 +2238,7 @@
         var self = this;
         var sid = this.selectedSlitterId;
         if (!sid) { this.cuts = []; this.cutOrders = {}; this.cutWidths = {}; this.cutOrdersSlitterId = null; return Promise.resolve(); }
-        return this.getJson('report/slitter_cuts?JSON_KV&FR_cut_slitter_id=' + encodeURIComponent(sid) + '&LIMIT=0,2000')
+        return this.getJson(S.report('slitterCuts', { FR_cut_slitter_id: sid }))
             .then(function(rows) {
                 self.cuts = core.rowsToCuts(Array.isArray(rows) ? rows : (rows && rows.rows) || []);
             })
@@ -2257,7 +2258,7 @@
         var sid = this.selectedSlitterId;
         if (!sid) { this.cutOrders = {}; this.cutWidths = {}; this.cutAlts = {}; this.cutNotes = {}; this.cutSleeves = {}; this.cutOrdersSlitterId = null; return Promise.resolve(); }
         if (this.cutOrdersSlitterId === String(sid)) return Promise.resolve();
-        return this.getJson('report/cut_planning?JSON_KV&FR_cut_slitter_id=' + encodeURIComponent(sid) + '&LIMIT=0,5000')
+        return this.getJson(S.report('cutPlanning', { FR_cut_slitter_id: sid }))
             .then(function(rows) {
                 var list = Array.isArray(rows) ? rows : (rows && rows.rows) || [];
                 self.cutOrders = core.rowsToCutOrders(list);
@@ -2455,10 +2456,8 @@
         var curDayKey = core.dateKey(cut.planDate);
         var dayStartTs = core.dayStartTimestamp(cut.planDate);
         if (!sid || dayStartTs == null) return Promise.resolve();
-        var params = ['JSON_KV', 'FR_slitter_id=' + encodeURIComponent(sid),
-                      'FR_task_start=' + encodeURIComponent('>' + dayStartTs)];
         var curMatId = String(cut.materialId || '');
-        return this.getJson('report/next_cut_setup?' + params.join('&') + '&LIMIT=0,2000').then(function(rows) {
+        return this.getJson(S.report('nextCutSetup', { FR_slitter_id: sid, FR_task_start: '>' + dayStartTs })).then(function(rows) {
             var next = core.nextDaySetupConfig(rows, curDayKey);
             if (!next) return;
             var curKey = core.widthSetKey(self.currentStrips);
@@ -2582,7 +2581,7 @@
     // Порядок «новые сверху» задан в САМОМ отчёте: сортировка колонок event_when (-1) и
     // event_id (-2). Таблица событий сортируется параметром ORDER=-{id таблицы} — по главному
     // значению, времени события.
-    var SHIFT_EVENTS_PAGE = 1000;
+    var SHIFT_EVENTS_PAGE = S.LIMITS.shiftEventsPage;
 
     function hasShiftEventOfSlitter(events, slitterId, slitterLabel) {
         return (events || []).some(function(ev) {
@@ -2624,7 +2623,7 @@
     AtexSlitter.prototype.loadShiftEvents = function() {
         var self = this;
         return this.readShiftEventsFromEnd(function(offset) {
-            return self.getJson('report/slitter_shift_events?JSON_KV&LIMIT=' + offset + ',' + SHIFT_EVENTS_PAGE)
+            return self.getJson(S.reportUrl(S.REPORTS.shiftEvents, null, [offset, SHIFT_EVENTS_PAGE]))
                 .then(function(rows) {
                     var list = Array.isArray(rows) ? rows : (rows && rows.rows) || [];
                     if (!offset) warnIfOldestFirst(list, 'report/slitter_shift_events');
@@ -4496,8 +4495,7 @@
             // jumbosLoaded уже поднят, второй Load вернётся сразу.
             self.render();
         };
-        return this.getJson('report/task_jumbo?JSON_KV&FR_task_id='
-            + encodeURIComponent(cut.id) + '&LIMIT=0,100').then(function(rows) {
+        return this.getJson(S.report('taskJumbo', { FR_task_id: cut.id })).then(function(rows) {
             var list = Array.isArray(rows) ? rows : ((rows && rows.rows) || []);
             apply(core.rowsToJumbos(list));
         }).catch(function() {

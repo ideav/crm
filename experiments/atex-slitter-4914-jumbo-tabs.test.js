@@ -428,7 +428,7 @@ function cutMeta() {
         c3.getJson = function(path) { requested.push(path); return Promise.resolve([]); };
         c3.loadJumboRecords(cut3);
         setImmediate(function() {
-            assert(requested.some(function(p) { return p.indexOf('report/task_jumbo?JSON_KV&FR_task_id=700001') === 0; }),
+            assert(requested.some(function(p) { return p.indexOf('report/task_jumbo?JSON_KV&LIMIT=0,100&FR_task_id=700001') === 0; }),
                 'записи читаются отчётом task_jumbo по заданию');
             assertEqual(cut3.pendingJumbo || null, null,
                 'на резке без записей номер НЕ подставляется — оператор вводит руками (#4933 п.2)');
