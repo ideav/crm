@@ -69,8 +69,8 @@ function orderCtx(opts) {
     var res = LI.resolveImportTables(meta);
     var M = ids['Сырьё этикетки'];
     var materials = o.materials || [
-        rec(901, '0043 SG/HM/YG', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'Бумага'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {}),
-        rec(902, 'ПП белый каучук', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'ПП'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {})
+        rec(901, '0043/0060', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'Бумага'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {}),
+        rec(902, '0047/0063', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'ПП'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {})
     ];
     var S = ids['Настройка'];
     var settings = o.dueDays == null || !S ? [] : [rec(950, 'LABEL_DUE_DAYS', (function() { var r = {}; r[S.reqs['Тип']] = 'ATEH'; r[S.reqs['Значение']] = String(o.dueDays); return r; })())];

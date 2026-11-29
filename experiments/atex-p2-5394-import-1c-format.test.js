@@ -69,8 +69,8 @@ function orderCtx(opts) {
     var res = LI.resolveImportTables(meta);
     var M = ids['Сырьё этикетки'];
     var materials = o.materials || [
-        rec(901, '0043 SG/HM/YG', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'Бумага'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {}),
-        rec(902, 'ПП белый каучук', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'ПП'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {})
+        rec(901, '0043/0060', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'Бумага'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {}),
+        rec(902, '0047/0063', M ? (function() { var r = {}; r[M.reqs['Основа сырья']] = 'ПП'; r[M.reqs['Клей']] = 'каучук'; return r; })() : {})
     ];
     var S = ids['Настройка'];
     var settings = o.dueDays == null || !S ? [] : [rec(950, 'LABEL_DUE_DAYS', (function() { var r = {}; r[S.reqs['Тип']] = 'ATEH'; r[S.reqs['Значение']] = String(o.dueDays); return r; })())];
@@ -167,7 +167,7 @@ function warns(plan) { return [].concat.apply([], plan.rows.map(function(r) { re
     var M0 = ids['Сырьё этикетки'];
     var c2 = orderCtx({ materials: [rec(905, '0053 PP/A/G', (function() { var r = {}; r[M0.reqs['Основа сырья']] = 'ПП'; return r; })())] });
     var R2 = ids['Заказанное количество'].reqs;
-    var pc = posNew(planOf(c2, [line({ nom: '30 х 30 15000 шт. MCHR ZNAK 14 Extra вт 76 (П)', qty: '21', comment: 'MONOCHROME 0053 PP/А/G 0,255 х 2000 (П) - 1 шт' })]));
+    var pc = posNew(planOf(c2, [line({ nom: '30 х 30 15000 шт. MCHR ZNAK 99 Extra вт 76 (П)', qty: '21', comment: 'MONOCHROME 0053 PP/А/G 0,255 х 2000 (П) - 1 шт' })]));
     assert(pc && !pc.fields['t' + R2['Сырьё этикетки']], 'номенклатура без обозначения материала — сырьё не берётся и из марки комментария (#5552)', JSON.stringify(pc && pc.fields));
 
     var c3 = orderCtx({});

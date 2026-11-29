@@ -437,17 +437,25 @@
     // Задание без «Мастер-рулон» берёт рулон, зарезервированный под него (ссылка «Задание высечки»
     // у рулона); при нескольких — младший по id. Остальные поля рулона берутся из него, rollSource
     // = 'reserve' — при первой записи рулон запишется и в задание.
-    // rolls — [{ id, no, format, length, rest, status, reserveTaskId }].
+    // rollMaterial — марка рулона задания: её оператор и берёт, у позиции может быть кросс «0043/0060» (#5799).
+    // rolls — [{ id, no, format, length, rest, status, material, reserveTaskId }].
     function applyReservedRolls(jobs, rolls) {
         return (jobs || []).map(function(j) {
-            if (j.rollId) return j;
+            if (j.rollId) {
+                var own = (rolls || []).filter(function(r) { return r.id === j.rollId; })[0];
+                if (!own || !own.material) return j;
+                var c = {};
+                Object.keys(j).forEach(function(k) { c[k] = j[k]; });
+                c.rollMaterial = own.material;
+                return c;
+            }
             var mine = (rolls || []).filter(function(r) { return r.reserveTaskId === j.id && rollUsable(r); })
                 .sort(function(a, b) { return num(a.id) - num(b.id); });
             if (!mine.length) return j;
             var r = mine[0], o = {};
             Object.keys(j).forEach(function(k) { o[k] = j[k]; });
             o.rollId = r.id; o.roll = r.no; o.rollLength = num(r.length); o.rollRest = String(r.rest); o.rollFormat = num(r.format);
-            o.rollSource = 'reserve';
+            o.rollMaterial = r.material || ''; o.rollSource = 'reserve';
             return o;
         });
     }
@@ -462,7 +470,7 @@
             if (r.id === job.rollId || !rollUsable(r)) return false;
             if (r.reserveTaskId && r.reserveTaskId !== job.id) return false;
             if (r.reserveTaskId === job.id) return true;
-            if (job.material && r.material && norm(job.material) !== norm(r.material)) return false;
+            if (job.material && r.material && !(LP ? LP.core.sameMaterial({ name: job.material }, { name: r.material }) : norm(job.material) === norm(r.material))) return false;
             return !(min > 0) || (num(r.format) >= min && num(r.format) <= min + tol);
         }).sort(function(a, b) {
             var ra = a.reserveTaskId === job.id ? 0 : 1, rb = b.reserveTaskId === job.id ? 0 : 1;
@@ -997,7 +1005,7 @@
             cell('Этикетка', j.labelWidth + ' × ' + j.labelLength + ' мм' + (j.labelsPerRoll ? ' · ' + fmtNum(j.labelsPerRoll) + ' в рулоне' : '')) +
             cell('Нож', (j.dieNo || '—') + (j.streams ? ' · ' + j.streams + ' руч.' : '')) +
             cell('Вал', (j.cylinder || '—') + (j.shaftNo ? ' · возьмите вал №' + j.shaftNo : '')) +
-            cell('Сырьё', j.material || '—') +
+            cell('Сырьё', j.rollMaterial || j.material || '—') +
             cell('Мастер-рулон', needsRoll(j) ? 'не выбран' : (j.roll || '—') + (j.rollFormat ? ' · ' + j.rollFormat + ' мм' : '') + (j.rollSource === 'reserve' ? ' · резерв' : '')) +
             cell('Остаток рулона', rest == null ? (String(j.rollRest).trim() === '' ? '—' : fmtM(j.rollRest) + ' м') : fmtM(rest) + ' м') +
             cell('Метраж задания', fmtM(j.footage) + ' м · съём ' + fmtM(metersPerPull(j)) + ' м') +

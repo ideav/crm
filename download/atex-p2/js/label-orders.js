@@ -187,6 +187,9 @@
         var n = function(v) { return String(v == null ? '' : v).replace(/^s*d+:/, '').replace(/ё/gi, 'е').replace(/s+/g, '').toLowerCase(); };
         var tok = n(m.material), name = n(pos && pos.material), base = n(pos && pos.base);
         var same = !tok || tok === base || tok === name || (name && name.indexOf(tok) !== -1);
+        // Сырьё по правилу заказчика (#5799) известно — сравниваются номера: кросс «0043/0060» у позиции = правилу.
+        var rule = lp.labelMaterialCode ? lp.labelMaterialCode(text).code : '';
+        if (rule && pos && pos.material) same = lp.sameMaterial({ name: pos.material }, { name: rule });
         return { text: text, material: m.material, glue: m.glue, shown: shown, differs: !!tok && !same };
     }
 
