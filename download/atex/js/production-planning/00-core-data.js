@@ -2436,21 +2436,11 @@
         return out;
     }
 
-    // Преобразование «Дата прихода» в числовой ключ для FIFO-сортировки.
-    // ISO YYYY-MM-DD → YYYYMMDD; D.M.Y / D/M/Y → YYYYMMDD; пустое → Infinity.
-    function batchDateKey(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!s) return Infinity;
-        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
-        var dmy = s.match(/^(\d{1,2})[.\\/](\d{1,2})[.\\/](\d{4})/);
-        if (dmy) return Number(dmy[3]) * 10000 + Number(dmy[2]) * 100 + Number(dmy[1]);
-        // #3242: «Партия сырья» хранит дату прихода в первой колонке (DATETIME) —
-        // приходит unix-штампом в секундах; используем его как ключ FIFO (по возрастанию).
-        if (/^\d{9,11}$/.test(s)) return Number(s);
-        var t = Date.parse(s);
-        return isNaN(t) ? Infinity : t;
-    }
+    // Дата → ключ дня ГГГГММДД для FIFO партий и сроков позиций — AtexCommon.dateKey (общий со
+    // складом и пультом). #3242: «Дата прихода» партии — первая колонка (DATETIME), unix-штамп
+    // в секундах: он сводится к московскому дню того же масштаба, что и даты. Внутри дня FIFO
+    // упорядочивает меньший id. Пусто/не дата → Infinity.
+    var batchDateKey = C.dateKey;
 
     // #3769: YYYYMMDD-ключ (как у planDateDayKey/batchDateKey для дат) → Date (московская
     // полночь) для арифметики по календарным дням. Невалидный/Infinity → null.
@@ -3421,15 +3411,7 @@
     // Отображение «Номера» резки: «номер» = плановая дата начала (cut_plan_date, #3242),
     // приходит unix-штампом (секунды) → форматируем как дату-время. Короткие record id
     // и не-штампы не форматируем как 1970-дату.
-    function isTimestampCutNumber(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!/^\d+$/.test(s)) return false;
-        var n = Number(s);
-        if (!isFinite(n) || n < 1000000000) return false;
-        var d = mskPartsOrNull(n * 1000);
-        if (!d) return false;
-        return d.y >= 2001 && d.y <= 2100;
-    }
+    var isTimestampCutNumber = C.isUnixSeconds;   // цифры, ≥ 1e9, год 2001–2100 по Москве
 
     function refSearchHelper() {
         if (typeof window !== 'undefined' && window.AtexRefSearch) return window.AtexRefSearch;

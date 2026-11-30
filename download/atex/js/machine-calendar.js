@@ -64,16 +64,7 @@
 
     function round3(n) { return Math.round(n * 1000) / 1000; }
 
-    // Непустой флаг: «1»/«true»/«да» → true; «0»/«false»/«нет»/'' → false.
-    function truthyFlag(value) {
-        if (value === true) return true;
-        if (value === false || value == null) return false;
-        if (typeof value === 'number') return isFinite(value) && value !== 0;
-        var s = String(value).trim().toLowerCase();
-        if (s === '') return false;
-        if (s === '0' || s === 'false' || s === 'нет' || s === 'no' || s === 'off') return false;
-        return true;
-    }
+    var truthyFlag = C.truthyFlag;   // BOOLEAN: «1» да, «-1» нет (#5475)
 
     function refSearchHelper() {
         if (typeof window !== 'undefined' && window.AtexRefSearch) return window.AtexRefSearch;
@@ -82,14 +73,7 @@
     }
 
     // Номер резки = плановая дата-штамп (DATETIME). Юникс-штамп → человекочитаемо.
-    function isTimestampCutNumber(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!/^\d+$/.test(s)) return false;
-        var n = Number(s);
-        if (!isFinite(n) || n < 1000000000) return false;
-        var d = new Date(n * 1000);
-        return !isNaN(d.getTime());
-    }
+    var isTimestampCutNumber = C.isUnixSeconds;   // номер задания = плановая дата-штамп
 
     function formatCutNumber(value) {
         if (value == null || value === '') return '';
@@ -442,7 +426,7 @@
                 startDate: str(row.cut_start_date),
                 endDate: str(row.cut_end_date),
                 duration: durationOf(row),
-                dueDate: str(row.due_date),   // #5145: срок готовности заказа — вход дедлайна окраски
+                dueDate: str(S.rowValue(row, S.CUT_PLANNING_COLUMNS.dueDate)),   // #5145: срок готовности заказа — вход дедлайна окраски
                 // #5145: «Резка и Лидер» и хранимая наладка — вход дедлайна (конец планового окна).
                 cutTimeMin: storedMin(row, CUT_TIME_COLUMNS),
                 storedKnifeMin: storedMin(row, CUT_KNIFE_SETUP_COLUMNS),

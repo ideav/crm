@@ -173,6 +173,61 @@
         return Date.UTC(y, mo - 1, d, h || 0, mi || 0, sec || 0) - MSK_OFFSET_MS;
     }
 
+    // Unix-штамп в СЕКУНДАХ (главное значение DATETIME — «номер» задания, партии): только цифры,
+    // n ≥ 1e9, московский год 2001–2100. Короткие id и текст — не штамп.
+    function isUnixSeconds(value) {
+        var s = str(value).trim();
+        if (!/^\d+$/.test(s)) return false;
+        var n = Number(s);
+        if (!isFinite(n) || n < 1e9) return false;
+        var y = mskParts(n * 1000).y;
+        return y >= 2001 && y <= 2100;
+    }
+
+    // Календарный ключ дня ГГГГММДД (число) — один на все сравнения дат: FIFO партий по
+    // приходу, сроки позиций. Понимает ISO «ГГГГ-ММ-ДД…», «ДД.ММ.ГГГГ» / «ДД/ММ/ГГГГ»,
+    // unix-штамп в секундах или мс (день — московский) и прочее, что разбирает Date.parse
+    // (тоже по Москве). Пусто или не дата → Infinity (в конец FIFO).
+    function dateKey(value) {
+        var s = str(value).trim();
+        if (!s) return Infinity;
+        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
+        var dmy = s.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/);
+        if (dmy) return Number(dmy[3]) * 10000 + Number(dmy[2]) * 100 + Number(dmy[1]);
+        if (/^\d{9,13}$/.test(s)) {
+            var num = Number(s);
+            var kp = mskParts(num >= 1e12 ? num : num * 1000);
+            if (kp.y >= 2001 && kp.y <= 2100) return kp.y * 10000 + kp.mo * 100 + kp.d;
+        }
+        var parsed = Date.parse(s);
+        if (!isNaN(parsed)) {
+            var dp = mskParts(parsed);
+            return dp.y * 10000 + dp.mo * 100 + dp.d;
+        }
+        return Infinity;
+    }
+
+    // ─────────────────────────── Флаги BOOLEAN ───────────────────────────
+    // С #5442 BOOLEAN хранится явно: «1» — да, «-1» — нет, пусто — не задано (#5475).
+    // Истина — только положительное число или непустая строка вне списка «нет».
+    var FALSE_WORDS = ['0', '-1', 'false', 'нет', 'no', 'off', 'неактивно'];
+
+    function truthyFlag(value) {
+        if (value === true) return true;
+        if (value === false || value == null) return false;
+        if (typeof value === 'number') return isFinite(value) && value > 0;
+        var s = String(value).trim().toLowerCase();
+        if (!s) return false;
+        return FALSE_WORDS.indexOf(s) === -1;
+    }
+
+    // Флаг, у которого «не задано» значит «да» (активность партии сырья: новая запись активна).
+    function flagOrTrue(value) {
+        if (value == null || String(value).trim() === '') return true;
+        return truthyFlag(value);
+    }
+
     // ─────────────────────────── Метаданные: таблица по имени ───────────────────────────
 
     // Псевдоним таблицы/колонки из записи метаданных (`alias` или `attrs.alias`).
@@ -294,6 +349,10 @@
         unixToMs: unixToMs,
         mskParts: mskParts,
         mskWallToMs: mskWallToMs,
+        isUnixSeconds: isUnixSeconds,
+        dateKey: dateKey,
+        truthyFlag: truthyFlag,
+        flagOrTrue: flagOrTrue,
         aliasOf: aliasOf,
         matchesName: matchesName,
         tableByName: tableByName,

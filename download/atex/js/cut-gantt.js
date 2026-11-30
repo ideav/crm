@@ -68,15 +68,7 @@
 
     function round3(n) { return Math.round(n * 1000) / 1000; }
 
-    function truthyFlag(value) {
-        if (value === true) return true;
-        if (value === false || value == null) return false;
-        if (typeof value === 'number') return isFinite(value) && value !== 0;
-        var s = String(value).trim().toLowerCase();
-        if (s === '') return false;
-        if (s === '0' || s === 'false' || s === 'нет' || s === 'no' || s === 'off') return false;
-        return true;
-    }
+    var truthyFlag = C.truthyFlag;   // BOOLEAN: «1» да, «-1» нет (#5475)
 
     function refSearchHelper() {
         if (typeof window !== 'undefined' && window.AtexRefSearch) return window.AtexRefSearch;
@@ -85,14 +77,7 @@
     }
 
     // Номер задания = плановая дата-штамп (DATETIME). Юникс-штамп → человекочитаемо.
-    function isTimestampCutNumber(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!/^\d+$/.test(s)) return false;
-        var n = Number(s);
-        if (!isFinite(n) || n < 1000000000) return false;
-        var d = new Date(n * 1000);
-        return !isNaN(d.getTime());
-    }
+    var isTimestampCutNumber = C.isUnixSeconds;
 
     function formatCutNumber(value) {
         if (value == null || value === '') return '';
@@ -1354,8 +1339,8 @@
                 startDate: str(row.cut_start_date),
                 endDate: str(row.cut_end_date),
                 duration: durationOf(row),
-                length: stripNum(row.cut_length),
-                plannedRuns: stripNum(row.cut_planned_runs),   // #3675 п.1: «Кол-во резок план» → «x N» в подписи
+                length: stripNum(S.rowValue(row, S.CUT_PLANNING_COLUMNS.runLength)),
+                plannedRuns: stripNum(S.rowValue(row, S.CUT_PLANNING_COLUMNS.plannedRuns)),   // #3675 п.1: «Кол-во резок план» → «x N» в подписи
                 // #3675 п.3: вход для расчёта наладки ПЕРЕД резкой (см. attachSetupMinutes).
                 // rollerWidth — ширина ролика (сужение → смена ножей); knifeWidths/knifeCount —
                 // раскладка ножей из cut_strips (attachStrips), нужна для knifeMoves.
@@ -1365,7 +1350,7 @@
                 leader: str(row.cut_leader),
                 orderNo: str(row.order_no),
                 clientOrderNo: str(row.client_order_no),   // #4847: номер заказа клиента — первый слот подписи
-                dueDate: str(row.due_date),   // #5145: срок готовности заказа — вход дедлайна окраски
+                dueDate: str(S.rowValue(row, S.CUT_PLANNING_COLUMNS.dueDate)),   // #5145: срок готовности заказа — вход дедлайна окраски
                 materialId: str(row.cut_material_id),
                 materialName: str(row.cut_material),
                 // #4998: альтернативное название Вида сырья (alt_material из cut_planning,

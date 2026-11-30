@@ -144,6 +144,23 @@
         started: ['Начато', 'Дата начала', 'Старт', 'Время начала']
     };
 
+    // Имена реквизитов «Задания в производство», которые пишет пульт и читают другие места.
+    CUT_REQ_NAMES.finished = ['Закончено', 'Дата завершения', 'Завершено', 'finished_at'];
+
+    // Имена реквизитов «Партии сырья»: флаг «в работе» (BOOLEAN, «-1» — снята).
+    var BATCH_REQ_NAMES = {
+        active: ['В работе', 'Активно', 'Активная', 'Действует']
+    };
+
+    // Статусы «Задания в производство» (сравнение без регистра, «ё» = «е»).
+    //   done    — резка сделана: склад оприходует, этап «Резка» на дашборде пройден;
+    //   skipped — резка вышла из очереди без выпуска (пульт может «Возобновить», #3646).
+    // В очереди пульта «завершена» = done + skipped.
+    var CUT_STATUS = {
+        done: ['Завершён', 'Завершен', 'Завершена', 'Готова', 'Готово', 'Готов'],
+        skipped: ['Пропущена']
+    };
+
     // Первое непустое значение строки отчёта среди колонок `names`; ничего нет → ''.
     function rowValue(row, names) {
         for (var i = 0; i < names.length; i++) {
@@ -185,6 +202,8 @@
         LIMITS: LIMITS,
         CUT_PLANNING_COLUMNS: CUT_PLANNING_COLUMNS,
         CUT_REQ_NAMES: CUT_REQ_NAMES,
+        BATCH_REQ_NAMES: BATCH_REQ_NAMES,
+        CUT_STATUS: CUT_STATUS,
         rowValue: rowValue,
         reportUrl: reportUrl,
         report: report

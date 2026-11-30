@@ -70,7 +70,7 @@
         qty: 'Кол-во',
         unit: 'Ед.изм.',
         barcode: 'Штрих-код',
-        active: 'В работе',
+        active: S.BATCH_REQ_NAMES.active,
         note: 'Примечание'
     };
     var MATERIAL_REQ = { nominalWidth: 'Номинальная ширина' };
@@ -366,7 +366,15 @@
     }
 
     // Реквизит по имени → его числовой id (ключ `t{id}` в данных и фильтрах).
+    // Список имён — первое найденное (текущее имя первым, прежние следом).
     function reqIdByName(meta, name) {
+        if (Array.isArray(name)) {
+            for (var i = 0; i < name.length; i++) {
+                var hit = reqIdByName(meta, name[i]);
+                if (hit) return hit;
+            }
+            return null;
+        }
         var wanted = String(name).trim().toLowerCase();
         var found = (meta && meta.reqs || []).filter(function(r) {
             return String(r.val).trim().toLowerCase() === wanted ||

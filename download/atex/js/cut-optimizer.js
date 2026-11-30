@@ -1009,7 +1009,7 @@
     // (короткий id/строка) возвращаем как есть.
     function formatBatchTimestamp(value) {
         var s = String(value == null ? '' : value).trim();
-        if (!/^\d+$/.test(s) || Number(s) < 1000000000) return s;
+        if (!C.isUnixSeconds(s)) return s;
         if (typeof window !== 'undefined' && window.AtexRefSearch &&
             typeof window.AtexRefSearch.formatDateTime === 'function') {
             var f = window.AtexRefSearch.formatDateTime(s);

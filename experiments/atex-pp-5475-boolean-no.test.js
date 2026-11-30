@@ -21,6 +21,7 @@ var Wh = (function() {
     sb.window.window = sb.window;
     // Общий модуль atex (#5800) — в ту же песочницу и раньше рабочего места, как в шаблоне.
     vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-common.js'), 'utf8'), sb);
+    vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-schema.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), sb, { filename: file });
     return sb.window.AtexWarehouseTesting;
 })();
