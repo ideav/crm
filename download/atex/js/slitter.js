@@ -1266,6 +1266,18 @@
         return '';
     }
 
+    // #5839: дата прихода партии для FIFO. Главное значение «Партии сырья» — DATETIME прихода
+    // (unix-штамп; в отчёте material_batches — batch_no), отдельного реквизита даты нет —
+    // тот же источник, что у планировщика (batchDateKey главного значения). Явная колонка даты,
+    // если она есть, главнее. Главное значение-не-дата (номер, штрих-код) датой не считается.
+    function batchArrivalDate(explicit, main) {
+        var e = String(explicit == null ? '' : explicit).trim();
+        if (e) return e;
+        var m = String(main == null ? '' : main).trim();
+        if (C.isUnixSeconds(m) || /^\d{4}-\d{2}-\d{2}/.test(m) || /^\d{1,2}[.\/]\d{1,2}[.\/]\d{4}/.test(m)) return m;
+        return '';
+    }
+
     function batchWarehouse(row) {
         return firstField(row, ['batch_warehouse', 'warehouse', 'batch_store', 'store', 'batch_stock', 'склад', 'Склад']);
     }
@@ -1290,9 +1302,9 @@
             return {
                 id: firstField(row, ['batch_id', 'id', 'i']),
                 label: label || ('Партия ' + firstField(row, ['batch_id', 'id'])),
-                // Отчёт уже отсортирован по FIFO; если есть дата прихода — сохраняем
-                // её для sortFifo, иначе пустая дата оставит стабильный порядок отчёта.
-                date: firstField(row, ['batch_date', 'batch_arrival', 'batch_arrival_date', 'date']),
+                // Дата прихода для sortFifo: явная колонка или главное значение (batch_no), #5839.
+                date: batchArrivalDate(firstField(row, ['batch_date', 'batch_arrival', 'batch_arrival_date', 'date']),
+                    firstField(row, ['batch_no'])),
                 remainder: toNumber(firstField(row, ['batch_remainder_m2', 'remainder_m2', 'batch_remainder'])),
                 remainderM: toNumber(firstField(row, ['batch_remainder_m', 'remainder_m'])),
                 // #5075: «Остаток, м» не заполнен (а не «0») — только тогда метры выводятся из м².
@@ -1647,6 +1659,7 @@
         actualRollsForStrip: actualRollsForStrip,
         sumConsumption: sumConsumption,
         sortFifo: sortFifo,
+        batchArrivalDate: batchArrivalDate, // #5839: дата прихода — явная колонка или главное значение
         pickFifoBatch: pickFifoBatch,
         applyConsumption: applyConsumption,
         restoreConsumption: restoreConsumption,
@@ -2118,7 +2131,7 @@
                 return {
                     id: String(r.i),
                     label: row[0] || ('Партия #' + r.i),
-                    date: dateIdx >= 0 ? (row[dateIdx] || '') : '',
+                    date: core.batchArrivalDate(dateIdx >= 0 ? row[dateIdx] : '', row[0]), // #5839
                     remainder: remIdx >= 0 ? core.toNumber(row[remIdx]) : 0,
                     remainderM: remMIdx >= 0 ? core.toNumber(row[remMIdx]) : 0,
                     remainderMEmpty: remMIdx >= 0 ? core.isBlankValue(row[remMIdx]) : true, // #5075
@@ -3449,7 +3462,7 @@
             var passes = Math.max(0, core.batchPasses(batch, cut)); // #5075: при перерасходе 0, не минус
             var cells = [
                 'Партия: ' + core.formatBatchLabel(batch.label), // #5075: по Москве
-                'Приход: ' + (batch.date || '—'),
+                'Приход: ' + (core.formatBatchLabel(batch.date) || '—'), // #5839: штамп — по Москве
                 'Остаток, м: ' + core.round3(batch.remainderM || 0),
                 'Штрих-код: ' + (batch.barcode || '—'),
                 'Проходов: ' + passes
