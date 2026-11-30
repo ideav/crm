@@ -210,7 +210,7 @@
         if (ymd) return ymdKey(Number(ymd[1]), Number(ymd[3]), Number(ymd[4]));
         var dmy = s.match(/^(\d{1,2})([-.\/])(\d{1,2})\2(\d{4})(?![\d])/);
         if (dmy) return ymdKey(Number(dmy[4]), Number(dmy[3]), Number(dmy[1]));
-        if (/^\d{9,13}$/.test(s)) {
+        if (/^\d{10,13}$/.test(s)) { // секунды ≥ 1e9 (как isUnixSeconds) или мс
             var num = Number(s);
             var kp = mskParts(num >= 1e12 ? num : num * 1000);
             if (kp.y >= 2001 && kp.y <= 2100) return kp.y * 10000 + kp.mo * 100 + kp.d;
