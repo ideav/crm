@@ -184,26 +184,36 @@
         return y >= 2001 && y <= 2100;
     }
 
+    // Ключ ГГГГММДД существующего дня; такого дня нет (31.02, 13-й месяц) → Infinity.
+    function ymdKey(y, mo, d) {
+        if (mo < 1 || mo > 12 || d < 1) return Infinity;
+        if (d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return Infinity;
+        return y * 10000 + mo * 100 + d;
+    }
+
     // Календарный ключ дня ГГГГММДД (число) — один на все сравнения дат: FIFO партий по
-    // приходу, сроки позиций. Понимает ISO «ГГГГ-ММ-ДД…», «ДД.ММ.ГГГГ» / «ДД/ММ/ГГГГ»,
-    // unix-штамп в секундах или мс (день — московский) и прочее, что разбирает Date.parse
-    // (тоже по Москве). Пусто или не дата → Infinity (в конец FIFO).
+    // приходу, сроки позиций, день задания. Понимает только то, что выглядит как дата:
+    // «ГГГГ-ММ-ДД» / «ГГГГ/ММ/ДД» / «ГГГГ.ММ.ДД», «ДД.ММ.ГГГГ» / «ДД/ММ/ГГГГ» / «ДД-ММ-ГГГГ»
+    // (дальше может идти время), unix-штамп в секундах или мс и объект Date (день — московский).
+    // Пусто, текстовый номер («B-1», «НК-9»), короткое число, несуществующий день → Infinity
+    // (в конец FIFO).
     function dateKey(value) {
+        if (value instanceof Date) {
+            var t = value.getTime();
+            if (isNaN(t)) return Infinity;
+            var tp = mskParts(t);
+            return tp.y * 10000 + tp.mo * 100 + tp.d;
+        }
         var s = str(value).trim();
         if (!s) return Infinity;
-        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
-        var dmy = s.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/);
-        if (dmy) return Number(dmy[3]) * 10000 + Number(dmy[2]) * 100 + Number(dmy[1]);
+        var ymd = s.match(/^(\d{4})([-\/.])(\d{1,2})\2(\d{1,2})(?![\d])/);
+        if (ymd) return ymdKey(Number(ymd[1]), Number(ymd[3]), Number(ymd[4]));
+        var dmy = s.match(/^(\d{1,2})([-.\/])(\d{1,2})\2(\d{4})(?![\d])/);
+        if (dmy) return ymdKey(Number(dmy[4]), Number(dmy[3]), Number(dmy[1]));
         if (/^\d{9,13}$/.test(s)) {
             var num = Number(s);
             var kp = mskParts(num >= 1e12 ? num : num * 1000);
             if (kp.y >= 2001 && kp.y <= 2100) return kp.y * 10000 + kp.mo * 100 + kp.d;
-        }
-        var parsed = Date.parse(s);
-        if (!isNaN(parsed)) {
-            var dp = mskParts(parsed);
-            return dp.y * 10000 + dp.mo * 100 + dp.d;
         }
         return Infinity;
     }
