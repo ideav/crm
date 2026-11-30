@@ -368,5 +368,25 @@ $light4 = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TR
 expect($light4["ver"]["1001"][2] !== $light["ver"]["1001"][2], "ver ловит правку главного значения той же длины");
 $GLOBALS["DB"][7001][3] = "З-2026-0101";
 
+# 9. Пустой снапшот (#5835): в базе без offline-таблиц $verOf не определяется вовсе (первое
+# присваивание — внутри цикла по таблицам с READ), на проводе ver выходил null; meta/rows/refs
+# из PHP array() кодируются как JSON-массивы. Контракт (#5798): словари с ключом-таблицей —
+# объекты, у пустого снапшота "meta":{},"rows":{},"refs":{},"ver":{} — и в полном, и в лёгком.
+$savedAttrs = array(5001 => $GLOBALS["DB"][5001][3], 5004 => $GLOBALS["DB"][5004][3]);
+$GLOBALS["DB"][5001][3] = ""; $GLOBALS["DB"][5004][3] = "";	# снять флаги offline у обеих таблиц
+$emptyJson = json_encode(Snapshot_build("db5798snap", array(1001 => "READ")));
+expect(strpos($emptyJson, '"ver":{}') !== FALSE, "пустой снапшот: ver — {} на проводе, не null/[] (#5835)");
+expect(strpos($emptyJson, '"meta":{}') !== FALSE && strpos($emptyJson, '"rows":{}') !== FALSE && strpos($emptyJson, '"refs":{}') !== FALSE, "пустой снапшот: meta/rows/refs — {} на проводе (#5835)");
+$emptyLightJson = json_encode(Snapshot_build("db5798snap", array(1001 => "READ"), TRUE));
+expect(strpos($emptyLightJson, '"ver":{}') !== FALSE, "пустой лёгкий: ver — {} на проводе (#5835)");
+$GLOBALS["DB"][5001][3] = $savedAttrs[5001]; $GLOBALS["DB"][5004][3] = $savedAttrs[5004];
+
+# 9б. Смешанный случай (#5835, ревью #5836 п.1): offline-таблицы в meta есть (BARRED-таблица в
+# meta остаётся, roles.md:236), но READ ни у одной — $read непустой, а Grant_1level даёт
+# BARRED/FALSE каждой, continue стоит до первого присваивания $verOf. ver всё равно {}.
+$barred = run_snapshot("ivan", array(1001 => "BARRED", 1004 => "BARRED", 5011 => "BARRED", 5013 => "BARRED"));
+expect(isset($barred["meta"]["1001"]) && isset($barred["meta"]["1004"]) && !isset($barred["rows"]["1001"]), "смешанный: offline-таблицы в meta, из rows молча (roles.md:236)");
+expect($barred["ver"] === array(), "смешанный: ver — {} (не null), ни одной таблицы с ver (#5835)");
+
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);
