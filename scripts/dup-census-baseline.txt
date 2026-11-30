@@ -55,7 +55,6 @@ download/atex	init	14
 download/atex	isActiveBatch	2
 download/atex	isDone	2
 download/atex	isSleeveWidthProducible	2
-download/atex	isTimestampCutNumber	3
 download/atex	kvVal	3
 download/atex	label	3
 download/atex	loadAllMetadata	3
@@ -130,7 +129,6 @@ download/atex	todayISO	4
 download/atex	todayIso	2
 download/atex	totalKnives	2
 download/atex	trimText	3
-download/atex	truthyFlag	4
 download/atex	unixToLocalTime	2
 download/atex	url	2
 download/atex	usedWidth	2

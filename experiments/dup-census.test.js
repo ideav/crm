@@ -13,7 +13,9 @@
 // (храповик, как rule-trace-baseline.txt: числа только уменьшаются):
 //   • больше реестра или новое имя с ≥2 файлами — КРАСНЫЙ: сведите копии в общий
 //     модуль либо поднимите реестр строкой с причиной (заявленное исключение);
-//   • меньше реестра — зелёный с подсказкой опустить число тем же PR.
+//   • меньше реестра (в том числе одна копия, ноль или нет области) — зелёный с подсказкой
+//     опустить число или удалить строку тем же PR: оставленный запас позволит вернуть копию;
+//   • ноль просмотренных файлов — КРАСНЫЙ (переехала папка, а не «дублей нет»).
 //
 // СБОРКИ И ВЕНДОР исключены: `integram-table.js` (генерируется build.sh), `*.min.js`,
 // `production-planning.js` (бандл build-production-planning.sh). Появится новая сборка —
@@ -109,7 +111,7 @@ function loadBaseline(file) {
 }
 
 // Сравнение с реестром. problems — рост/новый дубль (красный); lowered — сведения,
-// после которых реестр можно опустить.
+// после которых реестр надо опустить (подсказка, гейт не роняет).
 function compare(scopes, baseline) {
     var problems = [], lowered = [];
     Object.keys(scopes).sort().forEach(function (scope) {
@@ -123,10 +125,21 @@ function compare(scopes, baseline) {
             } else if (entry.count > base.count) {
                 problems.push(scope + ': ' + name + ' — ' + entry.count + ' файлов с определением, реестр: ' + base.count +
                     (base.why ? ' (' + base.why + ')' : ''));
-            } else if (entry.count < base.count) {
-                lowered.push(scope + '\t' + name + '\t' + base.count + ' → ' + entry.count);
             }
         });
+    });
+    // Обход по РЕЕСТРУ: снижение видно и там, где имени в коде меньше двух или нет совсем
+    // (в том числе вместе с областью), — иначе подсказка молчит, и запас остаётся незамеченным.
+    Object.keys(baseline).sort().forEach(function (key) {
+        var base = baseline[key];
+        var sep = key.indexOf('\u0000');
+        var scope = key.slice(0, sep), name = key.slice(sep + 1);
+        var entry = scopes[scope] && scopes[scope][name];
+        var count = entry ? entry.count : 0;
+        if (count < base.count) {
+            lowered.push(scope + '\t' + name + '\t' + base.count + ' → ' + count +
+                (count < 2 ? '\t(дубля больше нет — удалите строку)' : ''));
+        }
     });
     return { problems: problems, lowered: lowered };
 }
@@ -178,6 +191,14 @@ function repoScopes(root) {
         var r4 = compare({ dl: counts }, { 'dl\u0000el': { count: 3 }, 'dl\u0000pad2': { count: 2 } });
         assert(r4.problems.length === 0 && r4.lowered.length === 1 && /el\t3 → 2/.test(r4.lowered[0]),
             'снижение — зелёный с подсказкой опустить реестр', r4.lowered.join('; '));
+        var r5 = compare({ dl: counts }, { 'dl\u0000el': { count: 2 }, 'dl\u0000pad2': { count: 2 }, 'dl\u0000inner': { count: 2 },
+            'dl\u0000gone': { count: 3 }, 'nodir\u0000x': { count: 2 } });
+        assert(r5.problems.length === 0 && r5.lowered.length === 3 &&
+            r5.lowered.some(function (l) { return /^dl\tinner\t2 → 1\t\(дубля больше нет/.test(l); }) &&
+            r5.lowered.some(function (l) { return /^dl\tgone\t3 → 0\t/.test(l); }) &&
+            r5.lowered.some(function (l) { return /^nodir\tx\t2 → 0\t/.test(l); }),
+            'копия сведена до одной/имя исчезло/области нет — зелёный, но с подсказкой удалить строку реестра',
+            r5.lowered.join('; '));
     } finally {
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
     }
@@ -226,8 +247,10 @@ if (REBUILD) {
         'дублирование функций не выросло против реестра (#5827)',
         res.problems.length ? res.problems.join('\n  ') +
             '\n  Сведите копии в общий модуль; легальный случай — поднимите/добавьте строку реестра с причиной.' : '');
+    assert(filesScanned > 0, 'ценсус что-то просмотрел (пустой скан — переехали js/ или download/, а не «дублей нет»)',
+        filesScanned ? '' : 'файлов просмотрено: 0');
     if (res.lowered.length) {
-        console.log('сведения — опустите реестр в том же PR:');
+        console.log('сведения — опустите реестр в этом же PR (или node experiments/dup-census.test.js --rebuild):');
         res.lowered.forEach(function (l) { console.log('  ' + l); });
     }
     console.log('  (файлов просмотрено: ' + filesScanned + ', имён с ≥2 определениями: ' + dupNames +
