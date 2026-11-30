@@ -27,6 +27,8 @@ function trace($m){}
 class Died extends \Exception {}
 function my_die($msg, $code = ""){ throw new Died("$code|$msg"); }
 define(__NAMESPACE__."\\ADMINROLE", 145);
+define(__NAMESPACE__."\\TOKEN", 41); define(__NAMESPACE__."\\SECRET", 40); define(__NAMESPACE__."\\XSRF", 39);
+define(__NAMESPACE__."\\PASSWORDSTARS", "***");
 defined("MYSQLI_ASSOC") || define("MYSQLI_ASSOC", 1);
 
 # --- база в памяти: id => [up, t, ord, val] ------------------------------------------------
@@ -46,17 +48,23 @@ $GLOBALS["DB"] = array(
     5001 => array(1001, 1001, 0, '{"offline":true}'),
     5002 => array(1002, 1002, 0, ""),
     5003 => array(1003, 1003, 0, ""),
-    5004 => array(1004, 1004, 0, '{"offline":true}'),
+    5004 => array(1004, 1004, 0, '{"offline":true,"offline_n":1}'),
     # колонки
     5011 => array(1001, 5021, 1, "Контрагент"), 5012 => array(1001, 2002, 2, "Сумма"),
     5022 => array(1002, 2002, 1, "Текст"), 5031 => array(1003, 2002, 1, "ИНН"),
+    5013 => array(1001, 5023, 3, "Гриф-ссылка"), 5023 => array(0, 1004, 0, "Гриф-тип"),
+    5014 => array(1001, 2002, 4, "Партии"),   # массивовая колонка (arr_id) — слот r[] остаётся пустым
     5041 => array(1004, 2002, 1, "Гриф"),
     # записи
     7001 => array(1, 1001, 0, "З-2026-0101"), 7002 => array(1, 1001, 0, "З-2026-0102"),
     7100 => array(7001, 1001, 1, "строка заявки"),   # подчинённая запись
+    # значения колонок (строка значения: up=запись, t=термин колонки, val=сырое значение)
+    7201 => array(7001, 5021, 0, "8001"), 7202 => array(7001, 2002, 0, "1200"),
+    7203 => array(7001, 5023, 0, "9500"), 7204 => array(7002, 5021, 0, "8002"),
+    7205 => array(7002, 2002, 0, "1300"), 7101 => array(7100, 5021, 0, "8001"),
     8001 => array(1, 1003, 0, "ООО Альфа"), 8002 => array(1, 1003, 0, "ООО Бета"),
     9001 => array(1, 1002, 0, "К1"),
-    9500 => array(1, 1004, 0, "секрет"),
+    9500 => array(1, 1004, 0, "секрет"), 9501 => array(1, 1004, 0, "гриф-запись"),
     # роль и её меню (151/153/391/158 — docs/kb/roles.md:24)
     6000 => array(1, 42, 0, "Менеджер"),
     6010 => array(6000, 151, 1, "Заявки"), 6011 => array(6000, 151, 2, "Отчёт"),
@@ -98,15 +106,39 @@ function Exec_sql($sql, $msg){
                 $refVal = $ref !== NULL ? $GLOBALS["DB"][$ref][3] : ($typ !== NULL ? $typ[3] : "");
                 $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
                     , "req_t" => (string)$req["id"], "ref_id" => $req["t"], "ref" => $ref !== NULL ? (string)$ref : NULL
-                    , "attrs" => $req["val"], "ord" => $req["ord"], "base_typ" => $baseTyp, "req_val" => $refVal, "arr_id" => NULL);
+                    , "attrs" => $req["val"], "ord" => $req["ord"], "base_typ" => $baseTyp, "req_val" => $refVal, "arr_id" => ($req["id"] === "5014" ? "4999" : NULL));
             }
         }
         return new FakeResult($out);
     }
     if(strpos($msg, "Snapshot: rows of ") === 0){
         $tid = (int)substr($msg, strlen("Snapshot: rows of "));
+        $rows = db_rows(function($id, $r) use ($tid){ return $r[1] == $tid && $r[1] != $r[0] && $r[0] != 0; });
+        if(strpos($sql, "ORDER BY vals.id DESC") !== FALSE){
+            $rows = array_reverse($rows);
+            if(preg_match('/LIMIT (\d+)/', $sql, $lm))
+                $rows = array_slice($rows, 0, (int)$lm[1]);
+        }
         $out = array();
-        foreach(db_rows(function($id, $r) use ($tid){ return $r[1] == $tid && $r[1] != $r[0] && $r[0] != 0; }) as $row)
+        foreach($rows as $row)
+            $out[] = array("id" => $row["id"], "t" => $row["t"], "val" => $row["val"], "up" => $row["up"], "val_ord" => $row["ord"]);
+        return new FakeResult($out);
+    }
+    if(strpos($msg, "Snapshot: values of ") === 0){
+        preg_match('/vals\.up IN\(([^)]*)\) AND vals\.t IN\(([^)]*)\)/', $sql, $m);
+        $ups = isset($m[1]) ? array_map('intval', explode(",", $m[1])) : array();
+        $ters = isset($m[2]) ? array_map('intval', explode(",", $m[2])) : array();
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($ups, $ters){ return in_array($r[0], $ups) && in_array($r[1], $ters) && $r[0] != 0; }) as $row)
+            $out[] = array("up" => $row["up"], "t" => $row["t"], "val" => $row["val"]);
+        return new FakeResult($out);
+    }
+    if(strpos($msg, "Snapshot: missing of ") === 0){
+        $tid = (int)substr($msg, strlen("Snapshot: missing of "));
+        preg_match('/AND vals\.id IN\(([^)]*)\)/', $sql, $m);
+        $ids = array_map('intval', explode(",", $m[1]));
+        $out = array();
+        foreach(db_rows(function($id, $r) use ($tid, $ids){ return $r[1] == $tid && in_array((int)$id, $ids) && $r[0] != 0; }) as $row)
             $out[] = array("id" => $row["id"], "t" => $row["t"], "val" => $row["val"], "up" => $row["up"], "val_ord" => $row["ord"]);
         return new FakeResult($out);
     }
@@ -163,7 +195,7 @@ function core_function($src, $name){
 $path = isset($argv[1]) ? $argv[1] : __DIR__."/../index.php";
 $core = file_get_contents($path);
 $code = "";
-foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request", "Menu_offline_marked") as $fn)
+foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request", "Menu_offline_marked", "Secret_req_hidden") as $fn)
     $code .= core_function($core, $fn);
 eval("namespace Test5798snap;\n".$code);
 # Диспетчеризация: кейс "snapshot" обязан стоять в switch ядра — в #5818 он однажды исчез
@@ -191,7 +223,7 @@ expect(isset($r["meta"]["1001"]) && $r["meta"]["1001"]["field_attrs"]["offline"]
 expect($r["meta"]["1001"]["granted"] === "READ", "meta: уровень гранта роли, как в metadata");
 expect($r["meta"]["1001"]["reqs"][0]["orig"] === 1003 && $r["meta"]["1001"]["reqs"][0]["ref"] === 1003, "meta: ссылочная колонка несёт цель");
 expect($r["meta"]["1001"]["reqs"][1]["id"] === 5012 && $r["meta"]["1001"]["reqs"][1]["type"] === "13", "meta: обычная колонка — id колонки, базовый тип в type");
-expect($r["refs"] === array("1003" => array(1001)), "refs: цель ссылки «Заявки→Поставщик» отдельным ключом");
+expect($r["refs"] === array("1003" => array(1001), "1004" => array(1001)), "refs: цели ссылок отдельными ключами, у каждой — offline-таблицы");
 expect(isset($r["rows"]["1003"]) && $r["rows"]["1003"]["count"] === 2, "rows: справочник-цель читается целиком");
 
 # 2. не-offline — нигде
@@ -203,7 +235,7 @@ expect(!isset($r["meta"]["153"]) && !isset($r["meta"]["391"]), "типы рек�
 expect($r["rows"]["1001"]["count"] === 3 && count($r["rows"]["1001"]["rows"]) === 3, "count соответствует числу строк снапшота");
 $ids = array_map(function($x){ return $x["i"]; }, $r["rows"]["1001"]["rows"]);
 expect($ids === array(7001, 7002, 7100), "подчинённые строки тоже в снапшоте");
-expect($r["rows"]["1001"]["rows"][0] === array("i" => 7001, "u" => 1, "o" => 0, "r" => array("З-2026-0101")), "строка — i/u/o/r[0], главное значение без формата");
+expect($r["rows"]["1001"]["rows"][0] === array("i" => 7001, "u" => 1, "o" => 0, "r" => array("З-2026-0101", "8001", "1200", "9500", "")), "строка — i/u/o/r: главное, значения по порядку reqs; массивовая колонка — пустой слот, ключи сплошные");
 
 # 3. BARRED и без гранта — молча из rows, в meta остаются (roles.md:236, #5786)
 $r = run_snapshot("ivan", array(1001 => "READ", 1004 => "BARRED"));
@@ -211,9 +243,14 @@ expect(isset($r["meta"]["1004"]) && $r["meta"]["1004"]["granted"] === "BARRED", 
 expect(!isset($r["rows"]["1004"]), "BARRED-таблица исключена из rows молча");
 expect($r["rows"]["1001"]["count"] === 3, "ответ не роняется, остальные offline-таблицы собраны");
 $r = run_snapshot("ivan", $reader);
-expect(!isset($r["rows"]["1004"]), "таблица без гранта роли — тоже молча из rows");
+# 1004 читается производным READ (по ссылке с 1001, Grant_1level); offline_n=1 отдаёт последнюю
+# запись (9501), 9500 за краем N донесён связью из 7001 («обновление при появлении связи»)
+$ids1004 = array_map(function($x){ return $x["i"]; }, $r["rows"]["1004"]["rows"]);
+expect(isset($r["rows"]["1004"]) && $ids1004 === array(9500, 9501), "цель ссылки — производный READ; 9500 за краем offline_n донесён связью");
 $r = run_snapshot("admin", array());
-expect(isset($r["rows"]["1004"]) && $r["rows"]["1004"]["count"] === 1, "admin читает BARRED-таблицу целиком");
+expect(isset($r["rows"]["1004"]) && $r["rows"]["1004"]["count"] === 2, "admin: offline_n=1 — последняя запись, count полный");
+$ids1004 = array_map(function($x){ return $x["i"]; }, $r["rows"]["1004"]["rows"]);
+expect($ids1004 === array(9500, 9501), "admin: 9500 донесён связью, выдача в порядке id");
 
 # 4б. маска строки: скрытая строка уходит и из rows, и из count
 $GLOBALS["MASK_DENIED"] = array(7002);
@@ -230,6 +267,13 @@ expect($r["menu"][1]["name"] === "Отчёт" && $r["menu"][1]["url"] === "repor
 expect(!isset($r["menu"][1]["offline"]), "menu: без маркера поля offline нет");
 $r = run_snapshot("admin", array(), 0);
 expect($r["menu"] === array(), "суперпользователь: меню роли admin (FR_RoleID=ADMINROLE)");
+
+# 7. BARRED-колонка: значения в r[] выравниваются по reqs meta без дырок
+$GLOBALS["MASK_DENIED"] = array();
+$r = run_snapshot("ivan", array(1001 => "READ", 1004 => "READ", 5011 => "BARRED"));
+expect($r["meta"]["1001"]["reqs"][0]["id"] === 5012, "BARRED-колонка скрыта из meta");
+expect($r["rows"]["1001"]["rows"][0]["r"] === array("З-2026-0101", "1200", "9500", ""), "BARRED-колонка: значения в r без дырок (слот массивовой колонки — пустой)");
+expect(!isset($r["rows"]["1003"]), "BARRED-ссылка: цель без производного READ не читается");
 
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);

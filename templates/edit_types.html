@@ -309,7 +309,8 @@ function toggleMenu(i){
 						menu+='<option value="'+k+'" id="'+i+'_'+k+'">'+bt[k]+'</option>';
 				menu+='</select>';
 				menu+='<table width="100%" style="margin-top: 8px;"><tr><td><div class="dubspace"></div><label title="'+'Невозможно добавить одинаковые независимые объекты'+'"><input type="checkbox" name="unique" value="1" '+(t[i].u ? "CHECKED":"")+' /><div class="space"></div>'+'Уникальный'+'</div></label>'
-				    +'<label title="'+'Таблица выгружается мобильным приложением и доступна без сети'+'"><input type="checkbox" '+(tableOffline(i)?"CHECKED":"")+' onchange="toggleOffline('+i+');" /><div class="space"></div>'+'Offline-таблица (доступна без сети в мобильном)'+'</label></td>';
+				    +'<label title="'+'Таблица выгружается мобильным приложением и доступна без сети'+'"><input type="checkbox" '+(tableOffline(i)?"CHECKED":"")+' onchange="toggleOffline('+i+');" /><div class="space"></div>'+'Offline-таблица (доступна без сети в мобильном)'+'</label>'
+				    +'<label title="'+'Сколько ПОСЛЕДНИХ записей (по дате) отдаёт offline-снапшот; 0 — все (потолок 5000)'+'"><input type="number" min="0" step="1" style="width: 6em;" value="'+tableOfflineN(i)+'" onchange="setOfflineN('+i+', this.value);" /><div class="space"></div>'+'Offline: последние N записей (0 — все)'+'</label></td>';
 				menu+='<td align="right"><input type="submit" name="savebtn" class="btn btn-primary btn-sm" value="'+'Сохранить'+'" />&nbsp;&nbsp;&nbsp;<A class="btn btn-outline-secondary btn-sm" onclick="toggleMenu('+i+');">'+'Отменить'+'</a></td></tr></table></FORM>';
 				if(diclink=="")
     				diclink+='<a onclick="post(\'_d_ref/'+i+'\')" title="'+'Создать ссылку на эту таблицу (использовать её как справочник)'
@@ -416,6 +417,20 @@ function tableOffline(i){
 }
 function toggleOffline(i){
     myApi('POST','_d_offline/'+i+'?JSON','d');
+}
+// crm#5798: объём offline-снапшота таблицы — «последние N записей» (attr offline_n
+// self-descriptor), команда _d_offline по id с ?n=NNN; 0/пусто — все записи (потолок 5000)
+function tableOfflineN(i){
+    var raw=(t[i].x||'').trim();
+    if(raw.charAt(0)!=='{') return 0;
+    try{
+        var json=JSON.parse(raw.replace(/\\"/g,'"'));
+        return json&&json.offline_n ? json.offline_n : 0;
+    }
+    catch(e){ return 0; }
+}
+function setOfflineN(i,n){
+    myApi('POST','_d_offline/'+i+'?JSON&n='+encodeURIComponent(n),'d');
 }
 function editDef(i,u){
     byId('a'+i).classList.add('hidden');
