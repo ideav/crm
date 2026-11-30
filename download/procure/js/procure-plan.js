@@ -58,11 +58,10 @@
                 edit ? null : W.el('span', { 'class': 'pc-muted', text: 'только просмотр' })
             ]);
             var tiles = W.el('div', { 'class': 'pc-tiles' }, [
-                tile('К заказу сейчас', sum.deficit.filter(function (x) { return x.status === 'deficit'; }).length + ' поз. на ' + W.money(sum.orderTotal), 'crit'),
-                tile('Заморожено в излишках', W.money(sum.frozenTotal), 'warn'),
-                tile('В пути', W.money(rows.reduce(function (s, x) { return s + x.transit * (nomBy[x.name] ? W.num(nomBy[x.name]['Цена закупа']) : 0); }, 0)), 'info')
+                W.tile('К заказу сейчас', sum.deficit.filter(function (x) { return x.status === 'deficit'; }).length + ' поз. на ' + W.money(sum.orderTotal), 'crit'),
+                W.tile('Заморожено в излишках', W.money(sum.frozenTotal), 'warn'),
+                W.tile('В пути', W.money(rows.reduce(function (s, x) { return s + x.transit * (nomBy[x.name] ? W.num(nomBy[x.name]['Цена закупа']) : 0); }, 0)), 'info')
             ]);
-            function tile(t, v, kind) { return W.el('div', { 'class': 'pc-tile pc-tile-' + kind }, [W.el('div', { 'class': 'pc-tile-v', text: v }), W.el('div', { 'class': 'pc-tile-t', text: t })]); }
             var sel = {};
             var tblHost = W.el('div');
             function renderTable() {

@@ -34,14 +34,13 @@
                         stock[name] || 0, transit[name] || 0, C.avgDaily(use[name] || [], W.WIN_FROM, W.TODAY).avg, p);
                 });
                 var sum = C.deficitSummary(rows);
-                function tile(t, v, kind) { return W.el('div', { 'class': 'pc-tile pc-tile-' + kind }, [W.el('div', { 'class': 'pc-tile-v', text: v }), W.el('div', { 'class': 'pc-tile-t', text: t })]); }
                 var host2 = W.el('div');
                 host2.appendChild(W.el('h1', { text: 'Дефицит и излишки' }));
                 host2.appendChild(W.el('p', { 'class': 'pc-sub', text: 'Экономика запасов на ' + W.fmtDate(W.TODAY) + ': срочный заказ против замороженных денег в излишках.' }));
                 host2.appendChild(W.el('div', { 'class': 'pc-tiles' }, [
-                    tile('К заказу (дефицит + в горизонте)', sum.deficit.length + ' поз. на ' + W.money(sum.orderTotal), 'crit'),
-                    tile('Заморожено в излишках', W.money(sum.frozenTotal), 'warn'),
-                    tile('Позиций в дефиците', String(sum.deficit.filter(function (x) { return x.status === 'deficit'; }).length), 'info')
+                    W.tile('К заказу (дефицит + в горизонте)', sum.deficit.length + ' поз. на ' + W.money(sum.orderTotal), 'crit'),
+                    W.tile('Заморожено в излишках', W.money(sum.frozenTotal), 'warn'),
+                    W.tile('Позиций в дефиците', String(sum.deficit.filter(function (x) { return x.status === 'deficit'; }).length), 'info')
                 ]));
                 host2.appendChild(W.el('h2', { text: 'Дефицит: заказать, пока не кончилось' }));
                 host2.appendChild(W.table([

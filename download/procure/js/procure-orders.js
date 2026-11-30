@@ -8,11 +8,11 @@
             .then(function (r) {
                 var orders = r[0], poss = r[1], sup = r[2];
                 var canWrite = W.canWrite('Заказ поставщику');
-                var body = W.el('div');
-                function render() {
-                    body.innerHTML = '';
-                    var rows = orders.slice().sort(function (a, b) { return (a['Дата заказа'] || '') < (b['Дата заказа'] || '') ? 1 : -1; });
-                    body.appendChild(W.table([
+                var view = W.redraw();
+                function paintOrders() {
+                    view.draw(function (c) {
+                        var rows = orders.slice().sort(function (a, b) { return (a['Дата заказа'] || '') < (b['Дата заказа'] || '') ? 1 : -1; });
+                        c.appendChild(W.table([
                         { t: 'Заказ', k: 'Заказ поставщику' },
                         { t: 'Поставщик', k: 'Поставщик заказа' },
                         { t: 'Дата', k: 'Дата заказа' },
@@ -35,41 +35,36 @@
                     ], rows, { empty: 'Заказов нет', rowCls: function (o) {
                         return o['Ожидаемая дата'] && C.toIso(o['Ожидаемая дата']) < W.TODAY && o['Статус заказа'] === 'В пути' ? 'pc-row-warn' : '';
                     } }));
-                    bind();
+                        wireOrders(c);
+                    });
                 }
-                function bind() {
-                    body.querySelectorAll('button[data-act]').forEach(function (b) {
+                function wireOrders(c) {
+                    c.querySelectorAll('button[data-act]').forEach(function (b) {
                         b.addEventListener('click', function () {
                             var o = orders.filter(function (x) { return x._id === b.dataset.id; })[0];
                             if (!o) return;
-                            if (b.dataset.act === 'open') showPositions(o);
-                            else if (b.dataset.act === 'ship') setStatus(o, 'В пути');
-                            else if (b.dataset.act === 'recv') setStatus(o, 'Поступил');
+                            if (b.dataset.act === 'open') openOrderPositions(o);
+                            else if (b.dataset.act === 'ship') W.setStatus(o, { 'Статус заказа': 'В пути' }, { toast: 'Заказ ' + o['Заказ поставщику'] + ': В пути', after: paintOrders });
+                            else if (b.dataset.act === 'recv') W.setStatus(o, { 'Статус заказа': 'Поступил' }, { toast: 'Заказ ' + o['Заказ поставщику'] + ': Поступил', after: paintOrders });
                         });
                     });
                 }
-                function setStatus(o, st) {
-                    return W.post('_m_set/' + o._id + '?JSON', { 'Статус заказа': st }).then(function () {
-                        o['Статус заказа'] = st; render(); W.toast('Заказ ' + o['Заказ поставщику'] + ': ' + st);
-                    }).catch(function (e) { W.toast(e.message, true); });
-                }
-                function showPositions(o) {
+                function openOrderPositions(o) {
                     var list = poss.filter(function (p) { return p._up === o._id; });
-                    var t = W.table([
+                    var supRow = sup.filter(function (s) { return s['Поставщик'] === o['Поставщик заказа']; })[0];
+                    var note = supRow ? W.el('p', { 'class': 'pc-muted', text: 'Поставщик: срок поставки ' + W.qty(supRow['Срок поставки']) + ' дн, мин. сумма заказа ' + W.money(supRow['Мин. сумма заказа']) + (W.num(o['Сумма заказа']) < W.num(supRow['Мин. сумма заказа']) ? ' — заказ ниже минимальной суммы' : '') }) : null;
+                    W.childrenModal('Заказ ' + o['Заказ поставщику'] + ' — ' + W.money(o['Сумма заказа']), list, [
                         { t: 'Позиция', k: 'Товар заказа' },
                         { t: 'Кол-во', k: 'Кол-во заказа', num: true },
                         { t: 'Цена', html: function (p) { return W.money(p['Цена заказа']); }, num: true },
                         { t: 'Сумма', html: function (p) { return W.money(p['Сумма заказа поз.']); }, num: true }
-                    ], list, { empty: 'Позиции не добавлены' });
-                    var supRow = sup.filter(function (s) { return s['Поставщик'] === o['Поставщик заказа']; })[0];
-                    var note = supRow ? W.el('p', { 'class': 'pc-muted', text: 'Поставщик: срок поставки ' + W.qty(supRow['Срок поставки']) + ' дн, мин. сумма заказа ' + W.money(supRow['Мин. сумма заказа']) + (W.num(o['Сумма заказа']) < W.num(supRow['Мин. сумма заказа']) ? ' — заказ ниже минимальной суммы' : '') }) : null;
-                    W.modal('Заказ ' + o['Заказ поставщику'] + ' — ' + W.money(o['Сумма заказа']), W.el('div', {}, [note, t].filter(Boolean)), [{ text: 'Закрыть' }]);
+                    ], note);
                 }
-                render();
+                paintOrders();
                 host.innerHTML = '';
                 host.appendChild(W.el('h1', { text: 'Заказы поставщикам' }));
                 host.appendChild(W.el('p', { 'class': 'pc-sub', text: 'Заказ собирается из плана закупок по поставщику. «Поступил» — остатки на складе можно пересчитать по приходу.' }));
-                host.appendChild(body);
+                host.appendChild(view.host);
             });
     });
 })();

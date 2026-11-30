@@ -10,8 +10,9 @@
                 var stockClosed = !ost.length && !W.canWrite('Остаток'); /* пусто и без прав - таблица не для этой роли */
                 var canWrite = W.canWrite('Остаток');
                 var fSkl = W.select([['', 'Все склады']].concat(skl.map(function (s) { return [s['Склад'], s['Склад']]; })));
+                var view = W.redraw();
                 function useOf(name) { return cons.filter(function (c) { return c['Номенклатура'] === name; }); }
-                function body() {
+                function stockTable() {
                     var sklName = fSkl.value;
                     var rows = ost.filter(function (o) { return !sklName || o['Склад остатка'] === sklName; })
                         .sort(function (a, b) { return a['Номенклатура'] < b['Номенклатура'] ? -1 : 1; });
@@ -41,17 +42,20 @@
                             return left !== null && left < W.num(n['Срок поставки поз.']) ? 'pc-row-bad' : '';
                         } });
                 }
-                function render() {
-                    var tblHost = W.el('div');
-                    if (ost.length) tblHost.appendChild(body());
-                    tblHost.querySelectorAll('button[data-act]').forEach(function (b) {
+                function paintStock(c) {
+                    if (ost.length) {
+                        c.appendChild(stockTable());
+                        wireStock(c);
+                    }
+                }
+                function wireStock(c) {
+                    c.querySelectorAll('button[data-act]').forEach(function (b) {
                         b.addEventListener('click', function () {
                             var o = ost.filter(function (x) { return x._id === b.dataset.id; })[0];
                             if (!o) return;
                             if (b.dataset.act === 'card') showCard(o); else editStock(o);
                         });
                     });
-                    return tblHost;
                 }
                 function editStock(o) {
                     var q = W.el('input', { type: 'number', min: '0', step: '1', value: W.num(o['Кол-во на складе']) });
@@ -63,7 +67,7 @@
                             return W.post('_m_set/' + o._id + '?JSON', { 'Кол-во на складе': q.value, 'Кол-во в пути': t.value, 'Дата пересчёта': W.TODAY })
                                 .then(function () {
                                     o['Кол-во на складе'] = q.value; o['Кол-во в пути'] = t.value; o['Дата пересчёта'] = W.fmtDate(W.TODAY);
-                                    refresh(); close(); W.toast('Остаток сохранён');
+                                    redrawStock(); close(); W.toast('Остаток сохранён');
                                 }).catch(function (e) { W.toast(e.message, true); return false; });
                         } }
                     ]);
@@ -89,11 +93,8 @@
                     W.modal('История потребления: ' + name, W.el('div', {}, [info, W.el('p', { 'class': 'pc-muted', text: 'Недели, с 05.10 по 30.11.2026' }), hist]), [{ text: 'Закрыть' }]);
                 }
                 function kv(t, v) { return W.el('div', { 'class': 'pc-card' }, [W.el('div', { 'class': 'pc-muted', text: t }), W.el('div', { text: String(v) })]); }
-                function refresh() {
-                    var newHost = render();
-                    var old = document.getElementById('pc-stock-table');
-                    if (old) old.replaceWith(newHost);
-                    else { newHost.id = 'pc-stock-table'; host.appendChild(newHost); }
+                function redrawStock() {
+                    view.draw(paintStock);
                 }
                 host.innerHTML = '';
                 host.appendChild(W.el('h1', { text: 'Остатки и потребление' }));
@@ -102,8 +103,9 @@
                     : 'Остатки по складам на ' + W.fmtDate(W.TODAY) + '. Красные строки — запаса меньше срока поставки позиции.' }));
                 var bar = W.el('div', { 'class': 'pc-bar' }, [W.field('Склад', fSkl)]);
                 host.appendChild(bar);
-                fSkl.addEventListener('change', refresh);
-                refresh();
+                host.appendChild(view.host);
+                fSkl.addEventListener('change', redrawStock);
+                redrawStock();
                 /* каталог без остатков (роль без доступа) */
                 if (!ost.length) {
                     var cat = W.table([

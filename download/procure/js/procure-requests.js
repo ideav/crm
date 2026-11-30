@@ -23,11 +23,11 @@
             }
             var canCreate = W.canWrite('Заявка подразделения');
             var canApprove = W.isDirector() && W.canWrite('Заявка подразделения');
-            var body = W.el('div');
-            function render() {
-                body.innerHTML = '';
-                var rows = reqs.slice().sort(function (a, b) { return (b['Дата заявки'] || '') < (a['Дата заявки'] || '') ? -1 : 1; });
-                var tbl = W.table([
+            var view = W.redraw();
+            function paint() {
+                view.draw(function (c) {
+                    var rows = reqs.slice().sort(function (a, b) { return (b['Дата заявки'] || '') < (a['Дата заявки'] || '') ? -1 : 1; });
+                    var tbl = W.table([
                     { t: 'Заявка', k: 'Заявка подразделения' },
                     { t: 'Подразделение', k: 'Подразделение заявки' },
                     { t: 'Заявитель', k: 'Заявитель' },
@@ -42,11 +42,12 @@
                     } },
                     { t: 'Сверх лимита', html: function (q) { var c = newStatus(q); return c.over > 0 ? '<span class="pc-bad">' + W.money(c.over) + '</span>' : ''; }, num: true },
                     { t: 'Действия', html: function (q) { return actionsHtml(q); } }
-                ], rows, { empty: reqs.length ? '' : 'Заявок нет: роль видит только свои заявки', rowCls: function (q) {
-                    return newStatus(q).over > 0 && q['Статус заявки'].indexOf('Согласована') !== 0 ? 'pc-row-warn' : '';
-                } });
-                body.appendChild(tbl);
-                bindActions(tbl);
+                    ], rows, { empty: reqs.length ? '' : 'Заявок нет: роль видит только свои заявки', rowCls: function (q) {
+                        return newStatus(q).over > 0 && q['Статус заявки'].indexOf('Согласована') !== 0 ? 'pc-row-warn' : '';
+                    } });
+                    c.appendChild(tbl);
+                    wire(tbl);
+                });
             }
             function actionsHtml(q) {
                 var mine = q['Заявитель'] === W.ctx.user;
@@ -62,53 +63,46 @@
                 }
                 return out;
             }
-            function bindActions(tbl) {
+            function wire(tbl) {
                 tbl.querySelectorAll('button[data-act]').forEach(function (b) {
                     b.addEventListener('click', function () {
                         var q = reqs.filter(function (x) { return x._id === b.dataset.id; })[0];
                         if (!q) return;
-                        if (b.dataset.act === 'open') showPositions(q);
+                        if (b.dataset.act === 'open') openPositions(q);
                         else if (b.dataset.act === 'ok') approve(q);
                         else if (b.dataset.act === 'no') reject(q);
                         else if (b.dataset.act === 'edit') newRequestModal(q);
                     });
                 });
             }
-            function setStatus(q, fields) {
-                return W.post('_m_set/' + q._id + '?JSON', fields).then(function () {
-                    Object.keys(fields).forEach(function (k) { q[k] = fields[k]; });
-                    render();
-                }).catch(function (e) { W.toast(e.message, true); });
-            }
             function approve(q) {
                 var c = newStatus(q);
                 var stamp = W.ctx.user + ', ' + W.fmtDate(W.TODAY);
-                if (!c.needsSecond) return setStatus(q, { 'Статус заявки': 'Согласована', 'Утверждение 1': stamp });
-                if (q['Утверждение 1']) return setStatus(q, { 'Статус заявки': 'Согласована', 'Утверждение 2': stamp });
-                return setStatus(q, { 'Статус заявки': 'Согласована (ступень 1)', 'Утверждение 1': stamp });
+                if (!c.needsSecond) return W.setStatus(q, { 'Статус заявки': 'Согласована', 'Утверждение 1': stamp }, { after: paint });
+                if (q['Утверждение 1']) return W.setStatus(q, { 'Статус заявки': 'Согласована', 'Утверждение 2': stamp }, { after: paint });
+                return W.setStatus(q, { 'Статус заявки': 'Согласована (ступень 1)', 'Утверждение 1': stamp }, { after: paint });
             }
-            function reject(q) { return setStatus(q, { 'Статус заявки': 'Отклонена' }); }
-            function showPositions(q) {
+            function reject(q) { return W.setStatus(q, { 'Статус заявки': 'Отклонена' }, { after: paint }); }
+            function openPositions(q) {
                 var list = positionsOf(q);
-                var t = W.table([
+                W.childrenModal('Заявка ' + q['Заявка подразделения'] + ' — ' + W.money(q['Сумма заявки']) +
+                    ' (лимит ' + W.money(limitOf(q)) + ')', list, [
                     { t: 'Позиция', k: 'Позиция' },
                     { t: 'Кол-во', k: 'Кол-во заявки', num: true },
                     { t: 'Цена', html: function (p) { return W.money(p['Цена позиции']); }, num: true },
                     { t: 'Сумма', html: function (p) { return W.money(p['Сумма позиции']); }, num: true }
-                ], list, { empty: 'Позиции не добавлены' });
-                W.modal('Заявка ' + q['Заявка подразделения'] + ' — ' + W.money(q['Сумма заявки']) +
-                    ' (лимит ' + W.money(limitOf(q)) + ')', t, [{ text: 'Закрыть' }]);
+                ]);
             }
             function editRequest(q) { /* черновик/свою заявку правит целиком: состав и подразделение */
                 newRequestModal(q);
             }
             var createBtn = canCreate ? W.btn('Новая заявка', function () { createRequest(); }, 'pc-primary') : null;
-            render();
+            paint();
             host.innerHTML = '';
             host.appendChild(W.el('h1', { text: 'Заявки подразделений' }));
             host.appendChild(W.el('p', { 'class': 'pc-sub', text: 'Маршрут: ступень 1 — директор по закупкам; сверх лимита подразделения — второе согласование (правило переключается в настройках закупок). Руководитель видит только заявки своего подразделения.' }));
             if (createBtn) host.appendChild(W.el('div', { 'class': 'pc-row' }, [createBtn]));
-            host.appendChild(body);
+            host.appendChild(view.host);
             function createRequest() { newRequestModal(null); }
             var nextNumP = W.get('report/' + encodeURIComponent('Номера заявок') + '?JSON_KV').then(function (rep) {
                 var nums = String((rep[0] || {}).Номера || '').split(',');
@@ -186,7 +180,7 @@
                             close();
                             W.toast('Заявка сохранена');
                             return Promise.all([W.rows('Заявка подразделения'), W.rows('Позиция заявки', { up: 0 })]).then(function (x) {
-                                reqs = x[0]; poss = x[1]; render();
+                                reqs = x[0]; poss = x[1]; paint();
                             });
                         }).catch(function (e) { W.toast(e.message, true); return false; });
                     } },
