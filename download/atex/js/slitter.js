@@ -1269,13 +1269,13 @@
     // #5839: дата прихода партии для FIFO. Главное значение «Партии сырья» — DATETIME прихода
     // (unix-штамп; в отчёте material_batches — batch_no), отдельного реквизита даты нет —
     // тот же источник, что у планировщика (batchDateKey главного значения). Явная колонка даты,
-    // если она есть, главнее. Главное значение-не-дата (номер, штрих-код) датой не считается.
+    // если она есть, главнее. Главное значение-не-дата (номер, штрих-код) датой не считается —
+    // судит C.dateKey, как у планировщика и склада.
     function batchArrivalDate(explicit, main) {
         var e = String(explicit == null ? '' : explicit).trim();
         if (e) return e;
         var m = String(main == null ? '' : main).trim();
-        if (C.isUnixSeconds(m) || /^\d{4}-\d{2}-\d{2}/.test(m) || /^\d{1,2}[.\/]\d{1,2}[.\/]\d{4}/.test(m)) return m;
-        return '';
+        return C.dateKey(m) !== Infinity ? m : '';
     }
 
     function batchWarehouse(row) {
