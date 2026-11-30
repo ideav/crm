@@ -3818,7 +3818,7 @@
                 // #4740: «Завершён» одного статуса мало — отчёт `cut_planning` его не отдаёт (#4572,
                 // в боевой базе у ВСЕХ заданий приходит ''/'X'). Факт работы читаем так же, как всюду:
                 // «Начато»/«Закончено» (`cutWorkIsFact`), статус — вдобавок.
-                immovable: cutWorkIsFact(cut) || String(cut.status || '').trim() === 'Завершён',
+                immovable: cutWorkIsFact(cut) || isCutDoneStatus(cut.status),
                 frozen: frozenAt(ts), isCreate: !!isCreate
             };
         }
@@ -4597,7 +4597,7 @@
 
         var merged = mergeContinuationChains(self.cuts || []);
         var chainByLogical = merged.chainByLogical || {};
-        var openLogical = (merged.cuts || []).filter(function(c) { return String(c && c.status || '').trim() !== 'Завершён'; });
+        var openLogical = (merged.cuts || []).filter(function(c) { return !isCutDoneStatus(c && c.status); });
         function descOf(c) {
             var runLength = cutRunLength(c, self.supplies, self.positionLengthById);
             var runs = Number(c.plannedRuns) || 0;
@@ -10667,7 +10667,7 @@
                     return function() {
                         var cutFields = buildFields(cutReqIds, {
                             // #5295: новая запись не начата — «Завершён» закрытого родителя ей не наследуется.
-                            status: (parentCut && parentCut.status && String(parentCut.status).trim() !== 'Завершён')
+                            status: (parentCut && parentCut.status && !isCutDoneStatus(parentCut.status))
                                 ? parentCut.status : CUT_STATUSES[0],
                             slitter: (upd && upd.slitterId != null) ? upd.slitterId : (parentCut && parentCut.slitter && parentCut.slitter.id),   // #4085: голова переназначена слоем размещения → продолжение на тот же станок
                             // #4155: «Партия сырья» головы цепочки (не пустой parentCut.batchId,
@@ -11452,7 +11452,7 @@
         planInput.forEach(function(c){ if (c && c.id != null) inPlanIds[String(c.id)] = true; });
         var excludedIds = (cuts || []).filter(function(c){
             return c && c.id != null && !inPlanIds[String(c.id)]
-                && String(c.status || '').trim() !== 'Завершён';
+                && !isCutDoneStatus(c.status);
         }).map(function(c){ return String(c.id); });
         var blockedBySlitter = self.blockedRangesBySlitter(planBaseMidnightMs);   // #3764: окна «Отпуска» по станкам
         var occupiedByExcluded = excludedCutBlockedRanges(cuts, excludedIds, planBaseMidnightMs);
@@ -12446,7 +12446,7 @@
             if (onlySid && sid !== onlySid) return;   // #4642: режим «Станок» — соседей не трогаем
             var ordered = (self.cuts || []).filter(function(c){
                 if (!c || String(c.slitter && c.slitter.id) !== sid) return false;
-                if (String(c.status || '').trim() === 'Завершён') return false;
+                if (isCutDoneStatus(c.status)) return false;
                 var ts = Number(c.planDate);
                 if (!isFinite(ts) || ts <= 0) return false;
                 if (Math.floor((ts * 1000 - base) / 86400000) < 0) return false;   // прошлые дни не трогаем (#4294)

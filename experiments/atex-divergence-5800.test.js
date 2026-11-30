@@ -96,6 +96,12 @@ eq(PP.batchDateKey(String(mskSec(2026, 1, 7, 2))), 20260107, 'планировщ
     var cutStage = flow.rows[0].stages.filter(function(st) { return st.key === 'cut'; })[0];
     eq(cutStage && cutStage.state, 'done', 'дашборд: «' + s + '» — этап «Резка» пройден');
 });
+['Завершён', 'Завершена', 'Готова', 'завершен'].forEach(function(s) {
+    eq([PP.isCutVisible({ status: s }, '', ''), PP.cutIsFinishedWork({ status: s })], [false, true],
+        'планировщик: «' + s + '» — резка сделана (скрыта из очереди, заправка — от неё)');
+});
+eq([PP.isCutVisible({ status: 'В работе' }, '', ''), PP.cutIsFinishedWork({ status: 'В работе' })], [true, false],
+    'планировщик: «В работе» — резка открыта');
 eq(Wh.isCompletedCutting({ values: { status: 'Пропущена' } }), false, 'склад: пропущенная резка не оприходуется');
 eq(Sl.isDone('Пропущена'), true, 'пульт: «Пропущена» — вне активной очереди (#3646)');
 

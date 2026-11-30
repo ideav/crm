@@ -846,9 +846,15 @@
     // #3599: видимость по ДИАПАЗОНУ дат [dateFrom; dateTo] (раньше — один день). Пустые
     // оба → дата не фильтрует; задан один край → открытый интервал. Резка без «Дата план»
     // (ещё не запланирована) видна всегда. Сравнение по календарному дню (planDateDayKey).
+    // Резка сделана: статус из словаря AtexSchema.CUT_STATUS.done (без регистра, «ё» = «е») —
+    // тот же набор, что у склада, дашборда и пульта.
+    var CUT_DONE_NORM = S.CUT_STATUS.done.map(normCutStatus);
+    function normCutStatus(value) { return String(value == null ? '' : value).trim().toLowerCase().replace(/ё/g, 'е'); }
+    function isCutDoneStatus(status) { return CUT_DONE_NORM.indexOf(normCutStatus(status)) !== -1; }
+
     function isCutVisible(cut, dateFrom, dateTo) {
         if (!cut) return false;
-        if (String(cut.status || '').trim() === 'Завершён') return false;
+        if (isCutDoneStatus(cut.status)) return false;
         var pd = String(cut.planDate || '').trim();
         if (pd === '') return true;
         var fromStr = String(dateFrom == null ? '' : dateFrom).trim();
@@ -884,7 +890,7 @@
         var labels = labelsByCut || {};
         var hidden = (cuts || []).filter(function(c) {
             if (!c) return false;
-            if (String(c.status || '').trim() === 'Завершён') return false;
+            if (isCutDoneStatus(c.status)) return false;
             if (String(c.planDate || '').trim() === '') return false;
             if (isCutVisible(c, dateFrom, dateTo)) return false;
             return cutMatchesQuery(c, q, labels[String(c.id)]);
@@ -2633,7 +2639,7 @@
     // Правило живёт в ОДНОМ месте: разойдись эти два фильтра — упаковщик снова считал бы заправку
     // не от той работы, которую он же исключил из раскладки.
     function cutIsFinishedWork(cut) {
-        if (String((cut && cut.status) || '').trim() === 'Завершён') return true;
+        if (isCutDoneStatus(cut && cut.status)) return true;
         return planTsSeconds(cut && cut.endDate) != null;
     }
 
