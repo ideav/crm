@@ -1252,6 +1252,42 @@ class MainAppController {
         });
     }
 
+    // crm#5798: чекбокс «Доступно без сети» в настройках пункта меню. При открытии читает
+    // состояние (_d_offline_ws?check=1), при переключении POST-ит и красит себя из ответа;
+    // сбой сети или ответ без offline чекбокс не меняет.
+    wireOfflineToggle(modal, menuId) {
+        const box = modal.querySelector('#modal-offline');
+        if (!box) return;
+        const dbName = typeof db !== 'undefined' ? db : '';
+        const apply = (st) => {
+            if (st && typeof st.offline === 'boolean') { box.checked = st.offline; return true; }
+            return false;
+        };
+        // Гейт _d_* требует POST _xsrf: GET для _d_* всегда 403 (check() без тела падает),
+        // поэтому и чтение состояния идёт POST-ом с check=1.
+        const offlinePost = (extra, fail) => {
+            const params = new URLSearchParams();
+            params.append('_xsrf', window.xsrf || '');
+            for (const k in extra) params.append(k, extra[k]);
+            fetch('/' + dbName + '/_d_offline_ws/' + encodeURIComponent(menuId) + '?JSON', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: params.toString()
+            }).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+              .then(st => { if (!apply(st)) throw new Error('bad payload'); })
+              .catch(fail || function () {});
+        };
+        offlinePost({ check: '1' });
+        box.addEventListener('change', () => {
+            const prev = box.checked;
+            offlinePost({}, () => {
+                box.checked = prev;
+                if (console && console.error) console.error('offline toggle failed');
+            });
+        });
+    }
+
     showItemModal(config) {
         // Remove existing modal if any
         const existingModal = document.querySelector('.menu-modal-overlay');
@@ -1295,6 +1331,12 @@ class MainAppController {
                     </div>
                 </div>
             </div>
+            ${config.mode === 'edit' ? `
+            <div class="menu-modal-field menu-modal-offline">
+                <label title="Пункт меню и его таблицы доступны в мобильном приложении без сети">
+                    <input type="checkbox" id="modal-offline"> Доступно без сети (offline)
+                </label>
+            </div>` : ''}
             <div class="menu-modal-actions">
                 ${config.mode === 'edit' ? '<button type="button" class="menu-modal-btn delete">Удалить</button>' : ''}
                 <button type="button" class="menu-modal-btn save">Сохранить</button>
@@ -1304,6 +1346,10 @@ class MainAppController {
 
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
+
+        // crm#5798: флаг «доступно без сети» на пункте меню — маркер offline=1 в параметрах
+        // пункта (t158), команда _d_offline_ws; размечает владелец базы (гейт _d_*).
+        if (config.mode === 'edit') this.wireOfflineToggle(modal, config.menuId);
 
         // Populate PrimeVue icons
         const iconsGrid = modal.querySelector('#primevue-icons-grid');
