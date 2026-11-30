@@ -1328,12 +1328,7 @@
         var order = [];
         var supplies = [];
         function str(v) { return v == null ? '' : String(v); }
-        function rowValue(row, names) {
-            for (var i = 0; i < names.length; i++) {
-                if (row && row[names[i]] != null && row[names[i]] !== '') return row[names[i]];
-            }
-            return '';
-        }
+        var rowValue = S.rowValue;   // первая непустая колонка из списка
         function rowNum(row, names) {
             return stripNum(rowValue(row, names));
         }

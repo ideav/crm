@@ -17,6 +17,9 @@
 // принимает шаблон за новый (issue #5541). Самопроверка ниже гоняет сторож на временном
 // репозитории с шаблоном во вложенной папке.
 //
+// Файлы баз `download/<база>/(js|css)/…` — под тем же сторожем: шаблоны `templates/<база>/`
+// подключают их как `/download/{_global_.z}/js/…` (issue #5800).
+//
 // Run with: node experiments/asset-version-bump.test.js
 
 var cp = require('child_process');
@@ -51,8 +54,10 @@ function assetVersions(templateText, assetPath) {
 }
 
 // Шаблоны, подключающие файл: пути от корня репозитория, разделитель `/` на любой ОС.
-function templatesUsing(root, assetPath) {
+function templatesUsing(root, assetPath, subdir) {
     var found = [];
+    var top = path.join(root, 'templates', subdir || '');
+    if (!fs.existsSync(top)) return found;
     (function walk(dir) {
         fs.readdirSync(dir, { withFileTypes: true }).forEach(function (e) {
             var p = path.join(dir, e.name);
@@ -61,7 +66,7 @@ function templatesUsing(root, assetPath) {
             var text = fs.readFileSync(p, 'utf8');
             if (assetVersions(text, assetPath).length) found.push(path.relative(root, p).split(path.sep).join('/'));
         });
-    })(path.join(root, 'templates'));
+    })(top);
     return found;
 }
 
@@ -82,11 +87,15 @@ function runGuard(root, base) {
     // в кэше, версионировать нечего (#5621 — в репо легли вендорные библиотеки без версии).
     var changed = base ? gitQuiet(root, ['diff', '--diff-filter=M', '--name-only', base + '...HEAD']) : null;
     if (changed === null) return null;
-    var assets = changed.split('\n').filter(function (f) { return /^(js|css)\/.+\.(js|css)$/.test(f); });
+    var assets = changed.split('\n').filter(function (f) {
+        return /^(js|css)\/.+\.(js|css)$/.test(f) || /^download\/[^\/]+\/(js|css)\/.+\.(js|css)$/.test(f);
+    });
     var problems = [];
     assets.forEach(function (asset) {
-        var ref = '/' + asset;
-        var users = templatesUsing(root, ref);
+        // download/<база>/js/x.js подключают шаблоны templates/<база>/ как /download/{_global_.z}/js/x.js
+        var db = /^download\/([^\/]+)\/(.+)$/.exec(asset);
+        var ref = db ? '/download/{_global_.z}/' + db[2] : '/' + asset;
+        var users = templatesUsing(root, ref, db ? db[1] : '');
         if (!users.length) return;                       // файл не подключён из шаблонов — нечего версионировать
         users.forEach(function (tpl) {
             var nowText = fs.readFileSync(path.join(root, tpl), 'utf8');
@@ -138,6 +147,22 @@ function runGuard(root, base) {
         commit('version bumped');
         r = runGuard(tmp, 'guard-base');
         assert(r !== null && r.problems.length === 0, 'самопроверка: версия поднята → сторож молчит',
+            r === null ? 'сторож пропущен' : r.problems.join('; '));
+
+        put('templates/mydb/ws.html', '<script src="/download/{_global_.z}/js/ws.js?{_global_.version}.1"></script>\n');
+        put('download/mydb/js/ws.js', 'var w = 1;\n');
+        commit('db asset');
+        g(['branch', '-f', 'guard-base']);
+        put('download/mydb/js/ws.js', 'var w = 2;\n');
+        commit('db asset changed');
+        r = runGuard(tmp, 'guard-base');
+        assert(r !== null && r.problems.length === 1 && r.problems[0].indexOf('templates/mydb/ws.html') !== -1,
+            'самопроверка: download/<база>/js изменён, версия в templates/<база>/ не поднята → сторож краснеет (#5800)',
+            r === null ? 'сторож пропущен' : 'замечаний: ' + r.problems.length + ' ' + r.problems.join('; '));
+        put('templates/mydb/ws.html', '<script src="/download/{_global_.z}/js/ws.js?{_global_.version}.2"></script>\n');
+        commit('db asset bumped');
+        r = runGuard(tmp, 'guard-base');
+        assert(r !== null && r.problems.length === 0, 'самопроверка: версия файла базы поднята → сторож молчит',
             r === null ? 'сторож пропущен' : r.problems.join('; '));
 
         put('templates/my/vendor.html', '<script src="/js/vendor1.0.min.js"></script>\n');
