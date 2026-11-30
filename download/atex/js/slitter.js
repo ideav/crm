@@ -3462,7 +3462,7 @@
             var passes = Math.max(0, core.batchPasses(batch, cut)); // #5075: при перерасходе 0, не минус
             var cells = [
                 'Партия: ' + core.formatBatchLabel(batch.label), // #5075: по Москве
-                'Приход: ' + (batch.date || '—'),
+                'Приход: ' + (core.formatBatchLabel(batch.date) || '—'), // #5839: штамп — по Москве
                 'Остаток, м: ' + core.round3(batch.remainderM || 0),
                 'Штрих-код: ' + (batch.barcode || '—'),
                 'Проходов: ' + passes
