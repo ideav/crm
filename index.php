@@ -7510,7 +7510,7 @@ function Menu_offline_marked($val)
 {
 	return preg_match('/(^|[;\s])offline=1($|[;\s])/', (string)$val) === 1;
 }
-function Snapshot_build($db, $grants)
+function Snapshot_build($db, $grants, $light = FALSE)
 {
 	global $z;
 	if(!defined("SNAPSHOT_ROW_LIMIT")) define("SNAPSHOT_ROW_LIMIT", 5000);	# v1: потолок строк на таблицу, count при этом полный
@@ -7630,7 +7630,8 @@ function Snapshot_build($db, $grants)
 			if(count($parents))
 				$parentsDeniedOf[$tid] = Snapshot_parents_denied($parents);	# подчинённая запись наследует маски родителя
 		}
-		$count = 0; $list = array(); $ord = array();
+			$count = 0; $list = array(); $ord = array();
+		$verOf[$tid] = array(0, 0, 0);	# ключ ver есть у каждой таблицы с READ, пустая — нули (#5798)
 		$nCut = isset($offlineN[$tid]) ? (int)$offlineN[$tid] : 0;
 		if($nCut > 0){
 			# «последние N по дате»: count — полным прогулом без хранения, список — DESC LIMIT N
@@ -7640,7 +7641,9 @@ function Snapshot_build($db, $grants)
 				if(isset($deniedOf[$tid][(int)$row["id"]]) || isset($parentsDeniedOf[$tid][(int)$row["up"]]))
 					continue;	# запись вне масок роли не читается и по id (#1008, #5462)
 				$count++;
+				$verOf[$tid] = array((int)$row["id"], $count, (isset($verOf[$tid][2]) ? $verOf[$tid][2] : 0) + crc32((string)$row["val"]));
 			}
+			if(!$light){	# ?ver=1: список не нужен — только count-прогон (ревью #5830 п.2)
 			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id DESC LIMIT $nCut"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
@@ -7649,6 +7652,7 @@ function Snapshot_build($db, $grants)
 				$list[(int)$row["id"]] = array((int)$row["up"], (int)$row["val_ord"], (string)$row["val"]);
 			}
 			$list = array_reverse($list, TRUE);	# выдача в порядке id ASC
+			}	# !$light
 		}else{
 			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 				, "Snapshot: rows of $tid");
@@ -7656,6 +7660,7 @@ function Snapshot_build($db, $grants)
 				if(isset($deniedOf[$tid][(int)$row["id"]]) || isset($parentsDeniedOf[$tid][(int)$row["up"]]))
 					continue;	# запись вне масок роли не читается и по id (#1008, #5462)
 				$count++;
+				$verOf[$tid] = array((int)$row["id"], $count, (isset($verOf[$tid][2]) ? $verOf[$tid][2] : 0) + crc32((string)$row["val"]));
 				$list[(int)$row["id"]] = array((int)$row["up"], (int)$row["val_ord"], (string)$row["val"]);
 				$ord[] = (int)$row["id"];
 				if($count > SNAPSHOT_ROW_LIMIT)
@@ -7665,7 +7670,18 @@ function Snapshot_build($db, $grants)
 		$countOf[$tid] = $count;
 		$listOf[$tid] = $list;
 	}
+	# ver колонок: агрегат по ВСЕМ дочерним строкам записей таблицы (значения колонок и ссылки;
+	# в реальном EAV строка ссылочного значения — up=запись, t=id записи-цели, поэтому агрегат
+	# по терминам был бы неверен). CRC32 MySQL == crc32 PHP; ловит правки значений, включая той
+	# же длины. По всем записям, без масок — перекачка чаще, чем нужно, но не реже (#5798).
+	foreach($verOf as $tid => $v){
+		$data_set = Exec_sql("SELECT COUNT(1) cn, COALESCE(SUM(LENGTH(vals.val)),0) sl, COALESCE(SUM(CRC32(vals.val)),0) sc FROM $z vals WHERE vals.up IN(SELECT id FROM $z WHERE t=$tid AND t!=up AND up!=0)"
+			, "Snapshot: colver of $tid");
+		if($row = mysqli_fetch_array($data_set))
+			$verOf[$tid] = array($v[0], $v[1], $v[2], (int)$row["cn"], (int)$row["sl"] + (int)$row["sc"]);
+	}
 	$refsOut = array();
+	if(!$light){	# ?ver=1: без значений, донесения и сборки — только прогулки, агрегаты и меню (ревью #5830 п.2)
 	foreach($refOwners as $tid => $owners)
 	    $refsOut[$tid] = array_keys($owners);
 
@@ -7713,6 +7729,7 @@ function Snapshot_build($db, $grants)
 	}
 	foreach($rowsOf as $tid => $list)
 		$rows[$tid] = array("count" => $countOf[$tid], "rows" => $list);
+	}	# !$light
 
 	# 3) menu: пункты меню роли — таблица 151, подчинены роли через up; суперпользователю —
 	# меню роли admin, явно выбранная роль (FR_RoleID) не перекрывается. Пункты отдаются все:
@@ -7749,8 +7766,11 @@ function Snapshot_build($db, $grants)
 		}
 	}
 
+	if($light)	# ?ver=1 — инвалидационная метка без данных: db/generated/ver/menu
+		return array("db" => (string)$db, "generated" => date("c"), "ver" => $verOf, "menu" => $menu);
+
 	return array("db" => (string)$db, "generated" => date("c")
-		, "meta" => $meta, "rows" => $rows, "refs" => $refsOut, "menu" => $menu);
+		, "meta" => $meta, "rows" => $rows, "refs" => $refsOut, "ver" => $verOf, "menu" => $menu);
 }
 # Значения колонок записей снапшота (#5798): r[0] — главное значение, r[k] — значение колонки
 # meta.reqs[k-1] сырым текстом. Обычное значение — строка up=запись, t=колонка; ссылка — строка
@@ -18642,7 +18662,7 @@ if(Validate_Token())
 		# цели ссылок и пункты меню роли. Таблица без READ или BARRED в данные не попадает молча
 		# (прецедент — docs/kb/roles.md:236, #5786), ответ не роняется.
 		case "snapshot":
-			api_dump(json_encode(Snapshot_build($z, $GLOBALS["GRANTS"]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "snapshot.json");
+			api_dump(json_encode(Snapshot_build($z, $GLOBALS["GRANTS"], ($_REQUEST["ver"] ?? "") === "1"), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "snapshot.json");
 			break;
 
     	case "exit":

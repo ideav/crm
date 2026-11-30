@@ -143,6 +143,18 @@ function Exec_sql($sql, $msg){
             $out[] = array("id" => $row["id"], "t" => $row["t"], "val" => $row["val"], "up" => $row["up"], "val_ord" => $row["ord"]);
         return new FakeResult($out);
     }
+    if(strpos($msg, "Snapshot: colver of ") === 0){
+        preg_match('/SELECT id FROM \w+ WHERE t=(\d+) AND t!=up AND up!=0\)/', $sql, $s);
+        $tid = (int)$s[1];
+        $recs = array();
+        foreach(db_rows(function($id, $r) use ($tid){ return $r[1] == $tid && $r[1] != $r[0] && $r[0] != 0; }) as $rec)
+            $recs[] = (string)$rec["id"];
+        $cn = 0; $sl = 0; $sc = 0;
+        foreach(db_rows(function($id, $r) use ($recs){ return in_array($r[0], $recs); }) as $row){
+            $cn++; $sl += strlen((string)$row["val"]); $sc += crc32((string)$row["val"]);
+        }
+        return new FakeResult(array(array("cn" => (string)$cn, "sl" => (string)$sl, "sc" => (string)$sc)));
+    }
     if($msg === "Snapshot: values"){   # значения записей: up IN(...) ORDER BY up, ord, id
         preg_match('/up IN\(([^)]+)\)/', $sql, $m);
         $ids = array_map('intval', explode(",", $m[1]));
@@ -324,6 +336,37 @@ $r = run_snapshot("ivan", array(1001 => "READ", 1004 => "READ", 5011 => "BARRED"
 expect($r["meta"]["1001"]["reqs"][0]["id"] === 5012, "BARRED-колонка скрыта из meta");
 expect($r["rows"]["1001"]["rows"][0]["r"] === array("З-2026-0101", "1200", "9500", ""), "BARRED-колонка: значения в r без дырок (слот массивовой колонки — пустой)");
 expect(!isset($r["rows"]["1003"]), "BARRED-ссылка: цель без производного READ не читается");
+
+# 8. Инвалидация: ver — [max_id, count, crc32 главных, N дочерних строк записей, длина+CRC32
+# дочерних]; ?ver=1 — лёгкий ответ без значений/донесения/сборки; ver меняется при добавлении
+# и при правке значения (в том числе той же длины)
+$GLOBALS["MASK_DENIED"] = array();
+$r = run_snapshot("ivan", array(1001 => "READ", 1004 => "READ"));
+$mainCrc = crc32("З-2026-0101") + crc32("З-2026-0102") + crc32("строка заявки");
+$colVals = array("строка заявки", "5011", "5011", "1200", "5013", "5011", "1300");
+$colSig = 0;
+foreach($colVals as $cv) $colSig += strlen((string)$cv) + crc32((string)$cv);
+expect($r["ver"]["1001"] === array(7100, 3, $mainCrc, 7, $colSig), "ver: [max_id, count, crc главных, N дочерних строк, сигнатура дочерних]");
+expect($r["ver"]["1004"] === array(9501, 2, crc32("секрет") + crc32("гриф-запись"), 0, 0), "ver на offline_n-пути (выдача DESC) — не перезаписан частичной прогулкой");
+expect(!isset($r["ver"]["1002"]), "не-offline таблица без ver");
+$_REQUEST["ver"] = "1";
+$light = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TRUE);
+$_REQUEST = array();
+expect(!isset($light["meta"]) && !isset($light["rows"]) && !isset($light["refs"]), "лёгкий режим: meta/rows/refs нет");
+expect(isset($light["ver"]["1001"]) && $light["ver"]["1001"] === $r["ver"]["1001"], "лёгкий режим: ver совпадает с полным");
+expect(count($light["menu"]) === 2, "лёгкий режим: меню отдаётся");
+$GLOBALS["DB"][7003] = array(1, 1001, 0, "З-2026-0103");
+$light2 = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TRUE);
+expect($light2["ver"]["1001"][1] === 4 && $light2["ver"]["1001"][2] === $mainCrc + crc32("З-2026-0103"), "ver ловит добавление записи");
+unset($GLOBALS["DB"][7003]);
+$GLOBALS["DB"][7202][3] = "9600";
+$light3 = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TRUE);
+expect($light3["ver"]["1001"][4] !== $light["ver"]["1001"][4], "ver ловит правку значения колонки");
+$GLOBALS["DB"][7202][3] = "1200";
+$GLOBALS["DB"][7001][3] = "З-2026-0199";
+$light4 = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TRUE);
+expect($light4["ver"]["1001"][2] !== $light["ver"]["1001"][2], "ver ловит правку главного значения той же длины");
+$GLOBALS["DB"][7001][3] = "З-2026-0101";
 
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);

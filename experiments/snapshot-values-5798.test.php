@@ -184,6 +184,17 @@ function Exec_sql($sql, $msg){
     }
     if($msg === "Snapshot: menu values")
         return new FakeResult(array());
+    if(strpos($msg, "Snapshot: colver of ") === 0){
+        $tid = num('/SELECT id FROM \w+ WHERE t=(\d+) AND t!=up AND up!=0\)/', $sql);
+        $recs = array();
+        foreach(db_rows(function($id, $r) use ($tid){ return $r[1] == $tid && $r[1] != $r[0] && $r[0] != 0; }) as $rec)
+            $recs[] = (string)$rec["id"];
+        $cn = 0; $sl = 0; $sc = 0;
+        foreach(db_rows(function($id, $r) use ($recs){ return in_array($r[0], $recs); }) as $row){
+            $cn++; $sl += strlen((string)$row["val"]); $sc += crc32((string)$row["val"]);
+        }
+        return new FakeResult(array(array("cn" => (string)$cn, "sl" => (string)$sl, "sc" => (string)$sc)));
+    }
     throw new \Exception("неожиданный запрос: $msg");
 }
 
