@@ -7543,7 +7543,7 @@ function Snapshot_build($db, $grants, $light = FALSE)
 	        $reqsUsed[$row["ref_id"]] = $row["id"];
 	    elseif((int)$row["t"] > 17)
 	        $refsBy[$row["t"]] = $row["id"];
-	$meta = $rows = $menu = array();
+	$meta = $rows = $menu = $verOf = array();	# $verOf (#5835): иначе при пустом снапшоте ver — null
 	$refOwners = array();	# цель ссылки => offline-таблицы, которые на неё ссылаются
 	$offlineIds = array();
 	$offlineN = array();	# offline_n таблицы: «последние N записей» в снапшоте, 0 = все (#5798)
@@ -7767,10 +7767,10 @@ function Snapshot_build($db, $grants, $light = FALSE)
 	}
 
 	if($light)	# ?ver=1 — инвалидационная метка без данных: db/generated/ver/menu
-		return array("db" => (string)$db, "generated" => date("c"), "ver" => $verOf, "menu" => $menu);
+		return array("db" => (string)$db, "generated" => date("c"), "ver" => $verOf ?: new \stdClass(), "menu" => $menu);
 
 	return array("db" => (string)$db, "generated" => date("c")
-		, "meta" => $meta, "rows" => $rows, "refs" => $refsOut, "ver" => $verOf, "menu" => $menu);
+		, "meta" => $meta ?: new \stdClass(), "rows" => $rows ?: new \stdClass(), "refs" => $refsOut ?: new \stdClass(), "ver" => $verOf ?: new \stdClass(), "menu" => $menu);
 }
 # Значения колонок записей снапшота (#5798): r[0] — главное значение, r[k] — значение колонки
 # meta.reqs[k-1] сырым текстом. Обычное значение — строка up=запись, t=колонка; ссылка — строка

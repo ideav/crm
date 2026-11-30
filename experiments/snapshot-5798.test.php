@@ -368,5 +368,18 @@ $light4 = Snapshot_build("db5798snap", array(1001 => "READ", 1004 => "READ"), TR
 expect($light4["ver"]["1001"][2] !== $light["ver"]["1001"][2], "ver ловит правку главного значения той же длины");
 $GLOBALS["DB"][7001][3] = "З-2026-0101";
 
+# 9. Пустой снапшот (#5835): в базе без offline-таблиц $verOf не определяется вовсе (первое
+# присваивание — внутри цикла по таблицам с READ), на проводе ver выходил null; meta/rows/refs
+# из PHP array() кодируются как JSON-массивы. Контракт (#5798): словари с ключом-таблицей —
+# объекты, у пустого снапшота "meta":{},"rows":{},"refs":{},"ver":{} — и в полном, и в лёгком.
+$savedAttrs = array(5001 => $GLOBALS["DB"][5001][3], 5004 => $GLOBALS["DB"][5004][3]);
+$GLOBALS["DB"][5001][3] = ""; $GLOBALS["DB"][5004][3] = "";	# снять флаги offline у обеих таблиц
+$emptyJson = json_encode(Snapshot_build("db5798snap", array(1001 => "READ")));
+expect(strpos($emptyJson, '"ver":{}') !== FALSE, "пустой снапшот: ver — {} на проводе, не null/[] (#5835)");
+expect(strpos($emptyJson, '"meta":{}') !== FALSE && strpos($emptyJson, '"rows":{}') !== FALSE && strpos($emptyJson, '"refs":{}') !== FALSE, "пустой снапшот: meta/rows/refs — {} на проводе (#5835)");
+$emptyLightJson = json_encode(Snapshot_build("db5798snap", array(1001 => "READ"), TRUE));
+expect(strpos($emptyLightJson, '"ver":{}') !== FALSE, "пустой лёгкий: ver — {} на проводе (#5835)");
+$GLOBALS["DB"][5001][3] = $savedAttrs[5001]; $GLOBALS["DB"][5004][3] = $savedAttrs[5004];
+
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);
