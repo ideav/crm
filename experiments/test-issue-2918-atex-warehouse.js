@@ -68,6 +68,7 @@ sandbox.window.document = sandbox.document;
 
 // Общий модуль atex (#5800) — в ту же песочницу и раньше рабочего места, как в шаблоне.
 vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-common.js'), 'utf8'), sandbox);
+vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'download', 'atex', 'js', 'atex-schema.js'), 'utf8'), sandbox);
 vm.runInNewContext(source, sandbox, { filename: scriptPath });
 
 const helpers = sandbox.window.AtexWarehouseTesting;

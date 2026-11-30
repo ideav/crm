@@ -1013,7 +1013,8 @@ assertEqual(planning.batchDateKey('') === Infinity, true, 'batchDateKey: пус�
 assertEqual(planning.batchDateKey('мусор') === Infinity, true, 'batchDateKey: мусор → Infinity');
 assertEqual(planning.batchDateKey('2026-01-05') < planning.batchDateKey('2026-02-01'), true, 'batchDateKey: старше = меньше (FIFO)');
 // #3242: первая колонка «Партии сырья» (DATETIME) приходит unix-штампом (секунды) — ключ FIFO.
-assertEqual(planning.batchDateKey('1772312400'), 1772312400, 'batchDateKey #3242: unix-штамп секунд → число');
+// #5800: штамп сводится к московскому дню ГГГГММДД — тот же масштаб, что у дат-строк.
+assertEqual(planning.batchDateKey('1772312400'), 20260301, 'batchDateKey #3242: unix-штамп секунд → день ГГГГММДД (#5800)');
 assertEqual(planning.batchDateKey('1772312400') < planning.batchDateKey('1780088400'), true, 'batchDateKey #3242: ранний приход меньше (FIFO)');
 
 // #3217: cut_no может приходить unix-штампом; в карточке очереди показываем

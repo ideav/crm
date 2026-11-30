@@ -590,24 +590,9 @@
         });
     }
 
-    function truthyFlag(value) {
-        // #5475: BOOLEAN с #5442 — "1" да, "-1" нет (хранится явно), пусто — не задано.
-        if (value === true) return true;
-        if (value === false || value == null) return false;
-        if (typeof value === 'number') return isFinite(value) && value > 0;
-        var s = String(value).trim().toLowerCase();
-        if (s === '') return false;
-        if (s === '0' || s === '-1' || s === 'false' || s === 'нет' || s === 'no' || s === 'off') return false;
-        return true;
-    }
+    var truthyFlag = C.truthyFlag;   // #5475: BOOLEAN с #5442 — «1» да, «-1» нет, пусто — не задано
 
-    function batchIsActive(batch) {
-        if (!batch || batch.active === undefined || batch.active === null || String(batch.active).trim() === '') return true;
-        if (batch.active === true) return true;
-        if (batch.active === false) return false;
-        var s = String(batch.active).trim().toLowerCase();
-        return !(s === '0' || s === '-1' || s === 'false' || s === 'нет' || s === 'no' || s === 'off' || s === 'неактивно');   // #5475
-    }
+    function batchIsActive(batch) { return C.flagOrTrue(batch && batch.active); }   // пусто — активна (#5475)
 
     function activeReqId(meta) {
         return reqIdByName(meta, 'В работе') ||   // #3242: «Активно» переименовано в «В работе»

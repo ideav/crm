@@ -108,14 +108,12 @@
         runLength: 'Метраж, м',
         startedAt: 'Начато',
         inWork: 'В работе',      // #3557: булев реквизит (1162) — резка открыта/занимает станок
-        finishedAt: 'Закончено',  // #3557: DATETIME (16411) — момент завершения
+        finishedAt: S.CUT_REQ_NAMES.finished[0],  // #3557: DATETIME (16411) — момент завершения
         notes: 'Примечания',
         winding: 'Тип намотки',  // #3566 #2: направление намотки (28144)
         leader: 'Лидер'          // #3566 #2: лидер (82519, ссылка) — реквизит задания
     };
     var CUT_PLANNED_RUNS_NAMES = S.CUT_REQ_NAMES.plannedRuns;
-    // #4564: колонка отчёта slitter_cuts, отдающая «Кол-во резок факт» (та же в cut_planning).
-    var CUT_ACTUAL_RUNS_COLUMN = S.CUT_PLANNING_COLUMNS.actualRuns[0];
     var CUT_RUN_LENGTH_NAMES = S.CUT_REQ_NAMES.runLength;
     var CUT_STARTED_NAMES = S.CUT_REQ_NAMES.started;
     // #3504: реквизит «Событие смены» переименован вслед за таблицей.
@@ -136,7 +134,7 @@
     // Статусы резки. Базовая цепочка для очереди (Ожидает → В работе → Завершена);
     // фактический статус резки выводится из последнего события смены (#3557).
     var STATUSES = ['Ожидает', 'В работе', 'Завершена'];
-    var DONE_STATUSES = ['Завершена', 'Завершён', 'Готова', 'Пропущена']; // #3646: «Пропущена» — терминальный (вышло из активной очереди, можно «Возобновить»)
+    var DONE_STATUSES = S.CUT_STATUS.done.concat(S.CUT_STATUS.skipped); // #3646: «Пропущена» — терминальный (вышло из активной очереди, можно «Возобновить»)
     var WAIT_STATUSES = ['Ожидает', 'Запланирована', 'В очереди'];
     // #3557: типы событий, управляющие статусом резки (справочник «Тип события», 1193).
     var EV = {
@@ -590,20 +588,9 @@
         return s === 'пауза' || s === 'на паузе';
     }
 
-    function truthyFlag(value) {
-        // #5475: BOOLEAN с #5442 — "1" да, "-1" нет (хранится явно), пусто — не задано.
-        if (value === true) return true;
-        if (value === false || value == null) return false;
-        if (typeof value === 'number') return isFinite(value) && value > 0;
-        var s = String(value).trim().toLowerCase();
-        if (!s) return false;
-        return !(s === '0' || s === '-1' || s === 'false' || s === 'нет' || s === 'no' || s === 'off' || s === 'неактивно');
-    }
+    var truthyFlag = C.truthyFlag;   // #5475: BOOLEAN с #5442 — «1» да, «-1» нет, пусто — не задано
 
-    function isActiveBatch(batch) {
-        if (!batch || batch.active === undefined || batch.active === null || String(batch.active).trim() === '') return true;
-        return truthyFlag(batch.active);
-    }
+    function isActiveBatch(batch) { return C.flagOrTrue(batch && batch.active); }   // пусто — активна
 
     // #5075: время пульта — СЕРВЕРНОЕ, московское (решение владельца: «пофиг на часы планшета,
     // пиши серверное время»). Пояс сервера — Москва, UTC+3 круглый год, поэтому дата/время
@@ -660,29 +647,8 @@
         return y + '-' + pad2(mo) + '-' + pad2(d);
     }
 
-    // Календарный ключ YYYYMMDD: ISO, ДД.ММ.ГГГГ/ДД/ММ/ГГГГ, unix seconds/ms.
-    function dateKey(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!s) return Infinity;
-        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3]);
-        var dmy = s.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/);
-        if (dmy) return Number(dmy[3]) * 10000 + Number(dmy[2]) * 100 + Number(dmy[1]);
-        if (/^\d{9,13}$/.test(s)) {
-            var num = Number(s);
-            var ms = num >= 1e12 ? num : num * 1000;
-            if (isFinite(ms)) {
-                var kp = mskParts(ms);   // #5075: день — московский
-                if (kp.y >= 2001 && kp.y <= 2100) return kp.y * 10000 + kp.mo * 100 + kp.d;
-            }
-        }
-        var parsed = Date.parse(s);
-        if (!isNaN(parsed)) {
-            var dp = mskParts(parsed);
-            return dp.y * 10000 + dp.mo * 100 + dp.d;
-        }
-        return Infinity;
-    }
+    // Календарный ключ дня ГГГГММДД (день — московский, #5075): общий с планировщиком и складом.
+    var dateKey = C.dateKey;
 
     function cutSlitterId(cut) {
         if (!cut) return '';
@@ -1113,18 +1079,9 @@
 
     // #3460: «номер» резки на самом деле — плановое время старта в unix-секундах
     // (главное значение записи, см. #3242/#3352), а в UI выводился сырым числом.
-    // Распознаём штамп так же, как production-planning.js/ref-search.js: только
-    // цифры, n ≥ 1e9, год 2001–2100. Короткие id и обычный текст не трогаем.
-    function isTimestampSeconds(value) {
-        var s = String(value == null ? '' : value).trim();
-        if (!/^\d+$/.test(s)) return false;
-        var n = Number(s);
-        if (!isFinite(n) || n < 1000000000) return false;
-        var d = new Date(n * 1000);
-        if (isNaN(d.getTime())) return false;
-        var year = d.getFullYear();
-        return year >= 2001 && year <= 2100;
-    }
+    // Штамп — AtexCommon.isUnixSeconds: только цифры, n ≥ 1e9, год 2001–2100 по Москве.
+    // Короткие id и обычный текст не трогаем.
+    var isTimestampSeconds = C.isUnixSeconds;
 
     // Штамп → «ЧЧ:ММ» (требование #3460). Не-штамп возвращается как есть.
     function formatClock(value) {
@@ -1391,8 +1348,8 @@
                 batchId: firstField(row, ['cut_batch_id']) || null,
                 batch: firstField(row, ['cut_batch']),
                 planDate: planDate,
-                plannedRuns: firstField(row, ['cut_planned_runs']),
-                actualRuns: firstField(row, [CUT_ACTUAL_RUNS_COLUMN]),   // #4564: сделано проходов
+                plannedRuns: firstField(row, S.CUT_PLANNING_COLUMNS.plannedRuns),
+                actualRuns: firstField(row, S.CUT_PLANNING_COLUMNS.actualRuns),   // #4564: сделано проходов
                 runLength: firstField(row, ['cut_run_length']),
                 startedAt: firstField(row, ['cut_started']),
                 winding: firstField(row, ['cut_winding']),
@@ -2304,7 +2261,7 @@
             var runLengthIdx = colIndexAny(meta, CUT_RUN_LENGTH_NAMES);
             var startedIdx = colIndexAny(meta, CUT_STARTED_NAMES);
             var inWorkIdx = colIndex(meta, CUT_REQ.inWork);      // #3557
-            var finishedIdx = colIndex(meta, CUT_REQ.finishedAt); // #3557
+            var finishedIdx = colIndexAny(meta, S.CUT_REQ_NAMES.finished); // #3557
             var windingIdx = colIndex(meta, CUT_REQ.winding);    // #3646: «Тип намотки» в карточке списка
             self.cuts = (rows || []).map(function(r) {
                 var row = r.r || [];
@@ -3892,7 +3849,7 @@
         var meta = this.meta.cut;
         var startedRid = reqIdByAnyName(meta, CUT_STARTED_NAMES);
         var inWorkRid = reqIdByName(meta, CUT_REQ.inWork);
-        var finishedRid = reqIdByAnyName(meta, ['Закончено', 'Дата завершения', 'Завершено', 'finished_at']);
+        var finishedRid = reqIdByAnyName(meta, S.CUT_REQ_NAMES.finished);
         var when = this.eventDateTime();
         var fields = {};
         if (opts.setStarted && startedRid && !cut.startedAt) { cut.startedAt = when; fields['t' + startedRid] = when; }
@@ -3991,7 +3948,7 @@
         var retire = false;
         if (retire) {
             // #4366: «В работе» партии — булев реквизит (1074/16427), снимаем нулём.
-            var batchActiveReq = reqIdByAnyName(batchMeta, ['В работе', 'Активно', 'Активная', 'Действует']);
+            var batchActiveReq = reqIdByAnyName(batchMeta, S.BATCH_REQ_NAMES.active);
             if (batchActiveReq) bf['t' + batchActiveReq] = '0';
         }
         if (!Object.keys(bf).length) return Promise.resolve(null);
@@ -4044,7 +4001,7 @@
         var meterageRid = reqIdByName(meta, CUT_REQ.meterage);
         var rashodRid = reqIdByName(meta, CUT_REQ.rashod);
         var counterEndRid = reqIdByName(meta, CUT_REQ.counterEnd);
-        var finishedRid = reqIdByAnyName(meta, ['Закончено', 'Дата завершения', 'Завершено', 'finished_at']);
+        var finishedRid = reqIdByAnyName(meta, S.CUT_REQ_NAMES.finished);
         var inWorkRid = reqIdByName(meta, CUT_REQ.inWork);
 
         var fields = {};

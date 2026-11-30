@@ -274,7 +274,7 @@
                 stage('provision', 'Обеспечение', provision && provision.status,
                     ['Выполнено'], provision && provision.footage ? provision.footage + ' м' : ''),
                 stage('cut', 'Резка', cut && cut.status,
-                    ['Завершён', 'Завершен', 'Готово', 'Готова'],
+                    S.CUT_STATUS.done,
                     cut ? [cut.number ? '№ ' + cut.number : '', cut.slitter || '', cut.footage ? cut.footage + ' м' : ''].filter(Boolean).join(' · ') : ''),
                 stage('gp', 'ГП / отгрузка', gp && gp.status,
                     ['Отгружен', 'Отгружено'],

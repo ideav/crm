@@ -325,9 +325,19 @@
         return null;
     }
 
+    // Статус нового заказа ищется по ИМЕНИ «Новый» среди вариантов справочника: числовые id у
+    // каждой сборки базы свои. Нет такого имени — id боевой базы ateh (DEFAULT_ORDER_STATUS_ID).
+    function defaultOrderStatusId(options) {
+        var wanted = DEFAULT_ORDER_STATUS_LABEL.toLowerCase();
+        for (var i = 0; i < (options || []).length; i++) {
+            if (trimValue(options[i].text).toLowerCase() === wanted) return String(options[i].id);
+        }
+        return DEFAULT_ORDER_STATUS_ID;
+    }
+
     function ensureDefaultOrderStatusOption(options) {
         var list = (options || []).slice();
-        if (!findRefOption(list, DEFAULT_ORDER_STATUS_ID)) {
+        if (!findRefOption(list, defaultOrderStatusId(list))) {
             list.unshift({ id: DEFAULT_ORDER_STATUS_ID, text: DEFAULT_ORDER_STATUS_LABEL });
         }
         return list;
@@ -934,7 +944,7 @@
         panel.innerHTML =
             '<div class="atex-orders-fields">' +
             '<label>Клиент' + refSelectHtml('atex-order-client', clientOptions, '', 'Выберите клиента', clientCol && clientCol.reqId) + '</label>' +
-            '<label>Статус' + refSelectHtml('atex-order-status', statusOptions, DEFAULT_ORDER_STATUS_ID, 'Выберите статус', statusCol && statusCol.reqId) + '</label>' +
+            '<label>Статус' + refSelectHtml('atex-order-status', statusOptions, defaultOrderStatusId(statusOptions), 'Выберите статус', statusCol && statusCol.reqId) + '</label>' +
             '<label>Срок изготовления<input type="date" class="atex-orders-input" id="atex-order-due-date"></label>' +
             '<label class="atex-orders-field-wide">Примечания<textarea class="atex-orders-input" id="atex-order-notes" rows="2"></textarea></label>' +
             '</div>' +
@@ -2051,6 +2061,8 @@
         EDITABLE_ORDER_CELLS: EDITABLE_ORDER_CELLS,
         EDITABLE_POSITION_CELLS: EDITABLE_POSITION_CELLS,
         DEFAULT_ORDER_STATUS_ID: DEFAULT_ORDER_STATUS_ID,
+        defaultOrderStatusId: defaultOrderStatusId,
+        ensureDefaultOrderStatusOption: ensureDefaultOrderStatusOption,
         DEFAULT_ORDER_STATUS_LABEL: DEFAULT_ORDER_STATUS_LABEL,
         DEFAULT_ORDER_STATUSES: DEFAULT_ORDER_STATUSES,
         DEFAULT_POSITION_STATUSES: DEFAULT_POSITION_STATUSES,

@@ -28,7 +28,8 @@
     'use strict';
 
     var C = window.AtexCommon;
-    // Общие помощники — download/atex/js/atex-common.js (#5800).
+    var S = window.AtexSchema;
+    // Общие помощники — download/atex/js/atex-common.js, словарь схемы — atex-schema.js (#5800).
     var trimValue = C.trimValue;
     var escapeHtml = C.escapeHtml;
     var getXsrf = C.getXsrf;
@@ -46,7 +47,7 @@
     // Доступной к списанию считается партия в этом статусе.
     var AVAILABLE_BATCH_STATUS = 'Есть';
     // Резку считаем готовой к оприходованию в этих статусах.
-    var COMPLETED_CUTTING_STATUSES = ['Завершён', 'Завершен', 'Готово', 'Готов'];
+    var COMPLETED_CUTTING_STATUSES = S.CUT_STATUS.done;
 
     // Карта полей таблицы «Партия ГП». `main: true` — первая колонка (дата прихода).
     // #3433: «Кол-во рулонов» — спрос (план под заказ); «Кол-во план» — план
@@ -64,7 +65,7 @@
         { key: 'orderId', label: 'ID заказа', names: ['ID заказа'] },
         { key: 'status', label: 'Статус', names: ['Статус'], status: true },
         // #3242: «Активно» переименовано в «В работе».
-        { key: 'active', label: 'В работе', names: ['В работе', 'Активно', 'Активная'] }
+        { key: 'active', label: 'В работе', names: S.BATCH_REQ_NAMES.active }
     ];
 
     // Карта полей подчинённой таблицы «Обеспечение».
@@ -278,11 +279,8 @@
         return wanted.indexOf(normalizeFieldName(cutting.values && cutting.values.status)) !== -1;
     }
 
-    function isActiveBatch(batch) {
-        var value = batch && batch.values ? batch.values.active : '';
-        if (value == null || trimValue(value) === '') return true;
-        var s = trimValue(value).toLowerCase();
-        return !(s === '0' || s === '-1' || s === 'false' || s === 'нет' || s === 'no' || s === 'off' || s === 'неактивно');   // #5475: "-1" = нет (#5442)
+    function isActiveBatch(batch) {   // пусто — активна; «-1» — нет (#5475)
+        return C.flagOrTrue(batch && batch.values ? batch.values.active : '');
     }
 
     // #3433: фактический остаток партии для списания = «Кол-во факт» (реально
@@ -333,15 +331,11 @@
         return candidates.length ? candidates[0] : null;
     }
 
-    // Числовой ключ сортировки по дате прихода. Дата прихода = время создания
-    // записи, поэтому при непарсируемой дате id монотонно растёт и служит прокси.
+    // Ключ сортировки по дате прихода — день ГГГГММДД (AtexCommon.dateKey, общий с планировщиком
+    // и пультом). Внутри дня и без даты (Infinity — в конец) порядок задаёт id: он растёт со
+    // временем создания записи.
     function arrivalKey(batch) {
-        var raw = batch && batch.values ? batch.values.arrived : '';
-        var ts = Date.parse(raw);
-        if (!isNaN(ts)) return ts;
-        var num = Number(raw);
-        if (!isNaN(num) && raw !== '') return num;
-        return Number(batch && batch.id) || 0;
+        return C.dateKey(batch && batch.values ? batch.values.arrived : '');
     }
 
     // --- Построители запросов (чистые: db/реквизиты передаются явно) ---
