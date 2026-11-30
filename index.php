@@ -18607,6 +18607,27 @@ if(Validate_Token())
         	        $reqs[$row["ref_id"]] = $row["id"];
         	    elseif((int)$row["t"] > 17) // Reference: the type is not a base type
         	        $refs[$row["t"]] = $row["id"];
+        	# 5846: цветные метки значений справочника. Если у таблицы-справочника есть колонка
+        	# «Цвет» (без учёта регистра, значения — hex #RGB/#RRGGBB/#RRGGBBAA), REF-колонкам,
+        	# ссылающимся на неё (row ref = id целевой таблицы), в metadata отдаётся
+        	# "colors": {id записи: "#hex"}. Сбор одним запросом по всем целевым таблицам;
+        	# некорректные значения пропускаются молча.
+        	$refColors = Array();
+        	$colorTableIds = Array();
+        	foreach($data as $row)
+        	    if(!empty($row["ref"]))
+        	        $colorTableIds[(int)$row["ref"]] = TRUE;
+        	if(count($colorTableIds)){
+        		$cSet = Exec_sql("SELECT req.up tid, cv.up rid, cv.val color
+        						FROM $z req
+        							JOIN $z cv ON cv.t=req.id
+        							JOIN $z rec ON rec.id=cv.up AND rec.t=req.up
+        						WHERE req.ord>0 AND LOWER(req.val)='цвет' AND req.up IN (".implode(",", array_map("intval", array_keys($colorTableIds))).")"
+        				, "Get ref colors");
+        		foreach($cSet->fetch_all(MYSQLI_ASSOC) as $cRow)
+        			if(isset($cRow["color"]) && is_string($cRow["color"]) && preg_match('/^#[0-9a-fA-F]{3,8}$/', $cRow["color"]))
+        				$refColors[(int)$cRow["tid"]][(string)$cRow["rid"]] = $cRow["color"];
+        	}
         	$meta = Array();
             $metaReqs = Array();
         	foreach($data as $row){
@@ -18643,6 +18664,7 @@ if(Validate_Token())
                                 .",\"type\":\"".($row["base_typ"]??"1")."\""
                                 .($row["arr_id"]?",\"arr_id\":\"".$row["arr_id"]."\"":"")
                                 .($row["ref"]?",\"ref\":\"".$row["ref"]."\",\"ref_id\":\"".$row["ref_id"]."\"":"")
+                                .(isset($refColors[(int)$row["ref"]]) ? ",\"colors\":".json_encode($refColors[(int)$row["ref"]]) : "")
                                 .FieldAttrsMetaProperties($row["attrs"]) // #5250: attrs as is + parsed field_attrs
 								.(isset($GLOBALS["GRANTS"][$row["req_t"]]) ? ",\"granted\":\"".$GLOBALS["GRANTS"][$row["req_t"]]."\"" : "")."}";
         	}

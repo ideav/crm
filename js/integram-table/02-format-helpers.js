@@ -39,11 +39,35 @@
                 ref: isReference ? req.orig : 0,
                 ref_id: req.ref_id || null,
                 orig: req.orig || null,
+                colors: req.colors || null, // 5846: цветные метки значений справочника {id: "#hex"}
                 attrs: req.attrs || '',
                 unique: req.unique, // Store unique flag for column edit form (issue #1026)
                 paramId: req.id, // For cell editing: use t{req.id} for requisite columns
                 arr_id: req.arr_id || null // For table requisites (subordinate tables)
             };
+        }
+
+        /**
+         * Контрастный цвет текста для бейджа цветной метки (issue #5846).
+         * Из белого (#ffffff) и тёмного (#1f2933) берётся тот, у которого контраст
+         * по WCAG (relative luminance) выше. Для не-hex входа возвращается ''
+         * (вызывающий код опускает color в style).
+         */
+        refBadgeTextColor(hexColor) {
+            let hex = String(hexColor).replace(/^#/, '');
+            if (hex.length === 3 || hex.length === 4) {
+                hex = hex.split('').map(ch => ch + ch).join('');
+            }
+            if (hex.length === 8) hex = hex.slice(0, 6); // #RRGGBBAA: альфа в расчёте контраста не участвует
+            if (!/^[0-9a-fA-F]{6}$/.test(hex)) return '';
+            const lin = i => {
+                const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+                return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+            };
+            const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+            const whiteContrast = 1.05 / (L + 0.05);
+            const darkContrast = (L + 0.05) / 0.0712; // 0.0712 = luminance(#1f2933) + 0.05
+            return whiteContrast >= darkContrast ? '#ffffff' : '#1f2933';
         }
 
         /**
