@@ -7631,7 +7631,7 @@ function Snapshot_build($db, $grants)
 		while($row = mysqli_fetch_array($data_set))
 			$items[(int)$row["id"]] = array("id" => (int)$row["id"], "name" => (string)$row["val"], "url" => "", "icon" => "", "params" => "");
 		if(count($items)){
-			$data_set = Exec_sql("SELECT up, t, val FROM $z WHERE up IN(".implode(",", array_keys($items)).") AND t IN(".MENU_URL.",".MENU_ICON.",".MENU_PARAMS.")"
+			$data_set = Exec_sql("SELECT up, t, val FROM $z WHERE up IN(".implode(",", array_keys($items)).") AND t IN(".MENU_URL.",".MENU_ICON.",".MENU_PARAMS.") ORDER BY up, id"
 				, "Snapshot: menu values");
 			while($row = mysqli_fetch_array($data_set)){
 				$up = (int)$row["up"];
@@ -17420,18 +17420,26 @@ if(Validate_Token())
 	# структуру базы; тут — право на таблицу Меню.
 	function D_toggle_offline_ws($id, $check = FALSE)
 	{
-		if(!$row = mysqli_fetch_array(Exec_sql("SELECT id, up FROM ".$GLOBALS["z"]." WHERE id=$id AND t=151 AND up!=0 AND id!=t", "Check menu item for offline flag")))
-			my_die(t9n("[RU]Пункт меню $id не найден [EN]Menu item $id not found"));
+		# Только пункты ВЕРХНЕГО уровня (up = роль, t=42): снапшот собирает прямых детей роли,
+		# маркер на подпункте сохранился бы, но никуда бы не доехал (#5798 ревью п.5).
+		if(!$row = mysqli_fetch_array(Exec_sql("SELECT i.id, i.up FROM ".$GLOBALS["z"]." i JOIN ".$GLOBALS["z"]." p ON p.id=i.up AND p.t=42 WHERE i.id=$id AND i.t=151", "Check menu item for offline flag")))
+			my_die(t9n("[RU]Пункт меню $id не найден (верхнего уровня) [EN]Top-level menu item $id not found"));
 		if(Grant_1level(151) !== "WRITE")
 			my_die(t9n("[RU]У вас нет прав на редактирование меню[EN]You don't have permission to edit the menu"));
-		$params = mysqli_fetch_array(Exec_sql("SELECT id, val FROM ".$GLOBALS["z"]." WHERE up=$id AND t=158 LIMIT 1", "Get menu item params"));
+		# ORDER BY id — выбор строки параметров детерминирован и совпадает со снапшотом (ревью п.3)
+		$params = mysqli_fetch_array(Exec_sql("SELECT id, val FROM ".$GLOBALS["z"]." WHERE up=$id AND t=158 ORDER BY id LIMIT 1", "Get menu item params"));
 		$val = $params ? (string)$params["val"] : "";
 		$has = Menu_offline_marked($val);
 		if($check)
 			return array("id" => (int)$id, "offline" => $has);
-		if($has)
-			$val = trim(preg_replace('/;?\boffline=1\b/', "", $val), "; ");
-		else
+		if($has){
+			# Маркер снимаем сегментным фильтром, а не регэкспом по всей строке: значения вида
+			# note=offline=1 и хвостовые ";" остаются как набрал владелец (ревью п.4)
+			$out = array();
+			foreach(explode(";", $val) as $seg)
+				if(trim($seg) !== "offline=1" && trim($seg) !== "") $out[] = $seg;
+			$val = implode(";", $out);
+		}else
 			$val = ((string)$val === "") ? "offline=1" : $val.";offline=1";
 		if($params)
 			Update_Val($params["id"], $val);
@@ -17975,7 +17983,7 @@ if(Validate_Token())
 		case "_d_offline_ws":
 			# gram-mobile#5798: offline-флаг рабочего места (пункта меню). check=1 — только
 			# прочитать состояние, не переключать (чекбокс редактора меню читает его при открытии).
-			$wsOffline = D_toggle_offline_ws($id, isset($_REQUEST["check"]));
+			$wsOffline = D_toggle_offline_ws($id, isset($_REQUEST["check"]) && $_REQUEST["check"] === "1");
 			api_dump(json_encode($wsOffline, JSON_UNESCAPED_UNICODE), "offline_ws.json");
 			break;
 

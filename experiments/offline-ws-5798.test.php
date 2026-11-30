@@ -35,7 +35,8 @@ function Insert($up, $ord, $t, $val, $message){ $GLOBALS["__inserted"][] = array
 # id => [up, t, ord, val] — как в ядре; параметры пункта — ребёнок up=6010, t=158, ord=0
 $GLOBALS["DB"] = array(
     6000 => array(1, 42, 0, "Менеджер"),          # роль
-    6010 => array(6000, 151, 1, "Заявки"),        # пункт меню
+    6010 => array(6000, 151, 1, "Заявки"),        # пункт меню верхнего уровня
+    6030 => array(6010, 151, 2, "Подпункт"),      # подпункт (up = другой пункт, не роль)
     7000 => array(1, 8, 0, "Заявки"),             # обычная таблица (не пункт меню)
     6020 => array(6010, 158, 0, "FR_X=1"),        # параметры пункта меню
 );
@@ -51,18 +52,21 @@ function mysqli_fetch_array($res){
 }
 function Exec_sql($sql, $msg){
     if($msg === "Check menu item for offline flag"){
-        preg_match('/WHERE id=(\d+) AND t=151 AND up!=0/', $sql, $m);
+        preg_match('/WHERE i\.id=(\d+) AND i\.t=151/', $sql, $m);
         $id = (int)$m[1];
         $r = isset($GLOBALS["DB"][$id]) ? $GLOBALS["DB"][$id] : NULL;
-        return new FakeResult(($r && $r[1] == 151 && $r[0] != 0) ? array(array("id" => (string)$id, "up" => (string)$r[0])) : array());
+        $ok = $r && $r[1] == 151 && $r[0] != 0
+            && isset($GLOBALS["DB"][(int)$r[0]]) && $GLOBALS["DB"][(int)$r[0]][1] == 42;   # родитель — роль
+        return new FakeResult($ok ? array(array("id" => (string)$id, "up" => (string)$r[0])) : array());
     }
     if($msg === "Get menu item params"){
         preg_match('/WHERE up=(\d+) AND t=158/', $sql, $m);
         $up = (int)$m[1];
+        $hits = array();
         foreach($GLOBALS["DB"] as $id => $r)
-            if($r[0] == $up && $r[1] == 158)
-                return new FakeResult(array(array("id" => (string)$id, "val" => $r[3])));
-        return new FakeResult(array());
+            if($r[0] == $up && $r[1] == 158) $hits[(int)$id] = array("id" => (string)$id, "val" => $r[3]);
+        ksort($hits);
+        return new FakeResult($hits ? array(array_shift($hits)) : array());
     }
     throw new \Exception("неожиданный запрос: $msg");
 }
@@ -107,6 +111,10 @@ $GLOBALS["GRANTS"] = array();
 try { \Test5798ws\D_toggle_offline_ws(7000); expect(FALSE, "не пункт меню — отказ", "не упал"); }
 catch(MyDie $d){ expect(strpos($d->getMessage(), "не найден") !== FALSE, "не пункт меню — отказ", $d->getMessage()); }
 
+// 1б) подпункт меню (up = другой пункт, не роль t=42) — отказ
+try { \Test5798ws\D_toggle_offline_ws(6030); expect(FALSE, "подпункт — отказ", "не упал"); }
+catch(MyDie $d){ expect(strpos($d->getMessage(), "не найден") !== FALSE, "подпункт — отказ", $d->getMessage()); }
+
 // 2) нет WRITE на Меню (151)
 $r = run_toggle("petrov", array());
 expect(isset($r["die"]) && strpos($r["die"], "нет прав") !== FALSE, "нет WRITE на Меню — отказ", isset($r["die"]) ? $r["die"] : json_encode($r));
@@ -136,9 +144,15 @@ expect(isset($r["state"]["offline"]) && $r["state"]["offline"] === FALSE, "сн�
 $GLOBALS["DB"][6020][3] = "offline=1;FR_X=1";
 $r = run_toggle("admin", array(151 => "WRITE"));
 expect(isset($r["updated"][0]) && $r["updated"][0] == array(6020, "FR_X=1"),
-    "маркер первым: снятие без лишних разделителей", json_encode($r));
+    "маркер первым: снятие без лиш разделителей", json_encode($r));
 
-// 7) check=1 — только состояние, ничего не пишет
+// 6б) снятие маркера не трогает значения вида note=offline=1 и хвостовые разделители
+$GLOBALS["DB"][6020][3] = "note=offline=1;offline=1;FR=2;";
+$r = run_toggle("admin", array(151 => "WRITE"));
+expect(isset($r["updated"][0]) && $r["updated"][0] == array(6020, "note=offline=1;FR=2"),
+    "снятие: note=offline=1 не тронут, хвост нормализован", json_encode($r));
+
+// 7) check=1 — только состояние, nothing writes
 $GLOBALS["DB"][6020][3] = "offline=1";
 $r = run_toggle("admin", array(151 => "WRITE"), TRUE);
 expect(isset($r["state"]["offline"]) && $r["state"]["offline"] === TRUE, "check=1: состояние offline=true", json_encode($r));

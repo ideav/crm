@@ -1258,24 +1258,33 @@ class MainAppController {
     wireOfflineToggle(modal, menuId) {
         const box = modal.querySelector('#modal-offline');
         if (!box) return;
+        const dbName = typeof db !== 'undefined' ? db : '';
         const apply = (st) => {
-            if (st && typeof st.offline === 'boolean') box.checked = st.offline;
+            if (st && typeof st.offline === 'boolean') { box.checked = st.offline; return true; }
+            return false;
         };
-        fetch('/' + dbName + '/_d_offline_ws/' + encodeURIComponent(menuId) + '?JSON&check=1', { credentials: 'same-origin' })
-            .then(r => r.ok ? r.json() : null)
-            .then(apply)
-            .catch(() => {});
-        box.addEventListener('change', () => {
+        // Гейт _d_* требует POST _xsrf: GET для _d_* всегда 403 (check() без тела падает),
+        // поэтому и чтение состояния идёт POST-ом с check=1.
+        const offlinePost = (extra, fail) => {
             const params = new URLSearchParams();
             params.append('_xsrf', window.xsrf || '');
+            for (const k in extra) params.append(k, extra[k]);
             fetch('/' + dbName + '/_d_offline_ws/' + encodeURIComponent(menuId) + '?JSON', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: params.toString()
-            }).then(r => r.ok ? r.json() : null)
-              .then(apply)
-              .catch(() => {});
+            }).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+              .then(st => { if (!apply(st)) throw new Error('bad payload'); })
+              .catch(fail || function () {});
+        };
+        offlinePost({ check: '1' });
+        box.addEventListener('change', () => {
+            const prev = box.checked;
+            offlinePost({}, () => {
+                box.checked = prev;
+                if (console && console.error) console.error('offline toggle failed');
+            });
         });
     }
 
