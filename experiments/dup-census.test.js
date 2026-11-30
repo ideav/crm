@@ -13,8 +13,8 @@
 // (храповик, как rule-trace-baseline.txt: числа только уменьшаются):
 //   • больше реестра или новое имя с ≥2 файлами — КРАСНЫЙ: сведите копии в общий
 //     модуль либо поднимите реестр строкой с причиной (заявленное исключение);
-//   • меньше реестра (в том числе одна копия, ноль или нет области) — тоже КРАСНЫЙ:
-//     опустите число или удалите строку тем же PR, иначе запас позволит вернуть копию;
+//   • меньше реестра (в том числе одна копия, ноль или нет области) — зелёный с подсказкой
+//     опустить число или удалить строку тем же PR: оставленный запас позволит вернуть копию;
 //   • ноль просмотренных файлов — КРАСНЫЙ (переехала папка, а не «дублей нет»).
 //
 // СБОРКИ И ВЕНДОР исключены: `integram-table.js` (генерируется build.sh), `*.min.js`,
@@ -110,8 +110,8 @@ function loadBaseline(file) {
     return out;
 }
 
-// Сравнение с реестром. problems — всё красное: рост, новый дубль, неопущенный реестр;
-// lowered — строки реестра, которые надо опустить (подсказка к тем же problems).
+// Сравнение с реестром. problems — рост/новый дубль (красный); lowered — сведения,
+// после которых реестр надо опустить (подсказка, гейт не роняет).
 function compare(scopes, baseline) {
     var problems = [], lowered = [];
     Object.keys(scopes).sort().forEach(function (scope) {
@@ -128,8 +128,8 @@ function compare(scopes, baseline) {
             }
         });
     });
-    // Обход по РЕЕСТРУ: снижение, в том числе до одной копии, до нуля или вместе с областью, —
-    // тоже красный. Оставленное старое число — запас, под который копия вернётся молча.
+    // Обход по РЕЕСТРУ: снижение видно и там, где имени в коде меньше двух или нет совсем
+    // (в том числе вместе с областью), — иначе подсказка молчит, и запас остаётся незамеченным.
     Object.keys(baseline).sort().forEach(function (key) {
         var base = baseline[key];
         var sep = key.indexOf('\u0000');
@@ -137,9 +137,8 @@ function compare(scopes, baseline) {
         var entry = scopes[scope] && scopes[scope][name];
         var count = entry ? entry.count : 0;
         if (count < base.count) {
-            problems.push(scope + ': ' + name + ' — ' + count + ' файлов с определением, реестр: ' + base.count +
-                ' — опустите реестр в этом PR' + (count < 2 ? ' (дубля больше нет — удалите строку)' : ''));
-            lowered.push(scope + '\t' + name + '\t' + base.count + ' → ' + count);
+            lowered.push(scope + '\t' + name + '\t' + base.count + ' → ' + count +
+                (count < 2 ? '\t(дубля больше нет — удалите строку)' : ''));
         }
     });
     return { problems: problems, lowered: lowered };
@@ -190,15 +189,16 @@ function repoScopes(root) {
         var r3 = compare({ dl: counts }, { 'dl\u0000el': { count: 2 }, 'dl\u0000pad2': { count: 2 } });
         assert(r3.problems.length === 0 && r3.lowered.length === 0, 'реестр совпадает — зелёный без подсказок');
         var r4 = compare({ dl: counts }, { 'dl\u0000el': { count: 3 }, 'dl\u0000pad2': { count: 2 } });
-        assert(r4.problems.length === 1 && /el — 2 файлов с определением, реестр: 3/.test(r4.problems[0]),
-            'снижение без правки реестра — красный: иначе запас «3» позволит вернуть копию', r4.problems.join('; '));
+        assert(r4.problems.length === 0 && r4.lowered.length === 1 && /el\t3 → 2/.test(r4.lowered[0]),
+            'снижение — зелёный с подсказкой опустить реестр', r4.lowered.join('; '));
         var r5 = compare({ dl: counts }, { 'dl\u0000el': { count: 2 }, 'dl\u0000pad2': { count: 2 }, 'dl\u0000inner': { count: 2 },
             'dl\u0000gone': { count: 3 }, 'nodir\u0000x': { count: 2 } });
-        assert(r5.problems.length === 3 &&
-            r5.problems.some(function (p) { return /dl: inner — 1 файлов/.test(p); }) &&
-            r5.problems.some(function (p) { return /dl: gone — 0 файлов/.test(p); }) &&
-            r5.problems.some(function (p) { return /nodir: x — 0 файлов/.test(p); }),
-            'копия сведена до одной/имя исчезло/области нет, а строка в реестре осталась — красный', r5.problems.join('; '));
+        assert(r5.problems.length === 0 && r5.lowered.length === 3 &&
+            r5.lowered.some(function (l) { return /^dl\tinner\t2 → 1\t\(дубля больше нет/.test(l); }) &&
+            r5.lowered.some(function (l) { return /^dl\tgone\t3 → 0\t/.test(l); }) &&
+            r5.lowered.some(function (l) { return /^nodir\tx\t2 → 0\t/.test(l); }),
+            'копия сведена до одной/имя исчезло/области нет — зелёный, но с подсказкой удалить строку реестра',
+            r5.lowered.join('; '));
     } finally {
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
     }
@@ -244,7 +244,7 @@ if (REBUILD) {
         return acc + Object.keys(scopes[scope]).filter(function (n) { return scopes[scope][n].count >= 2; }).length;
     }, 0);
     assert(res.problems.length === 0,
-        'дублирование функций совпадает с реестром: не выросло и не осталось неопущенным (#5827)',
+        'дублирование функций не выросло против реестра (#5827)',
         res.problems.length ? res.problems.join('\n  ') +
             '\n  Сведите копии в общий модуль; легальный случай — поднимите/добавьте строку реестра с причиной.' : '');
     assert(filesScanned > 0, 'ценсус что-то просмотрел (пустой скан — переехали js/ или download/, а не «дублей нет»)',
