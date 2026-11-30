@@ -62,6 +62,7 @@ $GLOBALS["DB"] = array(
     6010 => array(6000, 151, 1, "Заявки"), 6011 => array(6000, 151, 2, "Отчёт"),
     6013 => array(6010, 153, 0, "object/1001"), 6014 => array(6010, 391, 0, "cart"),
     6015 => array(6011, 153, 0, "report/1"), 6016 => array(6011, 158, 0, "FR_X=1"),
+    6020 => array(6010, 158, 0, "FR_X=1;offline=1"),
 );
 
 class FakeResult {
@@ -162,7 +163,7 @@ function core_function($src, $name){
 $path = isset($argv[1]) ? $argv[1] : __DIR__."/../index.php";
 $core = file_get_contents($path);
 $code = "";
-foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request") as $fn)
+foreach(array("Snapshot_build", "Grant_1level", "Superuser_role_menu_request", "Menu_offline_marked") as $fn)
     $code .= core_function($core, $fn);
 eval("namespace Test5798snap;\n".$code);
 # Диспетчеризация: кейс "snapshot" обязан стоять в switch ядра — в #5818 он однажды исчез
@@ -224,8 +225,9 @@ expect($ids === array(7001, 7100), "строка вне маски роли не
 # menu роли и суперпользователь (#5173)
 $r = run_snapshot("ivan", $reader);
 expect(count($r["menu"]) === 2, "menu: пункты меню роли собраны");
-expect($r["menu"][0] === array("id" => 6010, "name" => "Заявки", "url" => "object/1001", "icon" => "cart", "params" => ""), "menu: name/url/icon/params по ключам");
+expect($r["menu"][0] === array("id" => 6010, "name" => "Заявки", "url" => "object/1001", "icon" => "cart", "params" => "FR_X=1;offline=1", "offline" => TRUE), "menu: name/url/icon/params/offline по ключам");
 expect($r["menu"][1]["name"] === "Отчёт" && $r["menu"][1]["url"] === "report/1" && $r["menu"][1]["params"] === "FR_X=1", "menu: второй пункт со своими значениями");
+expect(!isset($r["menu"][1]["offline"]), "menu: без маркера поля offline нет");
 $r = run_snapshot("admin", array(), 0);
 expect($r["menu"] === array(), "суперпользователь: меню роли admin (FR_RoleID=ADMINROLE)");
 
