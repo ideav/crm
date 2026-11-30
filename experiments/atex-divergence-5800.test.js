@@ -75,6 +75,16 @@ eq(order(function(x) { return C.dateKey(x.arrived); }), WANT, 'FIFO: канон 
 eq(order(function(x) { return PP.batchDateKey(x.arrived); }), WANT, 'FIFO: планировщик (batchDateKey)');
 eq(order(function(x) { return Sl.dateKey(x.arrived); }), WANT, 'FIFO: пульт слиттера (dateKey)');
 eq(order(function(x) { return Wh.arrivalKey({ id: x.id, values: { arrived: x.arrived } }); }), WANT, 'FIFO: склад (arrivalKey)');
+// Внутри дня — меньший id ЧИСЛОМ (id растёт со временем создания): 99999 раньше 100000.
+var SAME_DAY = [{ id: '100000', materialId: '1', remainder: 5, dateKey: 20260105, arrivalKey: 20260105, freeLinearM: 10, active: '1' },
+                { id: '99999', materialId: '1', remainder: 5, dateKey: 20260105, arrivalKey: 20260105, freeLinearM: 10, active: '1' }];
+eq(PP.pickBatchFIFO(SAME_DAY, '1'), '99999', 'планировщик: партия по умолчанию в один день — меньший id числом');
+eq(PP.reserveFifo(SAME_DAY, 5, 0).allocations[0].batchId, '99999', 'планировщик: резерв FIFO в один день — меньший id числом');
+eq(Wh.arrivalKey({ id: '99999', values: { arrived: '2026-01-05' } }) === Wh.arrivalKey({ id: '100000', values: { arrived: '2026-01-05' } }), true,
+    'склад: один день — равные ключи, решает id');
+eq(Sl.sortFifo([{ id: '1', date: '10.01.2026' }, { id: '2', date: '15.12.2025' }, { id: '3', date: '' },
+                { id: '100000', date: '2025-12-15' }, { id: '99999', date: '2025-12-15' }]).map(function(b) { return b.id; }),
+    ['2', '99999', '100000', '1', '3'], 'пульт: FIFO партий по дню прихода, без даты — в конец, в один день — меньший id');
 eq(PP.batchDateKey(String(mskSec(2026, 1, 7, 2))), 20260107, 'планировщик: unix-штамп → день ГГГГММДД по Москве (тот же масштаб, что у дат)');
 
 // ── 3. «Резка завершена» — одно множество слов (словарь AtexSchema) ──

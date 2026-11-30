@@ -208,6 +208,16 @@
         return Infinity;
     }
 
+    // Порядок записей по id: id растёт со временем создания, поэтому сравниваются ЧИСЛА
+    // (строкой «100000» < «99999»). Нечисловые — строкой, после числовых.
+    function compareIds(a, b) {
+        var x = str(a).trim(), y = str(b).trim();
+        var nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+        if (nx && ny) return Number(x) - Number(y);
+        if (nx !== ny) return nx ? -1 : 1;
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+
     // ─────────────────────────── Флаги BOOLEAN ───────────────────────────
     // С #5442 BOOLEAN хранится явно: «1» — да, «-1» — нет, пусто — не задано (#5475).
     // Истина — только положительное число или непустая строка вне списка «нет».
@@ -351,6 +361,7 @@
         mskWallToMs: mskWallToMs,
         isUnixSeconds: isUnixSeconds,
         dateKey: dateKey,
+        compareIds: compareIds,
         truthyFlag: truthyFlag,
         flagOrTrue: flagOrTrue,
         aliasOf: aliasOf,

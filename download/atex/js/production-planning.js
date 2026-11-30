@@ -11977,11 +11977,17 @@
 
     // FIFO-партия: среди активных партий нужного сырья с остатком > 0 выбрать с наименьшим dateKey.
     // batches — [{id, materialId, dateKey (число), remainder, active}]. null если нет подходящей.
+    // Разница ключей дня прихода для FIFO (ГГГГММДД, без даты — Infinity, в конец); равные → 0.
+    function fifoKeyDiff(a, b) {
+        var x = Number(a) || 0, y = Number(b) || 0;
+        return x === y ? 0 : (x < y ? -1 : 1);
+    }
+
     function pickBatchFIFO(batches, materialId){
         var mat = String(materialId == null ? '' : materialId).trim();
         var avail = (batches || []).filter(function(b){ return batchIsActive(b) && String(b.materialId) === mat && (Number(b.remainder) || 0) > 0; });
         if (!avail.length) return null;
-        avail.sort(function(a, b){ return (Number(a.dateKey) || 0) - (Number(b.dateKey) || 0) || (String(a.id) < String(b.id) ? -1 : 1); });
+        avail.sort(function(a, b){ return fifoKeyDiff(a.dateKey, b.dateKey) || C.compareIds(a.id, b.id); });
         return String(avail[0].id);
     }
 
@@ -11996,7 +12002,7 @@
             return true;
         });
         if (!avail.length) return null;
-        avail.sort(function(a, b){ return (Number(a.dateKey) || 0) - (Number(b.dateKey) || 0) || (String(a.id) < String(b.id) ? -1 : 1); });
+        avail.sort(function(a, b){ return fifoKeyDiff(a.dateKey, b.dateKey) || C.compareIds(a.id, b.id); });
         var picked = avail[0];
         var pickedId = String(picked.id);
         if (remainingByBatch && remainingByBatch.hasOwnProperty(pickedId)) {
@@ -12128,8 +12134,7 @@
         var need = Math.max(0, Number(requiredLinearM) || 0);
         var w = Number(widthM) || 0;
         var sorted = (batches || []).slice().sort(function(a, b){
-            return (Number(a.arrivalKey) || 0) - (Number(b.arrivalKey) || 0) ||
-                   (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+            return fifoKeyDiff(a.arrivalKey, b.arrivalKey) || C.compareIds(a.id, b.id);
         });
         var allocs = [], reserved = 0;
         for (var i = 0; i < sorted.length && need > 1e-9; i++){
