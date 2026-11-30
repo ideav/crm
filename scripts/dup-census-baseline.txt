@@ -1,0 +1,434 @@
+# Реестр дублирования функций (issue #5827), читает experiments/dup-census.test.js.
+# Числа только уменьшаются: сведите копии в общий модуль и опустите число тем же PR.
+# Легальная копия — строкой с причиной в 4-й колонке.
+# Область<TAB>имя<TAB>число файлов с определением<TAB>почему
+
+download/atex	actualWidthCodeMatches	3
+download/atex	add	4
+download/atex	aliasOf	3
+download/atex	areaFromMeters	2
+download/atex	attachEvents	3
+download/atex	attachRefSearchEvents	2
+download/atex	attempt	2
+download/atex	boot	3
+download/atex	buildActualWidthIndex	3
+download/atex	buildColumns	3
+download/atex	buildFieldSources	3
+download/atex	buildFormBody	2
+download/atex	buildListUrl	3
+download/atex	buildRefOptionsUrl	2
+download/atex	buildSetStatusRequest	2
+download/atex	byName	5
+download/atex	cellValue	2
+download/atex	chainOf	2
+download/atex	chainRootOf	2
+download/atex	close	5
+download/atex	closeCreateForm	2
+download/atex	colIndex	4
+download/atex	columnIndex	3
+download/atex	computeLayout	2
+download/atex	cssEscape	2
+download/atex	cutStripGroups	2
+download/atex	dayIsWorking	2
+download/atex	dayKeyFromMs	2
+download/atex	dayTypeWorking	2
+download/atex	done	3
+download/atex	durationOf	2
+download/atex	el	4
+download/atex	ensure	2
+download/atex	escapeHtml	2
+download/atex	expandSegments	3
+download/atex	extractNewObjectId	2
+download/atex	field	4
+download/atex	findMetadataById	3
+download/atex	findMetadataByName	3
+download/atex	findSource	3
+download/atex	fmt	2
+download/atex	formatClock	2
+download/atex	formatCutNumber	3
+download/atex	formatDateTime	2
+download/atex	getApiBase	3
+download/atex	getColumn	3
+download/atex	getJson	2
+download/atex	has	2
+download/atex	init	14
+download/atex	isActiveBatch	2
+download/atex	isDone	2
+download/atex	isSleeveWidthProducible	2
+download/atex	isTimestampCutNumber	3
+download/atex	kvVal	3
+download/atex	label	3
+download/atex	loadAllMetadata	3
+download/atex	loadOrders	2
+download/atex	loadPad	2
+download/atex	loadRefOptions	2
+download/atex	mapTypeToFormat	3
+download/atex	matchesName	2
+download/atex	metersFromArea	2
+download/atex	metric	6
+download/atex	norm	2
+download/atex	normWinding	2
+download/atex	normalizeFieldName	3
+download/atex	normalizeObjects	3
+download/atex	normalizeSearchText	2
+download/atex	normalizeStatus	2
+download/atex	normalizeWinding	2
+download/atex	notify	2
+download/atex	num	3
+download/atex	numInput	2
+download/atex	openCreateForm	2
+download/atex	p	2
+download/atex	p2	3
+download/atex	pad	4
+download/atex	parseActualWidthCode	3
+download/atex	parseDeepLink	2
+download/atex	parseDmyKey	2
+download/atex	parseRef	8
+download/atex	parseSleeveWidthFromName	2
+download/atex	parseStatusesAttr	3
+download/atex	pickFifoBatch	2
+download/atex	purposeKind	2
+download/atex	put	6
+download/atex	rank	2
+download/atex	refLabel	2
+download/atex	refSearchHelper	4
+download/atex	renderCreateForm	2
+download/atex	renderFilter	3
+download/atex	renderOrders	2
+download/atex	renderPositions	2
+download/atex	reqAlias	2
+download/atex	reqByName	3
+download/atex	reqIdByAnyName	2
+download/atex	reqIdByName	7
+download/atex	resolveCutWidth	2
+download/atex	resolveNominalWidth	2
+download/atex	resolveTableMetadata	3
+download/atex	round3	10
+download/atex	rowsToCuts	3
+download/atex	rowsToShiftEvents	2
+download/atex	run	2
+download/atex	runsOf	2
+download/atex	s	2
+download/atex	set	2
+download/atex	setMessage	3
+download/atex	shiftIsoDate	2
+download/atex	skipOff	2
+download/atex	sleeveCoreStripPlan	2
+download/atex	slittersFromCuts	2
+download/atex	sortStripsByWidthDesc	2
+download/atex	statusIn	2
+download/atex	statusSelectHtml	2
+download/atex	stored	2
+download/atex	storedMin	2
+download/atex	str	5
+download/atex	stripNum	3
+download/atex	stripWidthKey	2
+download/atex	summarize	3
+download/atex	tally	2
+download/atex	toNumber	3
+download/atex	todayISO	4
+download/atex	todayIso	2
+download/atex	totalKnives	2
+download/atex	trimText	3
+download/atex	truthyFlag	4
+download/atex	unixToLocalTime	2
+download/atex	url	2
+download/atex	usedWidth	2
+download/atex	val	2
+download/atex	widthPercent	3
+download/atex	windingMinutes	2
+download/atex	windingPointsFromTimes	2
+download/atex	workspaceTitleParts	2
+
+download/atex-p2	Client	4
+download/atex-p2	R	2
+download/atex-p2	aliasOf	4
+download/atex-p2	all	3
+download/atex-p2	buildState	2
+download/atex-p2	cell	3
+download/atex-p2	done	5
+download/atex-p2	esc	9
+download/atex-p2	findByName	3
+download/atex-p2	fmtNum	5
+download/atex-p2	fmtTime	4
+download/atex-p2	isDone	2
+download/atex-p2	isFinal	2
+download/atex-p2	kv	2
+download/atex-p2	kvRecords	7
+download/atex-p2	loadState	2
+download/atex-p2	nextRollNumbers	2
+download/atex-p2	nkOf	2
+download/atex-p2	no	6
+download/atex-p2	norm	8
+download/atex-p2	num	7
+download/atex-p2	optional	2
+download/atex-p2	p	3
+download/atex-p2	pad2	2
+download/atex-p2	put	2
+download/atex-p2	readSettings	3
+download/atex-p2	refId	5
+download/atex-p2	refIds	3
+download/atex-p2	report	2
+download/atex-p2	reqByName	2
+download/atex-p2	reqVal	5
+download/atex-p2	rollLengthM	2
+download/atex-p2	round1	3
+download/atex-p2	row	3
+download/atex-p2	sameMaterial	2
+download/atex-p2	settingValue	5
+download/atex-p2	setupMinutes	2
+download/atex-p2	sleeveDiameterMm	2
+download/atex-p2	sreq	3
+download/atex-p2	start	9
+download/atex-p2	tile	4
+download/atex-p2	webHtml	2
+download/atex-p2	yes	6
+
+download/bankstmt	card	2
+download/bankstmt	editDialog	2
+download/bankstmt	fill	2
+download/bankstmt	render	6
+download/bankstmt	save	2
+
+download/bisys	render	6
+
+download/bpm	draw	3
+download/bpm	render	6
+
+download/cm	bindEvents	4
+download/cm	buildMetadataUrl	2
+download/cm	clone	2
+download/cm	encodePath	2
+download/cm	encodePathSegment	3
+download/cm	escapeHtml	6
+download/cm	fetchJson	6
+download/cm	formatDuration	2
+download/cm	init	6
+download/cm	load	2
+download/cm	loadMetadata	2
+download/cm	normalizeName	2
+download/cm	normalizeRows	2
+download/cm	pad	2
+download/cm	parseAttrs	2
+download/cm	parseRefValue	2
+download/cm	post	3
+download/cm	renderMessage	2
+download/cm	renderPresetOptions	2
+download/cm	setStatus	3
+download/cm	trimValue	6
+
+download/collect	kpi	2
+download/collect	render	8
+
+download/consol	drill	2
+download/consol	render	6
+download/consol	s	2
+
+download/courses	card	2
+download/courses	d	2
+download/courses	done	2
+download/courses	draw	3
+download/courses	err	2
+download/courses	go	2
+download/courses	lessonsOf	2
+download/courses	load	3
+download/courses	plural	2
+download/courses	refresh	2
+download/courses	render	3
+download/courses	run	3
+download/courses	show	2
+
+download/cpm	exportCsv	2
+download/cpm	go	2
+download/cpm	render	5
+
+download/cpq	grp	2
+download/cpq	load	2
+download/cpq	reload	2
+download/cpq	render	5
+download/cpq	roleOf	2
+download/cpq	save	2
+
+download/dataprep	body	2
+download/dataprep	draw	2
+download/dataprep	render	6
+download/dataprep	save	2
+
+download/db13417569248up	idx	2
+download/db13417569248up	kpi	2
+download/db13417569248up	load	5
+download/db13417569248up	loadDicts	2
+download/db13417569248up	loadTasks	2
+download/db13417569248up	reload	5
+download/db13417569248up	render	8
+
+download/dealer	render	6
+
+download/desk	refresh	2
+download/desk	render	6
+
+download/dispatch	card	2
+download/dispatch	render	6
+
+download/fsm	card	2
+download/fsm	dayOrders	2
+download/fsm	draw	4
+download/fsm	html	2
+download/fsm	kv	3
+download/fsm	money	2
+download/fsm	openOrder	2
+download/fsm	orderDay	2
+download/fsm	reload	2
+download/fsm	render	3
+download/fsm	soft	2
+
+download/grc	render	5
+
+download/kedo	draw	4
+download/kedo	reload	4
+
+download/kpi	rerender	2
+download/kpi	upd	2
+
+download/loyalty	draw	3
+
+download/mdc	render	5
+
+download/mdm	act	2
+download/mdm	draw	2
+download/mdm	exportCsv	2
+download/mdm	go	2
+download/mdm	render	6
+download/mdm	save	2
+
+download/netclub	draw	2
+download/netclub	norm	2
+
+download/onboard	render	6
+
+download/pim	norm	2
+download/pim	render	5
+download/pim	save	2
+
+download/psa	bar	2
+download/psa	recalc	2
+download/psa	redraw	2
+download/psa	reload	2
+download/psa	render	7
+
+download/qms	render	6
+
+download/reconcile	render	5
+download/reconcile	sum	2
+
+download/seats	draw	5
+
+download/srm	render	6
+
+download/staffcab	openCard	2
+download/staffcab	render	6
+download/staffcab	rerender	2
+
+download/suot	kv	2
+
+download/toir	draw	4
+download/toir	q	2
+download/toir	upd	2
+
+download/tracker	acceptCounter	2
+
+download/visitors	go	2
+download/visitors	render	6
+
+download/wfm	kv	2
+download/wfm	load	2
+download/wfm	render	7
+
+download/xbrl	again	5
+download/xbrl	fail	3
+download/xbrl	render	6
+
+download/xcom	bindEvents	5
+download/xcom	buildMetadataUrl	2
+download/xcom	clone	2
+download/xcom	encodePath	2
+download/xcom	encodePathSegment	4
+download/xcom	escapeHtml	7
+download/xcom	fetchJson	7
+download/xcom	formatDuration	2
+download/xcom	init	7
+download/xcom	load	3
+download/xcom	loadMetadata	2
+download/xcom	normalizeName	3
+download/xcom	normalizeRows	2
+download/xcom	pad	2
+download/xcom	parseAttrs	2
+download/xcom	parseRefValue	2
+download/xcom	post	4
+download/xcom	renderMessage	2
+download/xcom	renderPresetOptions	2
+download/xcom	save	2
+download/xcom	setStatus	4
+download/xcom	trimValue	7
+
+js	Ee	2
+js	Me	2
+js	add	4
+js	apply	3
+js	call	2
+js	cellText	2
+js	cleanup	3
+js	clear	2
+js	close	4
+js	closeModal	7
+js	confirmMatches	2
+js	copyToClipboard	3
+js	draw	3
+js	e	2
+js	el	7
+js	esc	5
+js	escapeHtml	2
+js	evalFormula	2
+js	fetchPromise	2
+js	fmtDate	2
+js	getCookie	3
+js	getDisplayValue	2
+js	go	2
+js	h	3
+js	handleEscape	11
+js	init	6
+js	load	4
+js	loadTableRecords	2
+js	lt	2
+js	newApi	2
+js	nt	2
+js	num	7
+js	openDialog	2
+js	p	3
+js	pad	3
+js	pad2	2
+js	parseDate	4
+js	periodValues	2
+js	post	3
+js	postForm	2
+js	previewText	2
+js	push	2
+js	put	2
+js	q	2
+js	read	2
+js	refresh	4
+js	release	2
+js	render	8
+js	renderDropdown	2
+js	renderRecordOptions	2
+js	renderReport	2
+js	renderTags	2
+js	resultMessage	3
+js	run	4
+js	setCookie	2
+js	showTableSelector	2
+js	status	4
+js	str	2
+js	t	2
+js	updateAddButtonVisibility	2
+js	updateHiddenInput	2
