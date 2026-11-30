@@ -381,5 +381,12 @@ $emptyLightJson = json_encode(Snapshot_build("db5798snap", array(1001 => "READ")
 expect(strpos($emptyLightJson, '"ver":{}') !== FALSE, "пустой лёгкий: ver — {} на проводе (#5835)");
 $GLOBALS["DB"][5001][3] = $savedAttrs[5001]; $GLOBALS["DB"][5004][3] = $savedAttrs[5004];
 
+# 9б. Смешанный случай (#5835, ревью #5836 п.1): offline-таблицы в meta есть (BARRED-таблица в
+# meta остаётся, roles.md:236), но READ ни у одной — $read непустой, а Grant_1level даёт
+# BARRED/FALSE каждой, continue стоит до первого присваивания $verOf. ver всё равно {}.
+$barred = run_snapshot("ivan", array(1001 => "BARRED", 1004 => "BARRED", 5011 => "BARRED", 5013 => "BARRED"));
+expect(isset($barred["meta"]["1001"]) && isset($barred["meta"]["1004"]) && !isset($barred["rows"]["1001"]), "смешанный: offline-таблицы в meta, из rows молча (roles.md:236)");
+expect($barred["ver"] === array(), "смешанный: ver — {} (не null), ни одной таблицы с ver (#5835)");
+
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);
