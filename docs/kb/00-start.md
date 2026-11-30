@@ -110,6 +110,7 @@ curl -s -H "X-Authorization: <token>" "https://ideav.ru/{db}/xsrf?JSON"
 `restore`) поднимает предел до 300 c сам.
 
 ## Грабли
+- **Симптом:** POST `_m_*`/`_d_*` с `Content-Type: application/json` и заголовком `X-Authorization` отвечает `401 No authorization token provided`, хотя тот же заголовок работает на GET → **Причина:** при JSON-теле заголовки авторизации не читаются — токен нужен ключом в самом теле, рядом с `_xsrf` → **Фикс:** `POST /{db}/_m_set/{id}?JSON` с телом `{token, _xsrf, fields}`. *(30.11.2026, база sed)*
 - **Симптом:** `401 [{"error":"No authorization token provided"}]` → **Причина:** токен послан строкой запроса `?token=` (не читается) или нет параметра `JSON` в адресе/теле (без него заголовки не читаются) → **Фикс:** заголовок `X-Authorization` / `Authorization: Bearer`, cookie `idb_{db}` или form-поле `token=` и `JSON` в запросе *(issue #3000)*.
 - **Симптом:** с `Authorization: Bearer <токен>` (или Basic) — `401 No authorization token provided`, а с `X-Authorization` тот же токен работает → **Причина:** PHP запущен как CGI, и веб-сервер не передаёт ему заголовок `Authorization` → **Фикс:** `CGIPassAuth On` для сайта (на ideav.ru — `/etc/apache2/vhosts-resources/ideav.ru/cgi-pass-auth.conf`, 29.10.2026) или `X-Authorization`, который доходит всегда *(issue #5309)*.
 - **Симптом:** POST `_m_*`/`_d_*` отвергается → **Причина:** нет `_xsrf` (нужен даже при cookie-сессии) → **Фикс:** получить `/{db}/xsrf?JSON` и слать в теле *(2026-06)*.
