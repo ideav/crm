@@ -335,6 +335,12 @@
         return DEFAULT_ORDER_STATUS_ID;
     }
 
+    // Варианты справочника статусов заказа, загруженные для формы.
+    function orderStatusOptions() {
+        var col = getColumn(state.orderColumns, 'status');
+        return col && col.reqId ? (state.refOptions[col.reqId] || []) : [];
+    }
+
     function ensureDefaultOrderStatusOption(options) {
         var list = (options || []).slice();
         if (!findRefOption(list, defaultOrderStatusId(list))) {
@@ -1007,7 +1013,8 @@
             clientId: clientSel ? clientSel.value : '',
             managerId: typeof window.uid !== 'undefined' ? window.uid : (typeof uid !== 'undefined' ? uid : ''),
             created: todayIso(),
-            status: statusSel && statusSel.value ? statusSel.value : DEFAULT_ORDER_STATUS_ID,
+            status: statusSel && statusSel.value ? statusSel.value
+                : defaultOrderStatusId(orderStatusOptions()),
             dueDate: dueDateEl ? dueDateEl.value : '',
             notes: notesEl ? notesEl.value : '',
             xsrf: getXsrf()

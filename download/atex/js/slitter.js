@@ -513,16 +513,14 @@
         return round3(total);
     }
 
-    // Сортировка партий по дате прихода (FIFO: раньше пришло — раньше расходуем).
-    // Стабильная: при равных датах сохраняет исходный порядок.
+    // Сортировка партий по дате прихода (FIFO: раньше пришло — раньше расходуем) — тот же
+    // ключ дня, что у планировщика и склада (C.dateKey); без даты — в конец; в один день —
+    // меньший id, затем исходный порядок.
     function sortFifo(batches) {
-        return (batches || []).map(function(b, i) { return { b: b, i: i }; })
+        return (batches || []).map(function(b, i) { return { b: b, i: i, k: dateKey(b && b.date) }; })
             .sort(function(a, c) {
-                var da = String(a.b.date || '');
-                var dc = String(c.b.date || '');
-                if (da < dc) return -1;
-                if (da > dc) return 1;
-                return a.i - c.i;
+                if (a.k !== c.k) return a.k < c.k ? -1 : 1;
+                return C.compareIds(a.b.id, c.b.id) || a.i - c.i;
             })
             .map(function(x) { return x.b; });
     }
@@ -1660,6 +1658,7 @@
         isWaitingStatus: isWaitingStatus,
         isPauseStatus: isPauseStatus,
         isActiveBatch: isActiveBatch,
+        sortFifo: sortFifo,
         todayISO: todayISO,
         dateFromQuery: dateFromQuery,      // #4808: день пульта из адреса (временный тестовый вход)
         dateKey: dateKey,
@@ -2346,7 +2345,7 @@
                 runLength: valAny(CUT_RUN_LENGTH_NAMES),
                 startedAt: valAny(CUT_STARTED_NAMES),
                 inWork: val(CUT_REQ.inWork),         // #3557: булев «В работе» (1162)
-                finishedAt: val(CUT_REQ.finishedAt), // #3557: «Закончено» (16411)
+                finishedAt: valAny(S.CUT_REQ_NAMES.finished), // #3557: «Закончено» (16411)
                 status: STATUSES[0],
                 notes: val(CUT_REQ.notes),
                 winding: val(CUT_REQ.winding), // #3566 #2: направление (тип) намотки
