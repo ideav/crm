@@ -165,7 +165,7 @@
                             headIdx = -1;
                         } else {
                             headIdx = ops.length;
-                            ops.push({ op: 'new', id: 'Заявка подразделения', up: 1, fields: Object.assign({ 'Заявка подразделения': reqName, 'Статус заявки': 'На согласовании' }, fields) });
+                            ops.push({ op: 'new', id: 'Заявка подразделения', up: 1, fields: C.newRequestHead(reqName, fields) });
                         }
                         lines.forEach(function (l) {
                             if (!l.nom || !l.qty) return;

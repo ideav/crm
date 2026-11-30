@@ -117,6 +117,13 @@
     }
     /* Сумма позиций [{qty, price}] */
     function sumRows(rows) { return round2(rows.reduce(function (s, r) { return s + num(r.qty) * num(r.price); }, 0)); }
+    /* Поля шапки новой заявки. «Статус заявки» не передаётся: у руководителя подразделения он
+       только на чтение, начальное «На согласовании» ставит default реквизита. */
+    function newRequestHead(name, fields) {
+        var h = { 'Заявка подразделения': name };
+        Object.keys(fields).forEach(function (k) { if (k !== 'Статус заявки') h[k] = fields[k]; });
+        return h;
+    }
     function toCsv(rows, cols) {
         var esc = function (v) { v = v === undefined || v === null ? '' : String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
         return cols.map(function (c) { return esc(c[1]); }).join(';') + '\n' +
@@ -126,6 +133,6 @@
         num: num, round2: round2, roundUpTo: roundUpTo, toIso: toIso, addDays: addDays, diffDays: diffDays,
         avgDaily: avgDaily, weekly: weekly, daysLeft: daysLeft, reorderPoint: reorderPoint, targetStock: targetStock,
         planRow: planRow, requestCheck: requestCheck, approveStatus: approveStatus, groupBySupplier: groupBySupplier,
-        etaDate: etaDate, deficitSummary: deficitSummary, sumRows: sumRows, toCsv: toCsv
+        etaDate: etaDate, deficitSummary: deficitSummary, sumRows: sumRows, newRequestHead: newRequestHead, toCsv: toCsv
     };
 });
