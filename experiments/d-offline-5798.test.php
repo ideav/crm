@@ -54,7 +54,7 @@ function extract_function_source($source, $name){
 $source = file_get_contents(__DIR__."/../index.php");
 # eval не наследует неймспейс файла — неймспейс задаём явно (#5482);
 # unqualified-вызовы резолвят Test5798 первыми (заглушки), глобальное — фолбэком (FieldAttrs*).
-eval("namespace ".__NAMESPACE__.";\n".extract_function_source($source, "D_toggle_offline"));
+eval("namespace ".__NAMESPACE__.";\n".extract_function_source($source, "D_toggle_offline").extract_function_source($source, "D_set_offline_n"));
 $GLOBALS["z"] = "db5798";
 
 function run($user, $grants, $q1, $q2){
@@ -92,10 +92,29 @@ $r = run("admin", array(401 => "WRITE"), array(array("id" => "401", "t" => "401"
 expect(isset($r["updated"][0]) && $r["updated"][0] == array("701", ''),
     "повторный вызов снимает флаг (val = \"\")", json_encode($r));
 
-// 6) флаг доезжает до metadata (FieldAttrsPublic = весь parsed)
+// 6) флаг и лимит «последние N» доезжают до metadata (FieldAttrsPublic = весь parsed)
 $pub = FieldAttrsPublic('{"offline":true}');
 expect(isset($pub["offline"]) && $pub["offline"] === true, "offline виден в field_attrs метаданных");
+$pub = FieldAttrsPublic('{"offline_n":500}');
+expect(isset($pub["offline_n"]) && $pub["offline_n"] === 500, "offline_n виден в field_attrs метаданных");
 
-if($failures){ echo "\n$failures FAIL\n"; exit(1); }
+// 7) D_set_offline_n: set 500 / clear 0 / отказ на отрицательном
+$GLOBALS["__rows_queue"] = array(array(array("id" => "401", "t" => "401")), array(array("id" => "701", "val" => "")));
+$GLOBALS["GRANTS"] = array(401 => "WRITE");
+$GLOBALS["__updated"] = array(); $GLOBALS["__inserted"] = array();
+\Test5798\D_set_offline_n(401, 500);
+expect(isset($GLOBALS["__updated"][0]) && $GLOBALS["__updated"][0] == array("701", '{"offline_n":500}'),
+    "offline_n=500: Update_Val self-descriptor", json_encode($GLOBALS["__updated"]));
+$GLOBALS["__rows_queue"] = array(array(array("id" => "401", "t" => "401")), array(array("id" => "701", "val" => '{"offline":true,"offline_n":500}')));
+$GLOBALS["__updated"] = array(); $GLOBALS["__inserted"] = array();
+\Test5798\D_set_offline_n(401, 0);
+expect(isset($GLOBALS["__updated"][0]) && $GLOBALS["__updated"][0] == array("701", '{"offline":true}'),
+    "offline_n=0: лимит снят, флаг offline не тронут", json_encode($GLOBALS["__updated"]));
+$GLOBALS["__rows_queue"] = array(array(array("id" => "401", "t" => "401")));
+$GLOBALS["GRANTS"] = array(401 => "WRITE");
+try { \Test5798\D_set_offline_n(401, -5); expect(FALSE, "отрицательный лимит — отказ", "не упал"); }
+catch(MyDie $d){ expect(strpos($d->getMessage(), "Неверный лимит") !== FALSE, "отрицательный лимит — отказ", $d->getMessage()); }
+
+if($failures){ echo "\n$failures D_set_offline_n FAIL\n"; exit(1); }
 echo "\nOK\n";
 exit(0);

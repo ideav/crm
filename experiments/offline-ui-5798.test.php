@@ -162,6 +162,8 @@ expect($pos !== FALSE && strpos(substr($page, $pos, 400), '{\"offline\":true}') 
 expect(strpos($page, "Offline-таблица (доступна без сети в мобильном)") !== FALSE,
     "edit_types: чекбокс Offline-таблица в сборке меню таблицы");
 expect(strpos($page, "toggleOffline") !== FALSE, "edit_types: переключение зовёт toggleOffline");
+expect(strpos($page, "Offline: последние N записей (0 — все)") !== FALSE, "edit_types: поле «последние N» в сборке меню таблицы");
+expect(strpos($page, "setOfflineN") !== FALSE, "edit_types: поле зовёт setOfflineN");
 
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
 exit($failures ? 1 : 0);
