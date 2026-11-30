@@ -55,6 +55,7 @@
 .trk-col { flex: 0 0 230px; background: var(--t-card); border: 1px solid var(--t-line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .trk-col-fin { flex-basis: 170px; opacity: .85; }
 .trk-col-dead { border: 2px dashed var(--t-red); }
+.trk-col-overwip { border: 2px solid var(--t-red); background: var(--t-red-soft); }
 .trk-col header { padding: 2px 4px 6px; border-bottom: 1px solid var(--t-line); }
 .trk-count { display: inline-block; min-width: 22px; text-align: center; border-radius: 999px; background: var(--t-line); font-size: 12px; padding: 0 6px; }
 .trk-card { border: 1px solid var(--t-line); border-left: 4px solid var(--t-blue); border-radius: 8px; padding: 7px 9px; background: var(--t-bg); cursor: pointer; }

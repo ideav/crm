@@ -229,11 +229,57 @@
     }
     function money(x) { var n = Math.round(num(x)); return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'; }
 
+    /* WIP-лимиты (crm#5847): шаги, где заявок сейчас строго больше «Лимита, шт». 0/пусто = без лимита. */
+    function wipOver(spec, reqs) {
+        return (spec.steps || []).map(function (s) {
+            var limit = num(s.wip);
+            return { step: s.name, limit: limit, count: (reqs || []).filter(function (q) { return q.step === s.name; }).length };
+        }).filter(function (x) { return x.limit > 0 && x.count > x.limit; });
+    }
+
+    /* md5 нижним hex, строки в UTF-8 (crm#5849: контракт нитей ИИ-чата «task:477:<id>» и «digest:<db>»). */
+    function md5(str) {
+        var s = unescape(encodeURIComponent(String(str)));
+        function cmn(q, a, b, x, sh, t) { a = (((a + q) | 0) + ((x + t) | 0)) | 0; return (((a << sh) | (a >>> (32 - sh))) + b) | 0; }
+        function ff(a, b, c, d, x, sh, t) { return cmn((b & c) | (~b & d), a, b, x, sh, t); }
+        function gg(a, b, c, d, x, sh, t) { return cmn((b & d) | (c & ~d), a, b, x, sh, t); }
+        function hh(a, b, c, d, x, sh, t) { return cmn(b ^ c ^ d, a, b, x, sh, t); }
+        function ii(a, b, c, d, x, sh, t) { return cmn(c ^ (b | ~d), a, b, x, sh, t); }
+        var x = [], n = s.length, i;
+        for (i = 0; i < n; i += 4) x[i >> 2] = s.charCodeAt(i) | (i + 1 < n ? s.charCodeAt(i + 1) << 8 : 0) | (i + 2 < n ? s.charCodeAt(i + 2) << 16 : 0) | (i + 3 < n ? s.charCodeAt(i + 3) << 24 : 0);
+        x[n >> 2] = (x[n >> 2] || 0) | (0x80 << ((n % 4) * 8));
+        var words = (((n + 8) >> 6) + 1) * 16;
+        x[words - 2] = n * 8; /* длина в битах — слово 14 последнего блока (x[15] остаётся нулём) */
+        var a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+        for (i = 0; i < words; i += 16) {
+            var oa = a, ob = b, oc = c, od = d;
+            a = ff(a, b, c, d, x[i] || 0, 7, -680876936); d = ff(d, a, b, c, x[i + 1] || 0, 12, -389564586); c = ff(c, d, a, b, x[i + 2] || 0, 17, 606105819); b = ff(b, c, d, a, x[i + 3] || 0, 22, -1044525330);
+            a = ff(a, b, c, d, x[i + 4] || 0, 7, -176418897); d = ff(d, a, b, c, x[i + 5] || 0, 12, 1200080426); c = ff(c, d, a, b, x[i + 6] || 0, 17, -1473231341); b = ff(b, c, d, a, x[i + 7] || 0, 22, -45705983);
+            a = ff(a, b, c, d, x[i + 8] || 0, 7, 1770035416); d = ff(d, a, b, c, x[i + 9] || 0, 12, -1958414417); c = ff(c, d, a, b, x[i + 10] || 0, 17, -42063); b = ff(b, c, d, a, x[i + 11] || 0, 22, -1990404162);
+            a = ff(a, b, c, d, x[i + 12] || 0, 7, 1804603682); d = ff(d, a, b, c, x[i + 13] || 0, 12, -40341101); c = ff(c, d, a, b, x[i + 14] || 0, 17, -1502002290); b = ff(b, c, d, a, x[i + 15] || 0, 22, 1236535329);
+            a = gg(a, b, c, d, x[i + 1] || 0, 5, -165796510); d = gg(d, a, b, c, x[i + 6] || 0, 9, -1069501632); c = gg(c, d, a, b, x[i + 11] || 0, 14, 643717713); b = gg(b, c, d, a, x[i] || 0, 20, -373897302);
+            a = gg(a, b, c, d, x[i + 5] || 0, 5, -701558691); d = gg(d, a, b, c, x[i + 10] || 0, 9, 38016083); c = gg(c, d, a, b, x[i + 15] || 0, 14, -660478335); b = gg(b, c, d, a, x[i + 4] || 0, 20, -405537848);
+            a = gg(a, b, c, d, x[i + 9] || 0, 5, 568446438); d = gg(d, a, b, c, x[i + 14] || 0, 9, -1019803690); c = gg(c, d, a, b, x[i + 3] || 0, 14, -187363961); b = gg(b, c, d, a, x[i + 8] || 0, 20, 1163531501);
+            a = gg(a, b, c, d, x[i + 13] || 0, 5, -1444681467); d = gg(d, a, b, c, x[i + 2] || 0, 9, -51403784); c = gg(c, d, a, b, x[i + 7] || 0, 14, 1735328473); b = gg(b, c, d, a, x[i + 12] || 0, 20, -1926607734);
+            a = hh(a, b, c, d, x[i + 5] || 0, 4, -378558); d = hh(d, a, b, c, x[i + 8] || 0, 11, -2022574463); c = hh(c, d, a, b, x[i + 11] || 0, 16, 1839030562); b = hh(b, c, d, a, x[i + 14] || 0, 23, -35309556);
+            a = hh(a, b, c, d, x[i + 1] || 0, 4, -1530992060); d = hh(d, a, b, c, x[i + 4] || 0, 11, 1272893353); c = hh(c, d, a, b, x[i + 7] || 0, 16, -155497632); b = hh(b, c, d, a, x[i + 10] || 0, 23, -1094730640);
+            a = hh(a, b, c, d, x[i + 13] || 0, 4, 681279174); d = hh(d, a, b, c, x[i] || 0, 11, -358537222); c = hh(c, d, a, b, x[i + 3] || 0, 16, -722521979); b = hh(b, c, d, a, x[i + 6] || 0, 23, 76029189);
+            a = hh(a, b, c, d, x[i + 9] || 0, 4, -640364487); d = hh(d, a, b, c, x[i + 12] || 0, 11, -421815835); c = hh(c, d, a, b, x[i + 15] || 0, 16, 530742520); b = hh(b, c, d, a, x[i + 2] || 0, 23, -995338651);
+            a = ii(a, b, c, d, x[i] || 0, 6, -198630844); d = ii(d, a, b, c, x[i + 7] || 0, 10, 1126891415); c = ii(c, d, a, b, x[i + 14] || 0, 15, -1416354905); b = ii(b, c, d, a, x[i + 5] || 0, 21, -57434055);
+            a = ii(a, b, c, d, x[i + 12] || 0, 6, 1700485571); d = ii(d, a, b, c, x[i + 3] || 0, 10, -1894986606); c = ii(c, d, a, b, x[i + 10] || 0, 15, -1051523); b = ii(b, c, d, a, x[i + 1] || 0, 21, -2054922799);
+            a = ii(a, b, c, d, x[i + 8] || 0, 6, 1873313359); d = ii(d, a, b, c, x[i + 15] || 0, 10, -30611744); c = ii(c, d, a, b, x[i + 6] || 0, 15, -1560198380); b = ii(b, c, d, a, x[i + 13] || 0, 21, 1309151649);
+            a = ii(a, b, c, d, x[i + 4] || 0, 6, -145523070); d = ii(d, a, b, c, x[i + 11] || 0, 10, -1120210379); c = ii(c, d, a, b, x[i + 2] || 0, 15, 718787259); b = ii(b, c, d, a, x[i + 9] || 0, 21, -343485551);
+            a = (a + oa) | 0; b = (b + ob) | 0; c = (c + oc) | 0; d = (d + od) | 0;
+        }
+        function hex(w) { var out = '', j; for (j = 0; j < 4; j++) { var bt = (w >>> (j * 8)) & 255; out += (bt < 16 ? '0' : '') + bt.toString(16); } return out; }
+        return hex(a) + hex(b) + hex(c) + hex(d);
+    }
+
     return {
         SIDES: SIDES, num: num, toIso: toIso, toDmy: toDmy, stamp: stamp, hoursBetween: hoursBetween, fmtHours: fmtHours, isFinal: isFinal, money: money,
         parseCond: parseCond, evalCond: evalCond, condText: condText, transitionState: transitionState, buildSpec: buildSpec, effectiveOut: effectiveOut,
         nextSteps: nextSteps, isUncertain: isUncertain, chain: chain, enteredAt: enteredAt, detect: detect, cameFrom: cameFrom, variants: variants,
         lint: lint, stuck: stuck, metrics: metrics, parties: parties, nextCode: nextCode, moveKind: moveKind, votePatch: votePatch, canVote: canVote,
-        acceptCounter: acceptCounter, queueActions: queueActions
+        acceptCounter: acceptCounter, queueActions: queueActions, wipOver: wipOver, md5: md5
     };
 });
