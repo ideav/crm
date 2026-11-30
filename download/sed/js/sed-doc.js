@@ -11,11 +11,12 @@
             W.rows('Версия документа', { F_U: id }),
             W.rows('Согласование', { ['F_' + W.tid('Документ')]: '@' + id }),
             W.rows('Журнал доступа', { ['F_' + W.tid('Документ')]: '@' + id, LIMIT: 50 }),
+            W.rows('Сотрудник'),
             W.soft('object/' + W.tid('Настройки СЭД') + '/?JSON_OBJ&NAMED')
         ]).then(function (r) {
             var doc = (r[0][0]);
             if (!doc) { W.fail(new Error('Документ не найден или закрыт маской роли')); return; }
-            var vers = r[1], steps = r[2], journal = r[3], settings = r[4][0] || {};
+            var vers = r[1], steps = r[2], journal = r[3], emps = r[4], settings = r[5][0] || {};
             var today = C.todayIso();
             var root = document.getElementById('sed-app');
             root.innerHTML = '';
@@ -24,7 +25,8 @@
             if (W.canWrite('Журнал доступа')) {
                 W.newRec('Журнал доступа', {
                     'Журнал доступа': 'Просмотр', 'Документ': id,
-                    'Кто': W.ctx.user, 'Логин': W.ctx.user, 'Когда': new Date().toISOString().slice(0, 19).replace('T', ' ')
+                    'Кто': (emps.filter(function (e) { return e['Логин сотрудника'] === W.ctx.user; })[0] || {})['Сотрудник'] || W.ctx.user,
+                    'Логин': W.ctx.user, 'Когда': new Date().toISOString().slice(0, 19).replace('T', ' ')
                 }).catch(function () {});
             }
 
