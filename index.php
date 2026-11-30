@@ -7563,7 +7563,7 @@ function Snapshot_build($db, $grants)
 			    continue;
 		    }
 		    $offlineIds[(int)$row["id"]] = TRUE;
-		    $offlineN[(int)$row["id"]] = max(0, (int)(isset($parsed["offline_n"]) ? $parsed["offline_n"] : 0));
+		    $offlineN[(int)$row["id"]] = min(SNAPSHOT_ROW_LIMIT, max(0, (int)(isset($parsed["offline_n"]) ? $parsed["offline_n"] : 0)));
 		    $granted = isset($grants[$row["id"]]) ? (string)$grants[$row["id"]]
 			    : (isset($grants[1]) ? (string)$grants[1] : "");
 		    $tbl = array("id" => (int)$row["id"], "up" => (int)$row["up"], "type" => (int)$row["t"]
@@ -7597,7 +7597,9 @@ function Snapshot_build($db, $grants)
 
 	# 2) rows: offline-таблицы + цели их ссылок — все записи роли, без пагинации, с масками.
 	# offline_n (#5798): offline-таблица отдаёт только последние N записей (по id — порядок
-	# создания); count при этом полный. Цели ссылок offline_n не режутся — справочники целиком.
+	# создания; зажато потолком SNAPSHOT_ROW_LIMIT); count при этом полный. Офлайн-справочник
+	# тоже режется своим N — недостающие записи донесённые связью (2в), не-offline справочники
+	# целиком.
 	$read = $offlineIds;
 	foreach($refOwners as $tid => $owners)
 	    $read[$tid] = TRUE;
@@ -7621,14 +7623,14 @@ function Snapshot_build($db, $grants)
 		$nCut = isset($offlineN[$tid]) ? (int)$offlineN[$tid] : 0;
 		if($nCut > 0){
 			# «последние N по дате»: count — полным прогулом без хранения, список — DESC LIMIT N
-			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up ORDER BY vals.id"
+			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
 				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
 					continue;	# запись вне масок роли не читается и по id (#1008, #5462)
 				$count++;
 			}
-			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up ORDER BY vals.id DESC LIMIT $nCut"
+			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id DESC LIMIT $nCut"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
 				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
@@ -7637,7 +7639,7 @@ function Snapshot_build($db, $grants)
 			}
 			$list = array_reverse($list, TRUE);	# выдача в порядке id ASC
 		}else{
-			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up ORDER BY vals.id"
+			$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tid AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 				, "Snapshot: rows of $tid");
 			while($row = mysqli_fetch_array($data_set)){
 				if($maskedOf[$tid] && (Rec_masks_denial((int)$row["id"], NULL, 0, FALSE) !== ""))
@@ -7683,7 +7685,7 @@ function Snapshot_build($db, $grants)
 			if(!isset($listOf[$tt][$one])) $miss[] = $one;
 		if(!count($miss))
 			continue;
-		$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tt AND vals.id IN(".implode(",", $miss).") AND vals.t!=vals.up ORDER BY vals.id"
+		$data_set = Exec_sql("SELECT vals.id, vals.t, vals.val, vals.up, vals.ord val_ord FROM $z vals WHERE vals.t=$tt AND vals.id IN(".implode(",", $miss).") AND vals.t!=vals.up AND vals.up!=0 ORDER BY vals.id"
 			, "Snapshot: missing of $tt");
 		$added = array();
 		while($row = mysqli_fetch_array($data_set)){
@@ -7703,11 +7705,15 @@ function Snapshot_build($db, $grants)
 		}
 		ksort($listOf[$tt]);
 	}
-	# 2г) сборка строк: r[0] — главное значение, далее значения колонок по позициям reqs meta
+	# 2г) сборка строк: r[0] — главное значение, далее значения колонок по позициям reqs meta;
+	# слоты массивовых колонок (arr_id) остаются "" — ключи r[] всегда сплошные 0..N,
+	# json_encode отдаёт массив, а не объект (ревью #5828 п.1)
 	foreach($listOf as $tid => $list){
 		$rows[$tid] = array("count" => $countOf[$tid], "rows" => array());
+		$nSlots = isset($meta[$tid]) ? count($meta[$tid]["reqs"]) : 0;
 		foreach($list as $id => $rec){
-			$r = array((string)$rec[2]);
+			$r = array_fill(0, $nSlots + 1, "");
+			$r[0] = (string)$rec[2];
 			if(isset($colTerms[$tid]))
 				foreach($colTerms[$tid] as $term => $pos)
 					$r[$pos] = isset($valsOf[$tid][$id][$term]) ? $valsOf[$tid][$id][$term] : "";

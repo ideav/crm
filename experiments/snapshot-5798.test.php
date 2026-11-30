@@ -53,6 +53,7 @@ $GLOBALS["DB"] = array(
     5011 => array(1001, 5021, 1, "Контрагент"), 5012 => array(1001, 2002, 2, "Сумма"),
     5022 => array(1002, 2002, 1, "Текст"), 5031 => array(1003, 2002, 1, "ИНН"),
     5013 => array(1001, 5023, 3, "Гриф-ссылка"), 5023 => array(0, 1004, 0, "Гриф-тип"),
+    5014 => array(1001, 2002, 4, "Партии"),   # массивовая колонка (arr_id) — слот r[] остаётся пустым
     5041 => array(1004, 2002, 1, "Гриф"),
     # записи
     7001 => array(1, 1001, 0, "З-2026-0101"), 7002 => array(1, 1001, 0, "З-2026-0102"),
@@ -105,7 +106,7 @@ function Exec_sql($sql, $msg){
                 $refVal = $ref !== NULL ? $GLOBALS["DB"][$ref][3] : ($typ !== NULL ? $typ[3] : "");
                 $out[] = array("id" => $obj["id"], "up" => $obj["up"], "t" => $obj["t"], "uniq" => $obj["ord"], "val" => $obj["val"]
                     , "req_t" => (string)$req["id"], "ref_id" => $req["t"], "ref" => $ref !== NULL ? (string)$ref : NULL
-                    , "attrs" => $req["val"], "ord" => $req["ord"], "base_typ" => $baseTyp, "req_val" => $refVal, "arr_id" => NULL);
+                    , "attrs" => $req["val"], "ord" => $req["ord"], "base_typ" => $baseTyp, "req_val" => $refVal, "arr_id" => ($req["id"] === "5014" ? "4999" : NULL));
             }
         }
         return new FakeResult($out);
@@ -234,7 +235,7 @@ expect(!isset($r["meta"]["153"]) && !isset($r["meta"]["391"]), "типы рек�
 expect($r["rows"]["1001"]["count"] === 3 && count($r["rows"]["1001"]["rows"]) === 3, "count соответствует числу строк снапшота");
 $ids = array_map(function($x){ return $x["i"]; }, $r["rows"]["1001"]["rows"]);
 expect($ids === array(7001, 7002, 7100), "подчинённые строки тоже в снапшоте");
-expect($r["rows"]["1001"]["rows"][0] === array("i" => 7001, "u" => 1, "o" => 0, "r" => array("З-2026-0101", "8001", "1200", "9500")), "строка — i/u/o/r: главное значение, далее значения колонок по порядку reqs (ссылка — id цели)");
+expect($r["rows"]["1001"]["rows"][0] === array("i" => 7001, "u" => 1, "o" => 0, "r" => array("З-2026-0101", "8001", "1200", "9500", "")), "строка — i/u/o/r: главное, значения по порядку reqs; массивовая колонка — пустой слот, ключи сплошные");
 
 # 3. BARRED и без гранта — молча из rows, в meta остаются (roles.md:236, #5786)
 $r = run_snapshot("ivan", array(1001 => "READ", 1004 => "BARRED"));
@@ -244,12 +245,10 @@ expect($r["rows"]["1001"]["count"] === 3, "ответ не роняется, о�
 $r = run_snapshot("ivan", $reader);
 # 1004 читается производным READ (по ссылке с 1001, Grant_1level); offline_n=1 отдаёт последнюю
 # запись (9501), 9500 за краем N донесён связью из 7001 («обновление при появлении связи»)
-file_put_contents("dbg1004.json", json_encode($r["rows"]["1004"]));
 $ids1004 = array_map(function($x){ return $x["i"]; }, $r["rows"]["1004"]["rows"]);
 expect(isset($r["rows"]["1004"]) && $ids1004 === array(9500, 9501), "цель ссылки — производный READ; 9500 за краем offline_n донесён связью");
 $r = run_snapshot("admin", array());
 expect(isset($r["rows"]["1004"]) && $r["rows"]["1004"]["count"] === 2, "admin: offline_n=1 — последняя запись, count полный");
-file_put_contents("dbg1004.json", json_encode($r["rows"]["1004"]));
 $ids1004 = array_map(function($x){ return $x["i"]; }, $r["rows"]["1004"]["rows"]);
 expect($ids1004 === array(9500, 9501), "admin: 9500 донесён связью, выдача в порядке id");
 
@@ -273,7 +272,7 @@ expect($r["menu"] === array(), "суперпользователь: меню р�
 $GLOBALS["MASK_DENIED"] = array();
 $r = run_snapshot("ivan", array(1001 => "READ", 1004 => "READ", 5011 => "BARRED"));
 expect($r["meta"]["1001"]["reqs"][0]["id"] === 5012, "BARRED-колонка скрыта из meta");
-expect($r["rows"]["1001"]["rows"][0]["r"] === array("З-2026-0101", "1200", "9500"), "BARRED-колонка: значения в r без дырок");
+expect($r["rows"]["1001"]["rows"][0]["r"] === array("З-2026-0101", "1200", "9500", ""), "BARRED-колонка: значения в r без дырок (слот массивовой колонки — пустой)");
 expect(!isset($r["rows"]["1003"]), "BARRED-ссылка: цель без производного READ не читается");
 
 echo $failures ? "\n$failures FAIL\n" : "\nвсе проверки пройдены\n";
