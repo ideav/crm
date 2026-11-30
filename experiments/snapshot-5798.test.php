@@ -153,9 +153,8 @@ function Exec_sql($sql, $msg){
         foreach(db_rows(function($id, $r) use ($recs){ return in_array($r[0], $recs); }) as $row){
             $cn++; $sl += strlen((string)$row["val"]); $sc += crc32((string)$row["val"]);
         }
-        if($tid === 1001){
-            $dbgVals = array();
-            foreach(db_rows(function($id, $r) use ($recs){ return in_array($r[0], $recs); }) as $row) $dbgVals[] = $row["val"];
+        return new FakeResult(array(array("cn" => (string)$cn, "sl" => (string)$sl, "sc" => (string)$sc)));
+    }
     if($msg === "Snapshot: values"){   # значения записей: up IN(...) ORDER BY up, ord, id
         preg_match('/up IN\(([^)]+)\)/', $sql, $m);
         $ids = array_map('intval', explode(",", $m[1]));
