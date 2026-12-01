@@ -95,15 +95,18 @@
       return p.to ? 'от ' + Core.rub(p.from) + ' до ' + Core.rub(p.to) + ' ₽' : 'от ' + Core.rub(p.from) + ' ₽';
     },
     // учётки демо-доступа (backlogram#976): строка колонки «Демо учётки» в формате
-    // «логин / пароль — роль», роль может содержать тире; мусорные строки отбрасываются
+    // «логин / пароль — роль», роль может содержать тире; мусорные строки отбрасываются.
+    // Гостевая учётка без пароля (backlogram#1056) — «логин — роль», без дроби: pass пустой
     demoAccounts: function (s) {
       return Core.splitLines(s).map(function (l) {
         var d = l.indexOf(' — ');
         var left = d < 0 ? l : l.slice(0, d), role = d < 0 ? '' : l.slice(d + 3).trim();
         var i = left.indexOf(' / ');
-        var login = i > 0 ? left.slice(0, i).trim() : '';
-        var pass = i > 0 ? left.slice(i + 3).trim() : '';
-        return login && pass ? { login: login, pass: pass, role: role } : null;
+        if (i > 0) {
+          var login = left.slice(0, i).trim(), pass = left.slice(i + 3).trim();
+          return login && pass ? { login: login, pass: pass, role: role } : null;
+        }
+        return left.trim() && role ? { login: left.trim(), pass: '', role: role } : null;
       }).filter(Boolean);
     },
     // блок «Демо» на странице решения: 1–2 учётки (кнопка «Открыть демо» — в шапке, здесь не дублируется);
@@ -115,7 +118,9 @@
         '<p class="sl-muted"><a href="' + e(s.demo) + '" target="_blank" rel="noopener">Открытая демо-копия</a> на вымышленных данных.</p>';
       if (s.demoAccounts.length) {
         h += '<ul class="sl-list sl-acc">' + s.demoAccounts.map(function (a) {
-          return '<li><code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>' +
+          return '<li>' + (a.pass
+            ? '<code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>'
+            : '<code>' + e(a.login) + '</code> — вход без пароля') +
             (a.role ? ' — ' + e(a.role) : '') + '</li>';
         }).join('') + '</ul>';
       } else {
