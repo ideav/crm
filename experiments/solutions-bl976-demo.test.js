@@ -21,6 +21,12 @@ assert.deepStrictEqual(C.demoAccounts(''), []);
 assert.deepStrictEqual(C.demoAccounts(null), []);
 // пароль с пробелом не рвётся, если « — » дальше
 assert.deepStrictEqual(C.demoAccounts('u / dva slova — роль')[0], { login: 'u', pass: 'dva slova', role: 'роль' });
+// backlogram#1056: гостевая учётка без пароля — «логин — роль», без дроби; мусор по-прежнему отбрасывается
+assert.deepStrictEqual(C.demoAccounts('guest — весь сервис на просмотр, без права правки')[0],
+  { login: 'guest', pass: '', role: 'весь сервис на просмотр, без права правки' });
+assert.deepStrictEqual(C.demoAccounts('мусор без дроби и без роли'), []);
+assert.deepStrictEqual(C.demoAccounts('guest — вход на просмотр\nhr / p — HR')[1],
+  { login: 'hr', pass: 'p', role: 'HR' });
 
 const s = C.normalize({
   id: '561', 'Решение': 'Онбординг', 'Опубликовано': '1', 'Адрес': 'onboarding',
@@ -35,6 +41,12 @@ assert.ok(html.indexOf('<section class="sl-demo">') === 0, html);
 assert.ok(html.indexOf('href="https://ideav.ru/onboard/"') > 0, html);
 assert.ok(html.indexOf('Открыть демо') < 0, 'кнопка «Открыть демо» только в шапке, в блоке не дублируется');
 assert.ok(html.indexOf('<code>hr</code> / <code>Demo-0001</code> — HR по адаптации') > 0, html);
+// гостевая учётка без пароля: логин кодом, «вход без пароля», без второго кода
+const g = C.normalize({ id: '7', 'Решение': 'X', 'Опубликовано': '1', 'Адрес': 'x',
+  'Демо ссылка': 'https://ideav.ru/x/', 'Демо учётки': 'guest — весь сервис на просмотр, без права правки' });
+const ghtml = C.demoHtml(g, '#/apply/7');
+assert.ok(ghtml.indexOf('<code>guest</code> — вход без пароля — весь сервис на просмотр, без права правки') > 0, ghtml);
+assert.ok(ghtml.indexOf('оставьте заявку') < 0, 'есть публичная гостевая учётка — «доступ по заявке» не показываем');
 const evil = C.normalize({ id: '2', 'Решение': 'X', 'Опубликовано': '1', 'Демо ссылка': 'https://ideav.ru/x/',
   'Демо учётки': 'a / p — <b>роль</b>' });
 assert.ok(C.demoHtml(evil, '#').indexOf('&lt;b&gt;роль&lt;/b&gt;') > 0);
