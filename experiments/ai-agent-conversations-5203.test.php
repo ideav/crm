@@ -136,6 +136,9 @@ callback($db, $j1, array("status"=>"done", "content"=>"12 сделок"));
 $j2 = ask($c2, "Добавь таблицу Склад");
 expect(is_array($GLOBALS["__capture"]) && isset($GLOBALS["__capture"]["conversation_id"]) && $GLOBALS["__capture"]["conversation_id"] === $c2,
     "#5203: второй диалог — свой conversation_id");
+# updatedAt — в секундах; при равенстве сверху более поздний createdAt (c2). Без паузы
+# быстрый CI укладывает все вопросы в одну секунду, и c1 уходит вниз (тест плавал).
+sleep(1);
 $j3 = ask($c1, "А закрытых?");
 callback($db, $j3, array("status"=>"done", "content"=>"5 закрытых"));
 
