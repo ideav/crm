@@ -96,11 +96,23 @@
         var next = C.nextSteps(M.spec, req), unc = C.isUncertain(M.spec, req), mine = req.login === P.ctx.user || P.isBA();
         var body = P.el('div', {}, [P.reqHead(req), unc ? P.el('p', { 'class': 'trk-alert', text: 'Неопределённость: у шага «' + req.step + '» нет продолжения.' }) : null,
             P.el('h4', { text: 'Почему она здесь' }), P.chainList(M, req)]);
-        var b = [{ text: 'Закрыть' }];
+        var b = [{ text: 'Обсудить с ИИ', fn: function () { P.discuss(req); } }, { text: 'Закрыть' }];
         if (mine && unc) b.push({ text: 'Куда дальше?', cls: 'trk-primary', fn: function () { P.whereNext(M, req); } });
         if (mine) next.forEach(function (t) { b.push({ text: '→ ' + t.to, cls: 'trk-primary', fn: function () { P.run(P.move(req, t.to), 'Передано по правилу: ' + t.to); } }); });
         P.modal(req.code + ' · ' + req.step, body, b, true);
     };
+    /* --- ИИ-агент: чат задачи (crm#5849) и дайджест (crm#5848) --- */
+    /* Открыть панель агента на нити id: новый openThread ядра (crm#5849); на панели без него — связка openPanel + openConversation. Не вошедшему — подсказка и ни одного запроса (зеркало aiAgentRequireUser). */
+    P.agentOpen = function (id) {
+        var chat = window.IntegramAiAgentChat;
+        if (!chat || !chat.isAgentAllowed || !chat.isAgentAllowed()) { P.toast('Чат ИИ-агента доступен после входа в базу', true); return; }
+        if (chat.openThread) { chat.openThread(id); return; }
+        if (!chat.openPanel || !chat.isChatId || !chat.isChatId(id)) { P.toast('Панель ИИ-агента недоступна на этой странице', true); return; }
+        chat.openPanel();
+        chat.openConversation(id);
+    };
+    /* Нить обсуждения заявки: md5('task:477:<id>'), «Заявка» — таблица 477 базы tracker; лента привязана к задаче. */
+    P.discuss = function (req) { P.agentOpen(C.md5('task:477:' + req.id)); };
     /* Новый шаг процесса по ходу: вводит бизнес-администратор, без релиза. */
     P.addStep = function (M) {
         var name = P.input('text', '', { placeholder: 'Например, «Юридическая экспертиза»' });

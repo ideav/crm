@@ -17,6 +17,7 @@
         a.next.forEach(function (t) { btns.push(P.btn('Сделал → ' + t.to, function () { P.run(P.move(q, t.to), 'Передано: ' + t.to); }, 'trk-primary trk-big')); });
         if (a.mine && a.uncertain) btns.push(P.btn('Куда дальше?', function () { P.whereNext(M, q); }, 'trk-warnbtn trk-big'));
         if (a.other) btns.push(P.btn('Другое…', function () { asIs(M, q); }, 'trk-big'));
+        btns.push(P.btn('Обсудить с ИИ', function () { P.discuss(q); }, 'trk-link'));
         btns.push(P.btn('Почему здесь', function () { P.reqCard(M, q); }, 'trk-link'));
         return P.el('div', { 'class': 'trk-qrow' + (a.uncertain ? ' trk-card-unc' : over ? ' trk-card-over' : '') }, [
             P.el('div', { 'class': 'trk-qinfo', html: '<b>' + P.esc(q.code) + '</b> · ' + P.esc(q.step) + (a.uncertain ? ' ' + P.badge('нет продолжения', 'bad') : over ? ' ' + P.badge('дольше норматива', 'warn') : '') +

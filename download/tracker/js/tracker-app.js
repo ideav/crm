@@ -55,7 +55,7 @@
             M.emps = r[2].map(function (x) { return { name: x['Сотрудник'], dept: x['Подразделение'], pos: x['Должность'], login: x['Логин'] }; });
             M.empByLogin = {}; M.emps.forEach(function (e) { M.empByLogin[e.login] = e; });
             M.kinds = r[3].map(function (x) { return x['Вид заявки']; });
-            M.steps = r[4].map(function (x) { return { id: x._id, name: x['Шаг процесса'], kind: x['Вид шага'], order: C.num(x['Порядок шага']), start: x['Стартовый шаг'] === '1' || x['Стартовый шаг'] === 'X', dept: x['Подразделение'], norm: C.num(x['Норматив, ч']), added: C.toIso(x['Шаг введён']), addedBy: x['Кто ввёл шаг'] }; });
+            M.steps = r[4].map(function (x) { return { id: x._id, name: x['Шаг процесса'], kind: x['Вид шага'], order: C.num(x['Порядок шага']), start: x['Стартовый шаг'] === '1' || x['Стартовый шаг'] === 'X', dept: x['Подразделение'], norm: C.num(x['Норматив, ч']), wip: C.num(x['Лимит, шт']), added: C.toIso(x['Шаг введён']), addedBy: x['Кто ввёл шаг'] }; });
             M.regs = r[5].map(function (x) { return { name: x['Пункт регламента'], step: x['Шаг процесса'], next: x['Рекомендуемый шаг'], text: x['Текст пункта'] }; });
             M.reqs = r[6].map(function (x) {
                 var q = { id: x._id, code: x['Заявка'], title: x['Суть заявки'], kind: x['Вид заявки'], dept: x['Подразделение'], initiator: x['Инициатор'], sum: C.num(x['Сумма заявки']), step: x['Шаг процесса'], exec: x['Исполнитель'], login: x['Логин исполнителя'], received: C.toIso(x['Поступила']), due: C.toIso(x['Срок']), since: C.toIso(x['В шаге с']) };
