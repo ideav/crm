@@ -1,7 +1,7 @@
 // Мерка к backlogram#1057: страница решения /solutions/<адрес> открывается только при наличии
 // templates/solutions/<адрес>.html (переходник на общий solution.html). Без него ядро отдаёт
 // страницу базы (info.html) — так открывались sed и procure.
-// rules: none (defect backlogram#1057)
+// rules: none (defect #1057)
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
