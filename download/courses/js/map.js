@@ -13,8 +13,9 @@
   // Возврат со страницы оплаты Точки: ?paid=<код> / ?payfail=<код> (courses-pay.php, courses#92);
   // ?promofail=<код> — промокод со скидкой не подошёл при создании оплаты (ideav/crm#5781)
   function payReturn() {
-    var m = /[?&](paid|payfail|promofail)=([a-z0-9_-]+)/.exec(location.search);
-    return m ? { ok: m[1] === 'paid', promo: m[1] === 'promofail', code: m[2] } : null;
+    // &why=admin|login — оплата не создана из-за входа (ideav/courses#214)
+    var m = /[?&](paid|payfail|promofail)=([a-z0-9_-]+)/.exec(location.search), w = /[?&]why=(admin|login)(?:&|#|$)/.exec(location.search);
+    return m ? { ok: m[1] === 'paid', promo: m[1] === 'promofail', code: m[2], why: m[1] === 'payfail' && w ? w[1] : '' } : null;
   }
   var payWait = 0, paidSent = {};
   // Цель course_paid — один раз за вкладку: флаг в модуле (перерисовки раз в 3 с) и в sessionStorage (перезагрузка той же вкладки)
@@ -32,6 +33,16 @@
     if (r.ok) paidGoal(r.code);
     if (r.promo) {
       root.appendChild(E('p', { class: 'card warn', text: 'Промокод не подошёл' + (c ? ' к курсу «' + c.title + '»' : '') + ': срок истёк или места закончились. Оплата не создана.' }));
+      return;
+    }
+    if (r.why === 'admin') { // системный admin — не ученик: доступ выдать некому
+      root.appendChild(E('div', { class: 'card warn' }, [E('p', { text: 'Вы вошли системным пользователем admin — у него нет учётной записи ученика, и открыть ему курс' + (c ? ' «' + c.title + '»' : '') + ' нельзя. Выйдите и войдите своим пользователем (по почте или через Яндекс), затем нажмите «Оплатить».' }),
+        E('div', { class: 'row' }, [E('button', { class: 'btn btn-primary', type: 'button', text: 'Выйти', onclick: function () { A.logout(); } })])]));
+      return;
+    }
+    if (r.why === 'login') {
+      root.appendChild(E('div', { class: 'card warn' }, [E('p', { text: 'Войдите, чтобы оплатить курс' + (c ? ' «' + c.title + '»' : '') + ': доступ откроется вашему пользователю.' }),
+        E('div', { class: 'row' }, A.loginButtons())]));
       return;
     }
     if (!r.ok) {

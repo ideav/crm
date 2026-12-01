@@ -198,11 +198,16 @@ function Cp_start_payment($cfg, $cookie, $code, $promo = ''){
         $me = Cp_json($cfg, 'GET', Cp_url($cfg, 'xsrf?JSON'), array('Cookie: ' . $cookie));
     } catch (Exception $e) {
         Cp_log($cfg, 'whoami_failed', array('error' => $e->getMessage()));
-        return array('error' => 'login', 'redirect' => $back);
+        $me = array();
     }
+    # Отказ из-за входа — с причиной для портала (ideav/courses#214): системный admin (id 0) не
+    # пользователь, доступ ему выдать некуда; гостю — войти.
     $uid = isset($me['id']) ? (string)$me['id'] : '';
-    if (!preg_match('/^\d+$/', $uid) || $uid === '0' || (isset($me['role']) && $me['role'] === 'guest'))
-        return array('error' => 'login', 'redirect' => $back);
+    if (!preg_match('/^\d+$/', $uid) || $uid === '0' || (isset($me['role']) && $me['role'] === 'guest')) {
+        $why = ($uid === '0' && isset($me['user']) && $me['user'] === 'admin') ? 'admin' : 'login';
+        Cp_log($cfg, 'pay_refused', array('why' => $why, 'course' => $code));
+        return array('error' => $why, 'redirect' => $site . '/courses/?payfail=' . $code . '&why=' . $why . '#/map');
+    }
     try {
         $tables = Cp_schema($cfg);
         if (Cp_has_access($cfg, $tables, $uid, $code)) return array('redirect' => $back);
