@@ -163,7 +163,7 @@ test('основание: ссылка на комментарий GitHub — ц
     assert.strictEqual(miss.code, 1, miss.out);
     assert.ok(miss.out.includes('не загружен'));
     assert.strictEqual(t.gate('RATCHET-OK: a | основание: #5854 «про переименование»', env).code, 0);
-    assert.strictEqual(t.gate('RATCHET-OK: a | основание: #5854 «про переименование»', { RATCHET_FIXTURES: fx }).code, 1);
+    assert.strictEqual(t.gate('RATCHET-OK: a | основание: #5854 «про переименование»', { RATCHET_FIXTURES: fx, GITHUB_REPOSITORY: '' }).code, 1);
   } finally {
     fs.rmSync(fx, { force: true });
   }
