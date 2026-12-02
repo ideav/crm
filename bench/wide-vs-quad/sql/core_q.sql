@@ -95,7 +95,7 @@ END;
 $$ LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE;
 
 -- Класс STRING → text (UTF-8 после тега).
--- CI-вариант (логин, #608): тег ⧺ fold ⧺ 0x00 ⧺ оригинал — отдаётся оригинал
+-- CI-вариант (логин): тег ⧺ fold ⧺ 0x00 ⧺ оригинал — отдаётся оригинал
 -- (как decodeBytea в core/valstore.ts). Чужой класс (INT, GEO…) — NULL, а не
 -- ошибка UTF-8: ILIKE по val_text(val) идёт и по строкам не-строкового класса.
 -- Пустой bytea (вставка без кодека) — пустая строка.
@@ -117,12 +117,12 @@ AS $$ SELECT decode('10', 'hex') || int8send(n # (-9223372036854775807 - 1)) $$
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE;
 
 -- text → класс STRING байт в байт: тег 0x30 ⧺ UTF-8 — как encodeString. Только
--- для секретов (PWD: хеш пароля, token, xsrf — решение 4 #608).
+-- для секретов (PWD: хеш пароля, token, xsrf).
 CREATE OR REPLACE FUNCTION public.val_enc_raw(s text) RETURNS bytea
 AS $$ SELECT decode('30', 'hex') || convert_to(s, 'UTF8') $$
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE;
 
--- text → класс STRING без учёта регистра (#625: так хранятся ВСЕ строки, кроме
+-- text → класс STRING без учёта регистра (так хранятся ВСЕ строки, кроме
 -- секретов): тег ⧺ fold(UTF-8) ⧺ 0x00 ⧺ оригинал(UTF-8) — как encodeStringCi
 -- (протокол 2026-09-19-val-index-prefix.md, п.3). Пустая строка — голый тег.
 -- fold = lower(s COLLATE "und-x-icu"): ICU root-локали, а не LC_CTYPE базы —
@@ -141,10 +141,10 @@ $$ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE;
 -- DATE `YYYYMMDD`, DATETIME unix-секунды с дробью до 6 знаков (µs-шкала),
 -- NUMBER — десятичное произвольной
 -- точности, класс DEC (val_enc_dec; округление по SIZE уже сделано в Node;
--- базового типа FLOAT в ядре нет — #689/#695),
+-- базового типа FLOAT в ядре нет),
 -- BOOLEAN — список истинных toBoolean, TERM — целое как ссылка
 -- (не-целое — STRING). UUID (16) — канон в нижнем регистре, не-uuid → NULL
--- (#436: прежде 16 звался REPORT_COLUMN и был вторым ссылочным типом).
+-- (прежде 16 звался REPORT_COLUMN и был вторым ссылочным типом).
 -- Остальное (и неизвестный тип) — STRING.
 -- Неразборное или вне int64 — NULL: вызывающая функция отвечает err_invalid_val
 -- (в bindData это 400), а в сравнении NULL просто ничего не находит.
@@ -163,18 +163,18 @@ BEGIN
   WHEN 4 THEN -- DATETIME: unix-секунды с дробью до 6 знаков → µs; больше 6 — NULL
     IF s !~ '^\s*-?\d+(\.\d{1,6})?\s*$' THEN RETURN NULL; END IF;
     n := trim(s)::numeric * 1000000;
-  WHEN 13 THEN -- NUMBER: класс DEC, произвольная точность (#695)
+  WHEN 13 THEN -- NUMBER: класс DEC, произвольная точность
     RETURN public.val_enc_dec(s);
   WHEN 11 THEN -- BOOLEAN
     RETURN public.val_enc_int(CASE WHEN lower(trim(s) COLLATE "und-x-icu") IN ('1', 'true', 'yes', 'y', 'да', 'on') THEN 1 ELSE 0 END);
   WHEN 6 THEN -- PWD: секрет (хеш уже посчитан в Node) — байт в байт
     RETURN public.val_enc_raw(s);
   WHEN 5 THEN -- TERM: номер термина/поля — INT как ссылка
-    -- (#608, решение 1; элемент гранта t=116 — #646); не-целое — STRING
+    -- (элемент гранта t=116); не-целое — STRING
     IF s !~ '^\s*-?\d+\s*$' THEN RETURN public.val_enc_text(s); END IF;
     n := trim(s)::numeric;
     IF n < -9223372036854775808 OR n > 9223372036854775807 THEN RETURN public.val_enc_text(s); END IF;
-  WHEN 16 THEN -- UUID (#436): канон в нижнем регистре, не-uuid → NULL
+  WHEN 16 THEN -- UUID: канон в нижнем регистре, не-uuid → NULL
     -- Зеркало `core/convert.normalizeUuid`: принимаются канон в любом регистре,
     -- `{…}`, `urn:uuid:` и 32 hex без дефисов — и сводятся к ОДНОЙ записи,
     -- иначе один uuid в двух формах лёг бы разными байтами. Спецзначения
