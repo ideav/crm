@@ -123,7 +123,10 @@
     if (access) {
       cta.appendChild(E('a', { class: 'btn btn-primary', href: startHref, text: started ? 'Продолжить' : 'Начать курс' }));
     } else if (guest) {
-      msg.textContent = 'Войдите, чтобы купить курс и сохранять прогресс.';
+      // оплата гостем без регистрации (ideav/courses#214) — для курса с оплатой через портал
+      var guestOwn = !c.payUrl && !c.free && Number(c.price) > 0 && A.guestPay && !A.core;
+      if (guestOwn) cta.appendChild(A.guestPay(c));
+      msg.textContent = guestOwn ? 'Уже есть учётная запись — войдите, прогресс сохранится.' : 'Войдите, чтобы купить курс и сохранять прогресс.';
       A.loginButtons().forEach(function (b) { cta.appendChild(b); });
     } else {
       var req = D.requests.filter(function (r) { return r['Курс'] === c.code && r['Статус'] !== 'reject' && A.refId(r['Пользователь']) === D.uid; })[0];
