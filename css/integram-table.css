@@ -3393,6 +3393,17 @@ td:has(.inline-editor-reference) {
     text-decoration: underline;
 }
 
+/* Colored value labels from dictionary "Цвет" column (issue #5846) */
+.ref-color-badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    white-space: nowrap;
+    vertical-align: baseline;
+}
+
 /* Any-record links — match ref-value-link styling (issue #1887) */
 .any-record-link {
     color: var(--md-primary);

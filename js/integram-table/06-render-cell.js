@@ -68,6 +68,11 @@
                 }
             }
 
+            // Issue #5846: цветная метка из справочника — если у REF-колонки есть column.colors
+            // ({id записи: "#hex"} из metadata) и id значения известен, значение рисуется бейджем.
+            const refBadgeColor = (refValueId !== null && column.colors && /^[#][0-9a-fA-F]{3,8}$/.test(String(column.colors[refValueId] || ''))
+                ? String(column.colors[refValueId]) : null);
+
             // Check if this column has a style column
             if (this.styleColumns[column.id]) {
                 const styleColId = this.styleColumns[column.id];
@@ -250,6 +255,13 @@
                 const truncated = escapedValue.substring(0, 127);
                 // Properly escape all JavaScript special characters for use in onclick string literal
                 escapedValue = `${ truncated }${ this.renderShowFullValueLink(escapedValue) }`;
+            }
+
+            // Issue #5846: бейдж цветной метки — значение уже экранировано (XSS-safe),
+            // бейдж встаёт до ссылочной обёртки и попадает внутрь ссылки на запись.
+            if (refBadgeColor) {
+                const badgeTextColor = this.refBadgeTextColor(refBadgeColor);
+                escapedValue = `<span class="ref-color-badge" style="background:${ refBadgeColor }${ badgeTextColor ? `;color:${ badgeTextColor }` : '' }">${ escapedValue }</span>`;
             }
 
             // Track typeId computed in the edit icon block for use in editableAttrs
