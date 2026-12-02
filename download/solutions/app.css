@@ -34,7 +34,8 @@ a.sl-tag{color:inherit;text-decoration:none}a.sl-tag:hover{background:var(--sl-a
 .sl-actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
 .sl-list{padding-left:20px;margin:0}.sl-list li{margin:4px 0}
 .sl-steps{padding-left:22px;margin:0}.sl-steps li{margin:6px 0}
-.sl-back{color:var(--sl-mut);text-decoration:none;font-size:14px}
+.sl-back{display:inline-flex;align-items:center;gap:6px;background:var(--sl-soft);color:var(--sl-acc);font-weight:600;font-size:14px;text-decoration:none;padding:7px 14px;border-radius:999px;margin:2px 0 6px}
+.sl-back:hover{background:var(--sl-acc);color:var(--sl-acc-fg)}
 .sl-form{display:grid;gap:12px;max-width:560px;margin-top:12px}
 .sl-form label{display:grid;gap:4px;font-size:14px;color:var(--sl-mut)}
 .sl-form input,.sl-form textarea,.sl-form select{font:inherit;padding:9px 10px;border:1px solid var(--sl-line);border-radius:8px;background:var(--sl-card);color:var(--sl-fg);width:100%}
