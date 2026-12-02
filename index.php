@@ -13364,6 +13364,17 @@ function aiAgentRequireUser(){
     if($user === "" || $user === "guest")
         aiAgentError(t9n("[RU]ИИ-агент доступен только вошедшему пользователю базы.[EN]The AI agent is available only to a signed-in database user."), 403);
 }
+# #5873: действия, недоступные анонимному посетителю (пользователь guest входит без логина,
+# XSRF его сессии знает любой): скачивание URL сервером, ИИ-чат на ключах провайдеров,
+# серверное действие кнопки от имени action.user, отправка почты, выпуск и отзыв MCP-токенов.
+# Отвечает true, если действие $a (с сегментами адреса $com) гостю запрещено.
+function Guest_forbidden_action($a, $com){
+    if(!in_array($a, array("_m_fetchurl", "_m_action", "_mail", "_mcp_token", "_mcp_revoke"), true)
+        && !($a === "ai" && !(isset($com[3]) && $com[3] === "agent")))	# /ai/agent отсекает aiAgentRequireUser
+        return FALSE;
+    $user = aiAgentCurrentUser();
+    return $user === "" || $user === "guest";
+}
 # POST /{db}/ai/agent — поставить новый запрос ИИ-агенту.
 function aiAgentSubmitRequest($com){
     global $z;
@@ -17631,6 +17642,11 @@ if(Validate_Token())
 		$GLOBALS["dumpAPI"] = 1;
 	if(isset($GLOBALS["ROUTE_MISS"]))	# #5704: промах адреса по имени — ответ только вошедшему
 		Route_miss($GLOBALS["ROUTE_MISS"]);
+	if(Guest_forbidden_action($a, $com)){	# #5873
+		header("HTTP/1.0 403 Forbidden");
+		api_dump(json_encode(array("error" => t9n("[RU]Действие доступно только вошедшему пользователю базы[EN]This action is available only to a signed-in database user"))
+			, JSON_UNESCAPED_UNICODE), "guest.json");
+	}
     $_REQUEST = array_merge($_POST, $_GET);
     $up = isset($_REQUEST["up"]) ? (int)$_REQUEST["up"] : 0;
     $t = isset($_REQUEST["t"]) ? (int)$_REQUEST["t"] : 0;
