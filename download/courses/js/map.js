@@ -70,7 +70,11 @@
           access && !A.isGuest() ? E('a', { class: 'btn btn-sm', href: '#/meet/' + encodeURIComponent(c.code), text: 'Встречи' }) : null,
           E('span', { class: 'badge', text: access ? 'Пройдено: ' + doneN + ' из ' + ls.length : (c.price ? 'Закрыт · ' + c.price + ' ₽' : 'Закрыт') })])]);
       if (!access) {
-        if (A.isGuest()) { card.appendChild(E('p', { class: 'muted', text: 'Войдите, чтобы получить доступ к курсу.' })); card.appendChild(E('div', { class: 'row' }, A.loginButtons())); }
+        if (A.isGuest()) {
+          if (c.price && !c.free && !c.payUrl && !A.core) card.appendChild(guestPay(c)); // на ai.ideav.online (core.html) courses-pay.php нет
+          card.appendChild(E('p', { class: 'muted', text: c.price ? 'Уже есть учётная запись — войдите:' : 'Войдите, чтобы получить доступ к курсу.' }));
+          card.appendChild(E('div', { class: 'row' }, A.loginButtons()));
+        }
         var req = A.isGuest() ? null : D.requests.filter(function (r) { return r['Курс'] === c.code && A.refId(r['Пользователь']) === D.uid; })[0];
         if (!A.isGuest() && c.price) card.appendChild(E('div', { class: 'row' }, [E('a', { class: 'btn btn-primary', href: '/courses-pay.php?course=' + encodeURIComponent(c.code),
           onclick: function () { if (A.goal) A.goal('course_pay_click', c.code); }, text: 'Оплатить ' + Number(c.price).toLocaleString('ru-RU') + ' ₽' })]));
@@ -116,4 +120,71 @@
     return E('div', { class: 'row promo' }, [inp, btn, msg]);
   }
   A.promoForm = promoForm; // и на странице курса (catalog.js)
+
+  // Оплата гостем без регистрации (ideav/courses#214): почта, телефон по желанию, согласие, капча →
+  // POST /courses-pay.php. Сервер заводит учётную запись по почте, входит в неё и отдаёт ссылку оплаты;
+  // известная почта — {error:'exists'}: войти. Ключ капчи — публичный, как на start.html.
+  var CAPTCHA_KEY = 'ysc1_2EhhILbwBUoENgVrsbujEEPhih5dgPfh4Rs2WfImcd89ae95';
+  var GUEST_MSG = {
+    email: 'Проверьте адрес почты.', phone: 'Проверьте номер телефона или оставьте поле пустым.', agree: 'Нужно согласие с правилами.',
+    captcha: 'Подтвердите, что вы не робот.', course: 'Этот курс сейчас не продаётся.', origin: 'Откройте страницу курса заново и повторите.',
+    pay: 'Не удалось создать оплату. Попробуйте ещё раз или напишите в поддержку.'
+  };
+  function withCaptcha(fn) {
+    if (window.smartCaptcha) return fn();
+    var s = document.createElement('script');
+    s.src = 'https://smartcaptcha.yandexcloud.net/captcha.js';
+    s.addEventListener('load', fn);
+    document.head.appendChild(s);
+  }
+  function guestPay(c) {
+    var box = E('div', { class: 'guest-pay' });
+    var open = E('button', { class: 'btn btn-primary', type: 'button', text: 'Оплатить ' + A.priceText(c) + ' без регистрации' });
+    open.addEventListener('click', function () {
+      if (A.goal) A.goal('course_pay_click', c.code);
+      open.disabled = true;
+      var email = E('input', { class: 'inp', type: 'email', placeholder: 'Почта — на неё придут чек и пароль', autocomplete: 'email', required: true });
+      var phone = E('input', { class: 'inp', type: 'tel', placeholder: 'Телефон (по желанию)', autocomplete: 'tel' });
+      var agree = E('input', { type: 'checkbox' });
+      var cap = E('div', { class: 'guest-captcha' });
+      var msg = E('p', { class: 'muted small' });
+      var pay = E('button', { class: 'btn btn-primary', type: 'button', text: 'Оплатить ' + A.priceText(c) });
+      var token = '', widget = null;
+      withCaptcha(function () {
+        widget = window.smartCaptcha.render(cap, { sitekey: CAPTCHA_KEY, callback: function (t) { token = t; } });
+      });
+      pay.addEventListener('click', function () {
+        var em = (email.value || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { msg.textContent = GUEST_MSG.email; return; }
+        if (!agree.checked) { msg.textContent = GUEST_MSG.agree; return; }
+        if (!token) { msg.textContent = GUEST_MSG.captcha; return; }
+        pay.disabled = true;
+        msg.textContent = 'Создаём оплату…';
+        var fd = new FormData();
+        fd.append('course', c.code); fd.append('email', em); fd.append('phone', (phone.value || '').trim());
+        fd.append('agree', '1'); fd.append('smart-token', token);
+        fetch('/courses-pay.php', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && d.redirect && !d.error) { location.href = d.redirect; return; }
+          var err = (d && d.error) || 'pay';
+          token = '';
+          if (widget != null && window.smartCaptcha.reset) window.smartCaptcha.reset(widget);
+          pay.disabled = false;
+          if (err === 'exists') {
+            msg.textContent = 'Эта почта уже зарегистрирована на ideav.ru. Войдите — и оплатите курс из своего кабинета.';
+            msg.appendChild(E('span', { class: 'row' }, A.loginButtons()));
+            return;
+          }
+          msg.textContent = GUEST_MSG[err] || GUEST_MSG.pay;
+        }, function () { pay.disabled = false; msg.textContent = GUEST_MSG.pay; });
+      });
+      box.appendChild(E('div', { class: 'guest-pay-form' }, [email, phone,
+        E('label', { class: 'small' }, [agree, ' Согласен с ', E('a', { href: '/terms.html', target: '_blank', text: 'правилами использования' }),
+          ' и ', E('a', { href: '/privacy.html', target: '_blank', text: 'политикой конфиденциальности' })]),
+        cap, pay, msg,
+        E('p', { class: 'muted small', text: 'Учётная запись создастся по почте, пароль придёт письмом. Курс откроется сразу после оплаты.' })]));
+    });
+    box.appendChild(open);
+    return box;
+  }
+  A.guestPay = guestPay; // и на странице курса (catalog.js)
 })();
