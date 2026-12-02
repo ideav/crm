@@ -2,7 +2,7 @@
 // на странице её не замечают. Должна быть заметной плашкой: фон, отступы, акцентный цвет,
 // жирное начертание. Шаблоны обязаны подключать версию app.css с плашкой: ассет отдаётся
 // с immutable-кешем, правка без бампа ?v до посетителя не доходит (#5441).
-// rules: none (backlogram#1060)
+// rules: none (defect #1060) — backlogram#1060
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
