@@ -32,8 +32,24 @@
                 return j;
             });
     };
-    var metaP = null;
-    W.meta = function () { return metaP || (metaP = W.get('metadata?JSON=1').then(function (m) { var by = {}; m.forEach(function (t) { by[t.val] = t; }); W.metaBy = by; return by; })); };
+    /* Метаданные нужны каждому экрану до первого запроса данных: держим их в sessionStorage
+       (ключ - база и пользователь, срок 10 минут), чтобы переход между экранами не ждал лишний запрос. */
+    var metaP = null, META_TTL = 600000, metaKey = 'wfm-meta:' + W.ctx.db + ':' + W.ctx.user;
+    function metaCached() {
+        try {
+            var c = JSON.parse(window.sessionStorage.getItem(metaKey) || 'null');
+            return c && Date.now() - c.at < META_TTL && Array.isArray(c.m) ? c.m : null;
+        } catch (e) { return null; }
+    }
+    W.meta = function () {
+        if (metaP) return metaP;
+        var cached = metaCached();
+        metaP = (cached ? Promise.resolve(cached) : W.get('metadata?JSON=1').then(function (m) {
+            try { window.sessionStorage.setItem(metaKey, JSON.stringify({ at: Date.now(), m: m })); } catch (e) { /* хранилище недоступно - работаем без кеша */ }
+            return m;
+        })).then(function (m) { var by = {}; m.forEach(function (t) { by[t.val] = t; }); W.metaBy = by; return by; });
+        return metaP;
+    };
     W.tid = function (name) { return W.metaBy[name] && W.metaBy[name].id; };
     W.canWrite = function (name) { return !!(W.metaBy[name] && W.metaBy[name].granted === 'WRITE'); };
     W.canRead = function (name) { return !!W.metaBy[name]; };
@@ -49,10 +65,15 @@
         });
         return r;
     }
-    W.rows = function (name, up) {
-        var id = W.tid(name), out = [], PAGE = 2000;
+    /* Строки таблицы. up: id родителя подчинённой таблицы; 0 - записи всех родителей одним запросом
+       (ядро: F_U=0 -> vals.up!=0), родитель - в поле _up. range {from,to} (ГГГГ-ММ-ДД) фильтрует
+       по первой колонке-дате на сервере (FR_/TO_ с id таблицы). */
+    W.rows = function (name, up, range) {
+        var id = W.tid(name), out = [], PAGE = 5000;
+        var q = (up || up === 0 ? '&F_U=' + up : '') +
+            (range ? '&FR_' + id + '=' + range.from.replace(/-/g, '') + '&TO_' + id + '=' + range.to.replace(/-/g, '') : '');
         function page(off) {
-            return W.get('object/' + id + '/?JSON_OBJ&NAMED&LIMIT=' + off + ',' + PAGE + (up ? '&F_U=' + up : '')).then(function (j) {
+            return W.get('object/' + id + '/?JSON_OBJ&NAMED&LIMIT=' + off + ',' + PAGE + q).then(function (j) {
                 if (!Array.isArray(j)) throw new Error('Нет доступа к таблице «' + name + '»');
                 j.forEach(function (o) { out.push(norm(o)); });
                 return j.length < PAGE ? out : page(off + PAGE);

@@ -54,7 +54,7 @@
         viol.forEach(function (v) { if (v.type === 'coverage') covDay[v.date] = v; else { bad[key(v)] = v; if (v.type === 'rest') bad[v.emp + '|' + v.from] = v; } });
         var bar = W.el('div', { 'class': 'wfm-bar' }, [
             W.field('Подразделение', (function () { var s = W.select(depts, S.dept); s.onchange = function () { S.dept = s.value; render(host); }; return s; })()),
-            W.field('Месяц', (function () { var s = W.select(MONTHS, S.month); s.onchange = function () { S.month = s.value; render(host); }; return s; })()),
+            W.field('Месяц', (function () { var s = W.select(MONTHS, S.month); s.onchange = function () { S.month = s.value; load(host); }; return s; })()),
             g ? W.el('span', { html: 'Статус: ' + W.badge(g['Статус графика'], g['Статус графика'] === 'Опубликован' ? 'ok' : 'warn') }) : W.el('span', { text: 'График на месяц не создан' }),
             W.canWrite('Смена') && g ? W.btn('Добавить смену', function () { addShift(host); }) : null,
             W.canWrite('График') && g && g['Статус графика'] !== 'Опубликован' ? W.btn('Опубликовать', function () { publish(host); }, 'wfm-primary') : null
@@ -90,13 +90,21 @@
         host.appendChild(W.el('h2', { text: 'Нарушения (' + viol.length + ')' }));
         host.appendChild(viol.length ? W.el('ul', { 'class': 'wfm-list wfm-viol-list' }, viol.map(function (v) { return W.el('li', { text: W.violationText(M, v) }); })) : W.el('p', { 'class': 'wfm-sub', text: 'Нарушений нет.' }));
     }
-    W.mount(function (host) {
-        return Promise.all([W.loadSchedule(), W.rows('Календарь')]).then(function (r) {
+    /* Смены - только за месяц с запасом в неделю (W.monthWindow): вся таблица экрану не нужна. */
+    function load(host) {
+        host.textContent = 'Загрузка...';
+        return Promise.all([W.loadSchedule(W.monthWindow(S.month)), W.rows('Календарь')]).then(function (r) {
             M = r[0]; CAL = W.calendar(r[1]);
-            var h = hash(), depts = W.pickDept(M);
-            S.dept = depts.indexOf(h.dept) >= 0 ? h.dept : depts[0]; if (h.month) S.month = h.month;
+            var depts = W.pickDept(M);
+            if (depts.indexOf(S.dept) < 0) S.dept = depts[0];
             if (!S.dept) throw new Error('Нет доступных подразделений');
             render(host);
-        });
+        }).catch(W.fail);
+    }
+    W.mount(function (host) {
+        var h = hash();
+        if (h.month) S.month = h.month;
+        S.dept = h.dept || '';
+        return load(host);
     });
 })();

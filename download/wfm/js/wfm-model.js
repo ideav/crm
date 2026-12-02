@@ -3,9 +3,10 @@
     'use strict';
     var W = window.Wfm, C = W.core;
 
-    W.loadSchedule = function () {
-        var soft = function (n) { return W.rows(n).catch(function () { return []; }); }; /* графики и смены доступны не всем ролям */
-        return Promise.all([W.rows('Подразделение'), W.rows('Сотрудник'), soft('График'), soft('Смена'), W.rows('Шаблон смены'), W.rows('Правило'), W.rows('Статус')]).then(function (r) {
+    /* range {from,to}: смены только за период (фильтр на сервере); без range - все смены. */
+    W.loadSchedule = function (range) {
+        var soft = function (n, rg) { return W.rows(n, null, rg).catch(function () { return []; }); }; /* графики и смены доступны не всем ролям */
+        return Promise.all([W.rows('Подразделение'), W.rows('Сотрудник'), soft('График'), soft('Смена', range), W.rows('Шаблон смены'), W.rows('Правило'), W.rows('Статус')]).then(function (r) {
             var emps = W.map(r[1], 'Сотрудник'), m = { depts: r[0], emps: emps, graphs: r[2], tpls: r[4], statuses: r[6], rules: W.rules(r[5]) };
             m.tplBy = W.map(r[4], 'Шаблон смены');
             m.shifts = r[3].map(function (s) {
@@ -19,6 +20,9 @@
     };
     function monthRange(month) { var a = month + '-01', n = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate(); return [a, month + '-' + ('0' + n).slice(-2)]; }
     W.monthRange = monthRange;
+    /* Окно загрузки смен для месяца: неделя до и после. Отдых между сменами и серия из 7 смен
+       на стыке месяцев считаются по соседним дням, поэтому месяца ровно недостаточно. */
+    W.monthWindow = function (month) { var rg = monthRange(month); return { from: C.addDays(rg[0], -7), to: C.addDays(rg[1], 7) }; };
     /* Нарушения подразделения за месяц. Отдых и серии считаются по всем сменам сотрудника (граница месяцев не теряется). */
     W.violations = function (m, dept, month) {
         var rg = monthRange(month), shifts = m.shifts.filter(function (s) { return s.dept === dept; });
@@ -36,21 +40,21 @@
         if (v.type === 'night') return n + ': ночная смена при ограничении, ' + C.toDmy(v.date);
         return 'Покрытие ' + C.toDmy(v.date) + ': ' + v.count + ' из ' + v.min + ' человек';
     };
-    /* Все записи табелей, к которым есть доступ: [{emp,date,kind,code,plan,fact,night,hol,tabel}] */
-    W.loadFacts = function () {
-        return Promise.all([W.rows('Табель'), W.rows('Вид времени')]).then(function (r) {
-            var code = {}, reduces = {};
+    /* Записи табелей, к которым есть доступ: [{emp,date,kind,code,plan,fact,night,hol,tabel,tabelId}].
+       Все табели - одним запросом F_U=0; range {from,to} - только записи за период. Запись чужого
+       (недоступного) табеля отбрасывается. */
+    W.loadFacts = function (range) {
+        return Promise.all([W.rows('Табель'), W.rows('Вид времени'), W.rows('Запись табеля', 0, range)]).then(function (r) {
+            var code = {}, reduces = {}, tabelBy = {};
             r[1].forEach(function (k) { code[k['Вид времени']] = k['Код']; reduces[k['Вид времени']] = !!k['Уменьшает норму']; });
-            return Promise.all(r[0].map(function (t) { return W.rows('Запись табеля', t._id); })).then(function (z) {
-                var recs = [];
-                z.forEach(function (l, i) {
-                    l.forEach(function (x) {
-                        recs.push({ emp: x['Сотрудник'], date: C.toIso(x['Запись табеля']), kind: x['Вид времени'], code: code[x['Вид времени']] || '', reduces: !!reduces[x['Вид времени']],
-                            plan: C.num(x['Часы план']), fact: C.num(x['Часы факт']), night: C.num(x['Ночные часы']), hol: C.num(x['Праздничные часы']), tabel: r[0][i]['Табель'], id: x._id });
-                    });
-                });
-                return { tabels: r[0], kinds: r[1], recs: recs };
+            r[0].forEach(function (t) { tabelBy[t._id] = t; });
+            var recs = [];
+            r[2].forEach(function (x) {
+                var t = tabelBy[x._up]; if (!t) return;
+                recs.push({ emp: x['Сотрудник'], date: C.toIso(x['Запись табеля']), kind: x['Вид времени'], code: code[x['Вид времени']] || '', reduces: !!reduces[x['Вид времени']],
+                    plan: C.num(x['Часы план']), fact: C.num(x['Часы факт']), night: C.num(x['Ночные часы']), hol: C.num(x['Праздничные часы']), tabel: t['Табель'], tabelId: t._id, id: x._id });
             });
+            return { tabels: r[0], kinds: r[1], recs: recs };
         });
     };
     /* Накопленные часы вахтовика, норма на дату и прогноз на конец года. */
