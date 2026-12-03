@@ -54,6 +54,11 @@ check('ответ: номер строки исходника в ошибке я
     assert.strictEqual(a, b);
 });
 
+check('литерал SQL отката: \\r\\n, \\0, обратная косая и кавычка — escape-последовательностями', () => {
+    assert.strictEqual(R.q('a\r\nb\\c\'d\0'), "'a\\r\\nb\\\\c''d\\0'");
+    assert.strictEqual(R.q(null), 'NULL');
+});
+
 check('классы: одинаковые, ошибка одинаково, недетерминированные, ожидаемые, неожиданные', () => {
     const v = (a, b, c, err) => ({ old: { sig: a, err: !!err }, old2: { sig: b }, new: { sig: c } });
     const exp = new Map([['aaaaaaaaaaaa', 'фича']]);

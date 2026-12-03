@@ -29,7 +29,10 @@ function sql(db, text) {
         '--default-character-set=utf8mb4', '-N', '-B', '-r', db], { input: text, encoding: 'utf8', maxBuffer: 1 << 30 });
 }
 const rows = (out) => out.split('\n').filter((l) => l !== '').map((l) => l.split('\t'));
-const q = (v) => (v === null || v === undefined ? 'NULL' : `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`);
+// Строковый литерал SQL. \r, \n, \0, \x1a — escape-последовательностями: клиент mysql, читая SQL
+// со stdin, теряет \r в «\r\n» внутри литерала, и откат возвращал значение без него.
+const SQL_ESC = { '\\': '\\\\', "'": "''", '\r': '\\r', '\n': '\\n', '\0': '\\0', '\x1a': '\\Z' };
+const q = (v) => (v === null || v === undefined ? 'NULL' : `'${String(v).replace(/[\\'\r\n\0\x1a]/g, (c) => SQL_ESC[c])}'`);
 const tagOf = (server) => (/integram\.io|83\.166/.test(server) ? 'io' : 'ideav');
 const localDb = (b) => `${tagOf(b.server)}__${b.schema}`;
 const keyOf = (x) => `${x.server}|${x.schema}|${x.base}`;
@@ -335,5 +338,5 @@ function main(argv) {
     process.exit(2);
 }
 
-module.exports = { stamp, labelIds, plan, normResponse, classify, aggregate, triggersSql, qhash, journal, rollback, checksum, once, ensureAdmin, columns, autoInc, sql };
+module.exports = { stamp, labelIds, plan, normResponse, classify, aggregate, triggersSql, qhash, journal, rollback, checksum, once, ensureAdmin, columns, autoInc, sql, q };
 if (require.main === module) main(process.argv.slice(2));
