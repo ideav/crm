@@ -3452,25 +3452,33 @@ function Grant_1level($id)  # Check READ grant on the object
     global $z;
 	if($GLOBALS["GLOBAL_VARS"]["user"] == "admin")
 		return "WRITE";
+	# 5898: результат ниже зависит только от id таблицы и грантов роли — константа в рамках
+	# запроса, но Check_Grant зовёт функцию на каждую запись сырого дампа (до тысяч одинаковых
+	# SQL на одну выгрузку). static живёт один HTTP-запрос; в ключе — отпечаток грантов, чтобы
+	# смена роли/грантов в одном процессе (мерка 1449) не отдала чужой результат.
+	static $cache = array();
+	$ck = $id . "|" . md5(serialize(isset($GLOBALS["GRANTS"]) ? $GLOBALS["GRANTS"] : null));
+	if(isset($cache[$ck]))
+		return $cache[$ck];
 	elseif(isset($GLOBALS["GRANTS"][$id]))  # Explicit rights
 	{
 		if(($GLOBALS["GRANTS"][$id] == "READ") || ($GLOBALS["GRANTS"][$id] == "WRITE"))
-			return $GLOBALS["GRANTS"][$id];  # Granted
+			return $cache[$ck] = $GLOBALS["GRANTS"][$id];  # Granted
 		if($GLOBALS["GRANTS"][$id] === "BARRED")	# python2node#1449: явный BARRED сильнее READ, выведенного по ссылке
-			return FALSE;
+			return $cache[$ck] = FALSE;
 	}
 	elseif(isset($GLOBALS["GRANTS"][1]))  # ROOT rights defined
 		if(($GLOBALS["GRANTS"][1] == "READ") || ($GLOBALS["GRANTS"][1] == "WRITE"))
-			return $GLOBALS["GRANTS"][1];  # ROOT rights granted
+			return $cache[$ck] = $GLOBALS["GRANTS"][1];  # ROOT rights granted
 		
 	$data_set = Exec_sql("SELECT req.up FROM $z ref LEFT JOIN $z req ON req.t=ref.id WHERE ref.t=$id AND ref.up=0"
 	                        , "Check grants to parent of this as ref");
 	while($row = mysqli_fetch_array($data_set))
 	    if(isset($GLOBALS["GRANTS"][$row["up"]]))
     	    if(($GLOBALS["GRANTS"][$row["up"]] == "READ") || ($GLOBALS["GRANTS"][$row["up"]] == "WRITE"))
-    	        return "READ";
-	
-	return FALSE;
+    	        return $cache[$ck] = "READ";
+
+	return $cache[$ck] = FALSE;
 }
 # python2node#1449: карточка edit_obj/{id} открывается не-администратору по гранту на запись (Check_Grant READ)
 # или, без гранта, только для справочника — таблицы, на которую ссылается таблица с грантом роли (Grant_1level,
