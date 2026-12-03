@@ -8,6 +8,9 @@
 //
 //   node fetch.js --corpus <corpus.json> --out <каталог> sizes        # размеры, без выгрузки
 //   node fetch.js --corpus <corpus.json> --out <каталог> dump [--threads N] [--max-gb 20]
+//   node fetch.js --corpus <corpus.json> --out <каталог> subset --to <часть.json> [--servers ideav,io] [--max-table-gb N]
+//        — часть корпуса: только серверы из списка (метки ideav | io) и базы не больше N ГБ по sizes.json.
+//        dump выгружает только базы корпуса, переданного в --corpus.
 //
 // Корпус — `docs/scripts/set-census-5889.js --emit-corpus`. Каталог — вне репозитория:
 // дампы клиентские. Сервер корпуса → ssh-адрес: по IP в начале метки сервера.
@@ -25,10 +28,13 @@ function args(argv) {
         else if (a === '--threads') o.threads = Math.min(4, Math.max(1, +argv[++i]));
         else if (a === '--max-gb') o.maxGb = +argv[++i];
         else if (a === '--load-max') o.loadMax = +argv[++i];
+        else if (a === '--to') o.to = argv[++i];
+        else if (a === '--servers') o.servers = argv[++i].split(',');
+        else if (a === '--max-table-gb') o.maxTableGb = +argv[++i];
         else o.cmd = a;
     }
-    if (!o.corpus || !o.out || !/^(sizes|dump)$/.test(o.cmd)) {
-        process.stderr.write('usage: fetch.js --corpus c.json --out DIR sizes|dump [--threads N] [--max-gb 20]\n');
+    if (!o.corpus || !o.out || !/^(sizes|dump|subset)$/.test(o.cmd)) {
+        process.stderr.write('usage: fetch.js --corpus c.json --out DIR sizes|dump|subset [--threads N] [--max-gb 20] [--to f --servers ideav --max-table-gb N]\n');
         process.exit(2);
     }
     return o;
@@ -73,27 +79,35 @@ function dumpOne(o, server, t) {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${t.schema}.${t.base}.sql.gz`);
     if (fs.existsSync(file) && fs.statSync(file).size > 0) return Promise.resolve('есть');
-    const cmd = `${WAIT(o.loadMax)}; set -o pipefail; mysqldump --single-transaction --quick --skip-triggers --no-tablespaces --skip-add-locks --default-character-set=utf8mb4 ${ident(t.schema)} ${ident(t.base)} | gzip -c`;
+    const cmd = `${WAIT(o.loadMax)}; set -o pipefail; G=; mysqldump --help 2>/dev/null | grep -q set-gtid-purged && G=--set-gtid-purged=OFF; mysqldump $G --single-transaction --quick --skip-triggers --no-tablespaces --skip-add-locks --default-character-set=utf8mb4 ${ident(t.schema)} ${ident(t.base)} | gzip -c`;
     return new Promise((resolve, reject) => {
         const tmp = file + '.part';
         const ws = fs.createWriteStream(tmp);
         const p = spawn('ssh', ['-o', 'ConnectTimeout=15', sshOf(server), cmd], { stdio: ['ignore', 'pipe', 'inherit'] });
         p.stdout.pipe(ws);
-        p.on('close', (code) => ws.on('close', () => {
-            if (code !== 0) { fs.rmSync(tmp, { force: true }); reject(new Error(`дамп ${t.schema}.${t.base}: код ${code}`)); }
+        // Конец — когда закрылись и ssh, и файл (в любом порядке)
+        const code = new Promise((r) => p.on('close', r));
+        const written = new Promise((r) => ws.on('close', r));
+        Promise.all([code, written]).then(([c]) => {
+            if (c !== 0) { fs.rmSync(tmp, { force: true }); reject(new Error(`дамп ${t.schema}.${t.base}: код ${c}`)); }
             else { fs.renameSync(tmp, file); resolve(fs.statSync(file).size); }
-        }));
+        });
     });
 }
 
+const inCorpus = (corpus) => { const k = new Set(corpus.bases.map((b) => `${b.server}|${b.schema}|${b.base}`)); return (server, t) => k.has(`${server}|${t.schema}|${t.base}`); };
+
 async function dump(o, corpus) {
     const sz = fs.existsSync(path.join(o.out, 'sizes.json')) ? JSON.parse(fs.readFileSync(path.join(o.out, 'sizes.json'), 'utf8')) : sizes(o, corpus);
-    if (sz.bytes > o.maxGb * 2 ** 30) {
-        process.stderr.write(`суммарно ${(sz.bytes / 2 ** 30).toFixed(2)} ГБ > ${o.maxGb} ГБ — выгрузка не начата\n`);
+    const want = inCorpus(corpus);
+    const jobs = [];
+    for (const [server, s] of Object.entries(sz.servers)) for (const t of s.tables) if (want(server, t)) jobs.push([server, t]);
+    const bytes = jobs.reduce((a, [, t]) => a + t.bytes, 0);
+    process.stdout.write(`к выгрузке: баз ${jobs.length}, ${(bytes / 2 ** 30).toFixed(2)} ГБ\n`);
+    if (bytes > o.maxGb * 2 ** 30) {
+        process.stderr.write(`суммарно ${(bytes / 2 ** 30).toFixed(2)} ГБ > ${o.maxGb} ГБ — выгрузка не начата\n`);
         process.exit(3);
     }
-    const jobs = [];
-    for (const [server, s] of Object.entries(sz.servers)) for (const t of s.tables) jobs.push([server, t]);
     let i = 0, done = 0, fail = 0;
     async function worker() {
         while (i < jobs.length) {
@@ -107,10 +121,26 @@ async function dump(o, corpus) {
     if (fail) process.exitCode = 1;
 }
 
+// Часть корпуса по серверам и размеру баз
+function subset(o, corpus) {
+    const sz = JSON.parse(fs.readFileSync(path.join(o.out, 'sizes.json'), 'utf8'));
+    const size = {};
+    for (const [server, s] of Object.entries(sz.servers)) for (const t of s.tables) size[`${server}|${t.schema}|${t.base}`] = t.bytes;
+    const ok = (x) => (!o.servers || o.servers.includes(tagOf(x.server)))
+        && (o.maxTableGb === undefined || (size[`${x.server}|${x.schema}|${x.base}`] || 0) <= o.maxTableGb * 2 ** 30);
+    const out = Object.assign({}, corpus, { bases: corpus.bases.filter(ok), queries: corpus.queries.filter(ok),
+        subset: { servers: o.servers || null, maxTableGb: o.maxTableGb === undefined ? null : o.maxTableGb, from: corpus.queries.length } });
+    out.servers = [...new Set(out.bases.map((b) => b.server))];
+    fs.writeFileSync(o.to, JSON.stringify(out, null, 1));
+    const gb = out.bases.reduce((a, b) => a + (size[`${b.server}|${b.schema}|${b.base}`] || 0), 0) / 2 ** 30;
+    process.stdout.write(`часть корпуса: баз ${out.bases.length}, запросов ${out.queries.length} из ${corpus.queries.length}, ${gb.toFixed(2)} ГБ
+`);
+}
+
 if (require.main === module) {
     const o = args(process.argv.slice(2));
     fs.mkdirSync(o.out, { recursive: true });
     const corpus = JSON.parse(fs.readFileSync(o.corpus, 'utf8'));
-    if (o.cmd === 'sizes') sizes(o, corpus); else dump(o, corpus).catch((e) => { console.error(e); process.exit(1); });
+    if (o.cmd === 'sizes') sizes(o, corpus); else if (o.cmd === 'subset') subset(o, corpus); else dump(o, corpus).catch((e) => { console.error(e); process.exit(1); });
 }
 module.exports = { tagOf, sshOf };

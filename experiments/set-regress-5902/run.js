@@ -19,12 +19,13 @@ const path = require('node:path');
 
 const DB_CONTAINER = process.env.SET5902_DB || 'set5902-db';
 const DB_PASS = process.env.SET5902_DB_PASS || 'set5902pass';
+const DB_CLI = process.env.SET5902_DB_CLI || 'mysql';   // клиент в контейнере БД: mysql (MySQL 8) | mariadb
 const TOKEN = 'tok5902admin';
 const USER = 18, ROLE = 42, TOKEN_T = 125;
 
 // ── база ─────────────────────────────────────────────────────────────────────────────────────
 function sql(db, text) {
-    return execFileSync('docker', ['exec', '-i', DB_CONTAINER, 'mariadb', '-uroot', `-p${DB_PASS}`,
+    return execFileSync('docker', ['exec', '-e', `MYSQL_PWD=${DB_PASS}`, '-i', DB_CONTAINER, DB_CLI, '-uroot',
         '--default-character-set=utf8mb4', '-N', '-B', '-r', db], { input: text, encoding: 'utf8', maxBuffer: 1 << 30 });
 }
 const rows = (out) => out.split('\n').filter((l) => l !== '').map((l) => l.split('\t'));
@@ -40,11 +41,12 @@ function columns(db, t) {
 }
 function triggersSql(t, cols) {
     const obj = (p) => `JSON_OBJECT(${cols.map((c) => `'${c}',${p}.\`${c}\``).join(',')})`;
-    const tr = (ev, op, o, n) => `DROP TRIGGER IF EXISTS \`_j5902_${t}_${op}\`;\n`
+    // Тело триггера — BEGIN … END с «;» внутри: клиенту нужен другой разделитель (DELIMITER)
+    const tr = (ev, op, o, n) => `DROP TRIGGER IF EXISTS \`_j5902_${t}_${op}\`$$\n`
         + `CREATE TRIGGER \`_j5902_${t}_${op}\` AFTER ${ev} ON \`${t}\` FOR EACH ROW `
-        + `IF @j5902_off IS NULL THEN INSERT INTO _j5902 (tbl, op, o, n) VALUES ('${t}', '${op}', ${o}, ${n}); END IF;\n`;
+        + `BEGIN INSERT INTO _j5902 (tbl, op, o, n) VALUES ('${t}', '${op}', ${o}, ${n}); END$$\n`;
     return 'CREATE TABLE IF NOT EXISTS _j5902 (seq BIGINT AUTO_INCREMENT PRIMARY KEY, tbl VARCHAR(64) NOT NULL, op CHAR(1) NOT NULL, o LONGTEXT NULL, n LONGTEXT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n'
-        + tr('INSERT', 'I', 'NULL', obj('NEW')) + tr('UPDATE', 'U', obj('OLD'), obj('NEW')) + tr('DELETE', 'D', obj('OLD'), 'NULL');
+        + 'DELIMITER $$\n' + tr('INSERT', 'I', 'NULL', obj('NEW')) + tr('UPDATE', 'U', obj('OLD'), obj('NEW')) + tr('DELETE', 'D', obj('OLD'), 'NULL') + 'DELIMITER ;\n';
 }
 function autoInc(db, t) {
     return +rows(sql(db, `SELECT AUTO_INCREMENT FROM information_schema.tables WHERE table_schema='${db}' AND table_name='${t}';`))[0][0];
@@ -58,17 +60,17 @@ function ensureAdmin(db, t) {
     let uid = u.length ? +u[0][0] : 0;
     const out = [];
     if (!uid) {
-        uid = +rows(sql(db, `SET @j5902_off=1; INSERT INTO \`${t}\` (up, ord, t, val) VALUES (1, 0, ${USER}, 'admin'); SELECT LAST_INSERT_ID();`))[0][0];
+        uid = +rows(sql(db, `INSERT INTO \`${t}\` (up, ord, t, val) VALUES (1, 0, ${USER}, 'admin'); SELECT LAST_INSERT_ID();`))[0][0];
         out.push('создан пользователь admin');
     }
     const hasRole = rows(sql(db, `SELECT COUNT(*) FROM \`${t}\` r JOIN \`${t}\` rd ON rd.id=r.t AND rd.t=${ROLE} WHERE r.up=${uid};`))[0][0] !== '0';
     if (!hasRole) {
         let role = rows(sql(db, `SELECT id FROM \`${t}\` WHERE t=${ROLE} ORDER BY LOWER(val)='admin' DESC, id LIMIT 1;`));
-        let rid = role.length ? +role[0][0] : +rows(sql(db, `SET @j5902_off=1; INSERT INTO \`${t}\` (up, ord, t, val) VALUES (1, 0, ${ROLE}, 'admin'); SELECT LAST_INSERT_ID();`))[0][0];
-        sql(db, `SET @j5902_off=1; INSERT INTO \`${t}\` (up, ord, t, val) VALUES (${uid}, 0, ${rid}, '');`);
+        let rid = role.length ? +role[0][0] : +rows(sql(db, `INSERT INTO \`${t}\` (up, ord, t, val) VALUES (1, 0, ${ROLE}, 'admin'); SELECT LAST_INSERT_ID();`))[0][0];
+        sql(db, `INSERT INTO \`${t}\` (up, ord, t, val) VALUES (${uid}, 0, ${rid}, '');`);
         out.push('выдана роль');
     }
-    sql(db, `SET @j5902_off=1; DELETE FROM \`${t}\` WHERE up=${uid} AND t=${TOKEN_T} AND val=${q(TOKEN)}; INSERT INTO \`${t}\` (up, ord, t, val) VALUES (${uid}, 0, ${TOKEN_T}, ${q(TOKEN)});`);
+    sql(db, `DELETE FROM \`${t}\` WHERE up=${uid} AND t=${TOKEN_T} AND val=${q(TOKEN)}; INSERT INTO \`${t}\` (up, ord, t, val) VALUES (${uid}, 0, ${TOKEN_T}, ${q(TOKEN)});`);
     return { uid, notes: out };
 }
 
@@ -90,27 +92,40 @@ function prepare(o, corpus) {
 }
 
 // ── журнал и откат ───────────────────────────────────────────────────────────────────────────
+// Журнал — на всю схему: вызов базы пишет и в другие таблицы-базы той же схемы (счётчик базы
+// в центральной `my`), поэтому откатываются записи всех таблиц схемы, а сравниваются — отдельно
+// таблица запроса и «прочие таблицы». st.peers — {таблица → состояние} всех баз схемы.
+const peerOf = (st, tbl) => (!tbl || tbl === st.t ? st : (st.peers && st.peers[tbl]));
 function journal(st) {
-    return rows(sql(st.db, `SELECT seq, op, COALESCE(o,'null'), COALESCE(n,'null') FROM _j5902 WHERE tbl='${st.t}' ORDER BY seq;`))
-        .map(([seq, op, a, b]) => ({ seq: +seq, op, o: JSON.parse(a), n: JSON.parse(b) }));
+    return rows(sql(st.db, 'SELECT seq, tbl, op, COALESCE(o,\'null\'), COALESCE(n,\'null\') FROM _j5902 ORDER BY seq;'))
+        .map(([seq, tbl, op, a, b]) => ({ seq: +seq, tbl, op, o: JSON.parse(a), n: JSON.parse(b) }));
 }
-// Откат: обратный порядок, триггеры выключены переменной сеанса; затем AUTO_INCREMENT и сумма
+// Откат: обратный порядок, затем AUTO_INCREMENT и сумма. Триггеры пишут журнал и на откате:
+// строки отката удаляются вместе с обработанными в той же транзакции. Выключать журнал
+// переменной сеанса (@var в теле триггера) нельзя: MySQL 8 в триггере из кеша таблиц читал её
+// не у того сеанса, и часть записей ядра в журнал не попадала (проверено на стенде).
 function rollback(st, j, full) {
-    const T = '`' + st.t + '`';
-    const L = ['SET @j5902_off=1;', 'START TRANSACTION;'];
+    const L = ['START TRANSACTION;'];
     for (const e of j.slice().reverse()) {
+        const p = peerOf(st, e.tbl);
+        if (!p) throw new Error(`журнал: таблица ${e.tbl} не из корпуса`);
+        const T = '`' + p.t + '`';
         if (e.op === 'I') L.push(`DELETE FROM ${T} WHERE id=${+e.n.id};`);
-        else if (e.op === 'D') L.push(`INSERT INTO ${T} (${st.cols.map((c) => '`' + c + '`').join(',')}) VALUES (${st.cols.map((c) => q(e.o[c])).join(',')});`);
-        else L.push(`UPDATE ${T} SET ${st.cols.map((c) => `\`${c}\`=${q(e.o[c])}`).join(',')} WHERE id=${+e.n.id};`);
+        else if (e.op === 'D') L.push(`INSERT INTO ${T} (${p.cols.map((c) => '`' + c + '`').join(',')}) VALUES (${p.cols.map((c) => q(e.o[c])).join(',')});`);
+        else L.push(`UPDATE ${T} SET ${p.cols.map((c) => `\`${c}\`=${q(e.o[c])}`).join(',')} WHERE id=${+e.n.id};`);
     }
-    L.push(`DELETE FROM _j5902 WHERE tbl='${st.t}';`, 'COMMIT;');
-    if (j.some((e) => e.op === 'I')) L.push(`ALTER TABLE ${T} AUTO_INCREMENT=${st.ai};`);
-    L.push(`SELECT AUTO_INCREMENT FROM information_schema.tables WHERE table_schema='${st.db}' AND table_name='${st.t}';`);
-    if (full) L.push(`CHECKSUM TABLE ${T} EXTENDED;`);
+    // Журнал очищается целиком: обработанные строки и строки самого отката. Ядра в это время не
+    // пишут — откат идёт после settle(), когда у ядер нет соединений с БД.
+    L.push('DELETE FROM _j5902;', 'COMMIT;');
+    const touched = [...new Set(j.map((e) => peerOf(st, e.tbl)))];
+    if (!touched.includes(st)) touched.push(st);
+    for (const p of touched) if (j.some((e) => peerOf(st, e.tbl) === p && e.op === 'I')) L.push(`ALTER TABLE \`${p.t}\` AUTO_INCREMENT=${p.ai};`);
+    L.push(`SELECT table_name, AUTO_INCREMENT FROM information_schema.tables WHERE table_schema='${st.db}' AND table_name IN (${touched.map((p) => q(p.t)).join(',')});`);
+    if (full) L.push(`CHECKSUM TABLE \`${st.t}\` EXTENDED;`);
     const r = rows(sql(st.db, L.join('\n')));
-    const ai = +r[0][0];
-    const sum = full ? r[1][1] : st.sum;
-    return { ok: ai === st.ai && sum === st.sum, ai, sum };
+    const aiOk = touched.every((p) => r.some((x) => x[0] === p.t && +x[1] === p.ai));
+    const sum = full ? r[r.length - 1][1] : st.sum;
+    return { ok: aiOk && sum === st.sum, sum };
 }
 
 // ── нормализация ─────────────────────────────────────────────────────────────────────────────
@@ -129,20 +144,24 @@ function labelIds(s, map) {
     if (!map.size) return s;
     return s.replace(/\b\d+\b/g, (m) => (map.has(m) ? map.get(m) : m));
 }
-// Журнал → план изменений: без служебных строк нашего админа (xsrf, активность, токен), новые id — #n
+// Журнал → план изменений: без служебных строк сеанса нашего админа, новые id — #n.
+// writes — записи в таблицу запроса; записи в другие таблицы схемы входят в план строками «[таблица]».
 function plan(st, j, now) {
-    const own = (r) => r && (+r.id === st.admin || +r.up === st.admin);
-    const ev = j.filter((e) => !own(e.o) && !own(e.n));
-    const ids = [...new Set(ev.filter((e) => e.op === 'I').map((e) => String(e.n.id)))].sort((a, b) => a - b);
+    // служебные строки сеанса нашего админа: xsrf (40), активность (124), токен (125); прочее под ним — запись запроса
+    const own = (p, r) => r && +r.up === p.admin && [40, 124, 125].includes(+r.t);
+    const ev = j.map((e) => Object.assign({ p: peerOf(st, e.tbl) || st }, e)).filter((e) => !own(e.p, e.o) && !own(e.p, e.n));
+    const ids = [...new Set(ev.filter((e) => e.op === 'I' && e.p === st).map((e) => String(e.n.id)))].sort((a, b) => a - b);
     const map = new Map(ids.map((id, i) => [id, `#${i + 1}`]));
-    const show = (r) => (r ? st.cols.map((c) => `${c}=${r[c]}`).join(' ') : '');
-    const lines = ev.map((e) => labelIds(stamp(`${e.op} ${show(e.o)} => ${show(e.n)}`, now), map)).sort();
-    return { lines, map, writes: ev.length };
+    const show = (p, r) => (r ? p.cols.map((c) => `${c}=${r[c]}`).join(' ') : '');
+    const lines = ev.map((e) => (e.p === st ? '' : `[${e.p.t}] `) + labelIds(stamp(`${e.op} ${show(e.p, e.o)} => ${show(e.p, e.n)}`, now), map)).sort();
+    return { lines, map, writes: ev.filter((e) => e.p === st).length };
 }
 function normResponse(r, map, xsrf, now) {
     let s = r.text;
     if (xsrf) s = s.split(xsrf).join('<XSRF>');
     s = s.replace(/\b[0-9a-f]{22}\b/g, '<HEX22>');
+    // Номер строки исходника в ошибке ядра: у разных SHA разный, у таймаута — место, где оборвалось
+    s = s.replace(/"line":\d+/g, '"line":"<L>"').replace(/( on line | line )\d+/g, '$1<L>');
     s = labelIds(stamp(s, now), map);
     return `${r.status}\n${s}`;
 }
@@ -159,11 +178,28 @@ async function http(url, st, p, form) {
     const headers = { 'X-Authorization': TOKEN, 'X-Set5902-Db': st.db };
     const init = { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(120000) };
     if (form) { init.method = 'POST'; headers['Content-Type'] = 'application/x-www-form-urlencoded'; init.body = new URLSearchParams(form).toString(); }
-    try {
-        const r = await fetch(`${url}/${st.t}/${p}`, init);
-        return { status: r.status, text: await r.text() };
-    } catch (e) {
-        return { status: 0, text: 'fetch: ' + e.message, timeout: true };
+    // Повтор — только при обрыве соединения до ответа: соединение keep-alive, закрытое Apache
+    // за время отката, рвётся на первом байте (запрос до ядра не дошёл). Таймаут не повторяется.
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const r = await fetch(`${url}/${st.t}/${p}`, { ...init, signal: AbortSignal.timeout(120000) });
+            return { status: r.status, text: await r.text(), retries: attempt };
+        } catch (e) {
+            const code = (e.cause && e.cause.code) || '';
+            if (e.name !== 'TimeoutError' && attempt < 2 && /ECONNRESET|UND_ERR_SOCKET|EPIPE/.test(code)) continue;
+            return { status: 0, text: `fetch: ${e.message} ${code}`, timeout: true };
+        }
+    }
+}
+
+// Соединения ядер с БД (по TCP из контейнеров; обвязка ходит через сокет) — ждать, пока закроются
+async function settle(st, limitMs = 180000) {
+    const t0 = Date.now();
+    for (;;) {
+        const n = +rows(sql(st.db, "SELECT COUNT(*) FROM information_schema.processlist WHERE host NOT LIKE 'localhost%' AND user<>'event_scheduler';"))[0][0];
+        if (n === 0) return Date.now() - t0;
+        if (Date.now() - t0 > limitMs) return -1;
+        await new Promise((r) => setTimeout(r, 300));
     }
 }
 
@@ -177,12 +213,23 @@ async function once(url, st, rep, mode) {
         try { xsrf = JSON.parse(x.text)._xsrf; } catch (e) { xsrf = null; }
         res = await http(url, st, `report/${rep}?JSON_KV&confirmed=1`, { _xsrf: xsrf || '' });
     } else res = await http(url, st, `report/${rep}?JSON_KV`);
+    // Ответ пришёл, а ядро может ещё работать: при превышении времени ядро отдаёт 504 и продолжает
+    // писать. Ждём, пока у ядер не останется соединений с БД, и только тогда читаем журнал.
+    const late = await settle(st);
     const j = journal(st);
     const p = plan(st, j, now);
-    const rb = rollback(st, j, p.writes > 0);
+    let rb = rollback(st, j, p.writes > 0), lateWrites = 0;
+    // Запись после чтения журнала (соединение не закрылось за отведённое время) — откат ещё раз
+    for (let k = 0; k < 5; k++) {
+        await settle(st);
+        const more = journal(st);
+        if (!more.length) break;
+        rb = rollback(st, more, true);
+        lateWrites += more.length;
+    }
     const norm = normResponse(res, p.map, xsrf, now);
     return {
-        status: res.status, err: isError(res), rows: rowsOf(res), writes: p.writes, restored: rb.ok,
+        status: res.status, err: isError(res), rows: rowsOf(res), writes: p.writes, restored: rb.ok, settleMs: late, lateWrites,
         sig: sha(norm + '\n--\n' + p.lines.join('\n')), resp: sha(norm), plan: sha(p.lines.join('\n')),
         sample: norm.slice(0, 400), planLines: p.lines.slice(0, 50),
     };
@@ -206,6 +253,11 @@ function classify(variants, expected, h) {
 
 async function run(o, corpus) {
     const state = JSON.parse(fs.readFileSync(path.join(o.data, 'state.json'), 'utf8'));
+    const byDb = {};
+    for (const st of Object.values(state)) if (!st.missing) (byDb[st.db] = byDb[st.db] || {})[st.t] = st;
+    for (const st of Object.values(state)) if (!st.missing) Object.defineProperty(st, 'peers', { value: byDb[st.db], enumerable: false });
+    // Журнал схем пуст перед прогоном: остаток прошлого прогона откатывать нечем
+    for (const db of Object.keys(byDb)) sql(db, 'DELETE FROM _j5902;');
     const expected = loadExpected(o.expected);
     const done = new Set();
     if (o.resume && fs.existsSync(o.out)) {
@@ -283,5 +335,5 @@ function main(argv) {
     process.exit(2);
 }
 
-module.exports = { stamp, labelIds, plan, normResponse, classify, aggregate, triggersSql, qhash };
+module.exports = { stamp, labelIds, plan, normResponse, classify, aggregate, triggersSql, qhash, journal, rollback, checksum, once, ensureAdmin, columns, autoInc, sql };
 if (require.main === module) main(process.argv.slice(2));

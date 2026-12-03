@@ -11,7 +11,7 @@
 # dump/<ideav|io>/<схема>.<база>.sql.gz (fetch.js dump), sizes.json; сюда же пишутся state.json,
 # результаты и worktree старого ядра core-<sha>. Ожидаемые расхождения — TSV «хэш запроса<TAB>причина».
 #
-# Контейнеры set5902-db (MariaDB, том set5902-dbdata), set5902-old и set5902-new (Apache + mod_php,
+# Контейнеры set5902-db (MySQL 8.0 — движок ideav.ru; SET5902_DB_IMAGE=mariadb:… для MariaDB; том set5902-dbdata-<клиент>), set5902-old и set5902-new (Apache + mod_php,
 # образ стенда #5897) — только во внутренней сети set5902-net (--internal): CURL, почта и обратные
 # вызовы ядра наружу не выходят. Снаружи к ядрам ведут только шлюзы set5902-gw-old/-new (socat,
 # порт на 127.0.0.1). Схема базы выбирается заголовком X-Set5902-Db (SetEnvIf → INTEGRAM_DB_NAME,
@@ -22,12 +22,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 NET=set5902-net
 DB=set5902-db
-VOL=set5902-dbdata
+
 IMAGE=set5902-php
-DB_IMAGE=${SET5902_DB_IMAGE:-mariadb:11.4}
+DB_IMAGE=${SET5902_DB_IMAGE:-mysql:8.0}
+# Клиент в контейнере БД и том данных — по движку образа
+if [[ $DB_IMAGE == mariadb* ]]; then DB_CLI=mariadb; else DB_CLI=mysql; fi
+VOL=set5902-dbdata-$DB_CLI
 GW_IMAGE=${SET5902_GW_IMAGE:-alpine/socat}
 DB_PASS=set5902pass
-export SET5902_DB=$DB SET5902_DB_PASS=$DB_PASS
+export SET5902_DB=$DB SET5902_DB_PASS=$DB_PASS SET5902_DB_CLI=$DB_CLI
+dbq(){ docker exec -e MYSQL_PWD="$DB_PASS" -i "$DB" "$DB_CLI" -uroot "$@"; }
 
 OLD="" NEW="" DATA="" CORPUS="" EXPECTED="" OUT="" LIMIT="" RESUME="" KEEP="" CMD=run
 while [[ $# -gt 0 ]]; do
@@ -89,19 +93,25 @@ up(){
     down
     docker build -q -t "$IMAGE" "$ROOT/experiments/set-stand-5889" >/dev/null
     docker network create --internal "$NET" >/dev/null
-    local mode
-    mode=$(node -e 'const s=require(process.argv[1]);const m=[...new Set(Object.values(s.servers).map(x=>x.sqlMode))];console.log(m[0]||"")' "$DATA/sizes.json")
+    # sql_mode и кодировка сервера — от сервера корпуса (sizes.json, fetch.js sizes); серверов в корпусе
+    # должно быть с одинаковыми настройками, иначе берутся настройки первого
+    local cfg mode cs coll
+    cfg=$(node -e 'const s=require(process.argv[1]),c=require(process.argv[2]);const v=s.servers[c.servers[0]]||{};console.log([v.sqlMode||"",v.charset||"utf8mb4",v.collation||"utf8mb4_general_ci"].join(" "))' "$DATA/sizes.json" "$CORPUS")
+    read -r mode cs coll <<<"$cfg"
+    local opts=(--sql-mode="$mode" --innodb-buffer-pool-size=1G --max-allowed-packet=1G
+        --character-set-server="$cs" --collation-server="$coll")
+    # MySQL 8: AUTO_INCREMENT в information_schema без кеша — по нему сверяется откат
+    [[ $DB_CLI == mysql ]] && opts+=(--information-schema-stats-expiry=0 --skip-log-bin --default-authentication-plugin=mysql_native_password)
     docker volume create "$VOL" >/dev/null
     docker run -d --name "$DB" --network "$NET" -v "$VOL:/var/lib/mysql" \
-        -e MARIADB_ROOT_PASSWORD="$DB_PASS" "$DB_IMAGE" \
-        --sql-mode="$mode" --innodb-buffer-pool-size=1G --max-allowed-packet=1G \
-        --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci >/dev/null
-    printf 'Жду MariaDB'
-    for _ in $(seq 1 90); do
-        docker exec "$DB" mariadb -uroot -p"$DB_PASS" -e 'SELECT 1' >/dev/null 2>&1 && break
+        -e MYSQL_ROOT_PASSWORD="$DB_PASS" -e MARIADB_ROOT_PASSWORD="$DB_PASS" "$DB_IMAGE" "${opts[@]}" >/dev/null
+    printf 'Жду %s' "$DB_IMAGE"
+    for _ in $(seq 1 120); do
+        dbq -h127.0.0.1 -e 'SELECT 1' >/dev/null 2>&1 && break  # по TCP: временный сервер инициализации слушает только сокет
         printf '.'; sleep 2
     done
     echo ' — готова'
+    dbq -N -B -e 'SELECT VERSION(), @@sql_mode, @@character_set_server'
     local which tree app
     for which in old new; do
         app=set5902-$which
@@ -146,11 +156,11 @@ load(){
         [[ -e $f ]] || continue
         tag=$(basename "$(dirname "$f")"); base=$(basename "$f" .sql.gz); schema=${base%%.*}; base=${base#*.}
         db=${tag}__$schema
-        docker exec "$DB" mariadb -uroot -p"$DB_PASS" -e "CREATE DATABASE IF NOT EXISTS \`$db\`; CREATE TABLE IF NOT EXISTS \`$db\`._l5902 (base VARCHAR(64) PRIMARY KEY);"
-        if [[ $(docker exec "$DB" mariadb -uroot -p"$DB_PASS" -N -B -e "SELECT COUNT(*) FROM \`$db\`._l5902 WHERE base='$base'") == 1 ]]; then continue; fi
+        dbq -e "CREATE DATABASE IF NOT EXISTS \`$db\`; CREATE TABLE IF NOT EXISTS \`$db\`._l5902 (base VARCHAR(64) PRIMARY KEY);"
+        if [[ $(dbq -N -B -e "SELECT COUNT(*) FROM \`$db\`._l5902 WHERE base='$base'") == 1 ]]; then continue; fi
         echo "загрузка $db.$base ($(du -h "$f" | cut -f1))"
-        gzip -dc "$f" | docker exec -i "$DB" mariadb -uroot -p"$DB_PASS" --max-allowed-packet=1G "$db"
-        docker exec "$DB" mariadb -uroot -p"$DB_PASS" -e "INSERT INTO \`$db\`._l5902 VALUES ('$base')"
+        gzip -dc "$f" | docker exec -e MYSQL_PWD="$DB_PASS" -i "$DB" "$DB_CLI" -uroot --max-allowed-packet=1G "$db"
+        dbq -e "INSERT INTO \`$db\`._l5902 VALUES ('$base')"
     done
 }
 

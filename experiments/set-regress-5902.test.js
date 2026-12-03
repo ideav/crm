@@ -32,10 +32,26 @@ check('журнал: новые id — метки по порядку, служ�
     assert.deepStrictEqual(R.plan(st, j2, NOW).lines, p.lines);
 });
 
+check('журнал схемы: запись в другую таблицу-базу — строка «[таблица]», в счёт записей запроса не идёт', () => {
+    const me = Object.assign({ t: 'b1' }, st);
+    const other = { t: 'my', admin: 77, cols: st.cols };
+    Object.defineProperty(me, 'peers', { value: { b1: me, my: other } });
+    const j = [{ tbl: 'my', op: 'U', o: { id: 5, up: 1, ord: 3, t: 271, val: 'b1' }, n: { id: 5, up: 1, ord: 4, t: 271, val: 'b1' } }];
+    const p = R.plan(me, j, NOW);
+    assert.strictEqual(p.writes, 0);
+    assert.deepStrictEqual(p.lines, ['[my] U id=5 up=1 ord=3 t=271 val=b1 => id=5 up=1 ord=4 t=271 val=b1']);
+});
+
 check('ответ: xsrf и id новых записей — метки', () => {
     const map = new Map([['9001', '#1']]);
     const s = R.normResponse({ status: 200, text: '[{"id":"9001","x":"abcabcabcabcabcabcabca"}]' }, map, 'abcabcabcabcabcabcabca', NOW);
     assert.strictEqual(s, '200\n[{"id":"#1","x":"<XSRF>"}]');
+});
+
+check('ответ: номер строки исходника в ошибке ядра — метка (у SHA разный)', () => {
+    const a = R.normResponse({ status: 504, text: '{"error":"Time limit exceeded","line":6802}' }, new Map(), null, NOW);
+    const b = R.normResponse({ status: 504, text: '{"error":"Time limit exceeded","line":4062}' }, new Map(), null, NOW);
+    assert.strictEqual(a, b);
 });
 
 check('классы: одинаковые, ошибка одинаково, недетерминированные, ожидаемые, неожиданные', () => {
@@ -55,10 +71,11 @@ check('агрегаты: только числа, покрытие по выбо
     assert.strictEqual(a.cov_rows, 1); assert.strictEqual(a.cov_writes, 1);
 });
 
-check('триггеры журнала: три события, выключаются переменной сеанса', () => {
+check('триггеры журнала: три события, без переменных сеанса', () => {
     const s = R.triggersSql('b1', st.cols);
     for (const ev of ['AFTER INSERT', 'AFTER UPDATE', 'AFTER DELETE']) assert.ok(s.includes(ev));
-    assert.strictEqual((s.match(/IF @j5902_off IS NULL/g) || []).length, 3);
+    assert.strictEqual((s.match(/BEGIN INSERT INTO _j5902/g) || []).length, 3);
+    assert.ok(!/@\w/.test(s),'без переменных сеанса в теле триггера');
 });
 
 console.log('PASS — set-regress-5902: ' + cases.length + ' проверок');
