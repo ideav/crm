@@ -124,10 +124,10 @@ function allNodes(node) { return node._all([]); }
     inst.restoreCutter();
     assert(!inst.selectedCutterId, 'планшет без втулкореза — выбор из памяти браузера не берётся');
     inst.renderTasks();
-    var text = inst.tasksEl.textContent;
-    assert(text.indexOf('«Планшет»') !== -1 && /администратор|диспетчер/i.test(text),
+    var shown = inst.tasksEl.textContent;
+    assert(shown.indexOf('«Планшет»') !== -1 && /администратор|диспетчер/i.test(shown),
         'планшет без втулкореза — сообщение: втулкорез задаёт администратор или диспетчер в «Планшете»');
-    assert(text.indexOf('Выберите втулкорез') === -1, 'оператору не предлагают выбрать втулкорез');
+    assert(shown.indexOf('Выберите втулкорез') === -1, 'оператору не предлагают выбрать втулкорез');
 })();
 
 // 3. Шапка: втулкорез — подпись, не кнопка; щелчок по шапке окна выбора не открывает.
