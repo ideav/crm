@@ -265,6 +265,20 @@ function FieldAttrsNormalizeAction($action, &$error=null)
 		$user = trim((string)$action["user"]);
 		$result["user"] = ctype_digit($user) ? (int)$user : mb_substr($user, 0, 255);
 	}
+	# crm#5892: проверка перед записью — формула или запрос на CREATE / UPDATE / DELETE; результат
+	# не пишется (непустой — текст отказа), кнопки и показа у такой колонки нет
+	if(isset($action["check"]) && FieldAttrsBool($action["check"])){
+		if($type !== "formula" && $type !== "query"){
+			$error = "проверка (check) — только формула или запрос";
+			return false;
+		}
+		if(!count($ordered) || count(array_diff($ordered, array("CREATE", "UPDATE", "DELETE")))){
+			$error = "проверка (check) запускается событиями CREATE, UPDATE, DELETE";
+			return false;
+		}
+		unset($result["write"], $result["recompute"]);
+		$result["check"] = true;
+	}
 	return $result;
 }
 
