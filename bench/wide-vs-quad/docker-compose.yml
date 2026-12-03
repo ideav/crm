@@ -1,0 +1,58 @@
+# Бенчмарк «широкая таблица против одной таблицы ядра p2n».
+# Образ закреплён по digest; прогон — через run.sh (см. README.md).
+name: widebench
+
+services:
+  pg:
+    image: postgres:16@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+      POSTGRES_DB: postgres
+      # ICU нужен для коллации "und-x-icu" (свёртка регистра в кодеке ядра)
+    ports:
+      - "127.0.0.1:${PG_PORT:-55432}:5432"
+    shm_size: 2gb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./:/bench:ro
+      - ./results:/results
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bench -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Шаг создания метаданных настоящим ядром (термины/реквизиты по REST) и сверки
+  # «GET объекта = tx_wide». Нужен собранный каталог ядра: CORE_DIR (см. README, раздел «Метаданные»).
+  core:
+    profiles: ["core"]
+    image: node:20-bookworm
+    working_dir: /app
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/index.js"]
+    environment:
+      ENV: DEV
+      HOST: 0.0.0.0
+      PORT: "8081"
+      DB_HOST: pg
+      DB_PORT: "5432"
+      DB_USER: bench
+      DB_PASSWORD: bench
+      DB_NAME: p2n
+      JWT_SECRET: bench-only-not-a-secret
+      LOG_LEVEL: warn
+      ADMIN_PASSWORD: benchpass-not-a-secret
+      DEFAULT_DB: tx
+    volumes:
+      - ${CORE_DIR:-./.core}/node:/app
+      - ${CORE_DIR:-./.core}/postgres:/postgres:ro
+    depends_on:
+      pg:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CORE_PORT:-58081}:8081"
+
+volumes:
+  pgdata:
