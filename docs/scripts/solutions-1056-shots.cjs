@@ -12,7 +12,8 @@ const path = require('node:path');
 let WebSocket; try { WebSocket = require('ws'); } catch (e) { console.error('нужен пакет ws: npm i ws'); process.exit(1); }
 
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const PORT = 9223;
+// --port: свой порт отладки на каждый параллельный запуск (backlogram#1058)
+const PORT = +(process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : 9223);
 
 function arg(name, def) {
   const i = process.argv.indexOf('--' + name);
