@@ -69,6 +69,8 @@ GET  /{db}/report/{id}?JSON_KV&FR_InviteID=236448      # шаг 1: превью 
 POST /{db}/report/{id}                                  # шаг 2: confirmed=1&FR_InviteID=236448&_xsrf=...
 ```
 Без `confirmed` — превью затрагиваемых записей; с `confirmed=1` — применяет SET.
+Что именно SET создаёт, меняет и удаляет (подчинённые и связанные таблицы, ссылки текстом, пустые
+значения, два запроса в одном вызове) — эталоны стенда [set-characterization-stand.md](../set-characterization-stand.md).
 
 ### Создать отчёт программно (`_m_*`, без `_d_*`)
 ```bash
