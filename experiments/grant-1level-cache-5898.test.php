@@ -93,4 +93,18 @@ $GLOBALS["SQL_CALLS"] = 0;
 expect(Grant_1level(474) === "WRITE", "admin — WRITE");
 expect($GLOBALS["SQL_CALLS"] === 0, "admin не выполняет SQL");
 
+# 5. BARRED-ветка: явный BARRED кэшируется без SQL и не пробивается ссылкой (семантика 1449).
+as_role(array(474 => "BARRED"));
+$GLOBALS["SQL_CALLS"] = 0;
+expect(Grant_1level(474) === FALSE, "явный BARRED — FALSE");
+expect(Grant_1level(474) === FALSE, "BARRED повторно — FALSE из кэша");
+expect($GLOBALS["SQL_CALLS"] === 0, "BARRED не выполняет SQL");
+
+# 6. ROOT-ветка: грант на все таблицы возвращается без SQL и кэшируется.
+as_role(array(1 => "READ"));
+$GLOBALS["SQL_CALLS"] = 0;
+expect(Grant_1level(474) === "READ", "ROOT READ — READ");
+expect(Grant_1level(474) === "READ", "ROOT READ повторно — READ из кэша");
+expect($GLOBALS["SQL_CALLS"] === 0, "ROOT READ не выполняет SQL");
+
 exit($failures ? 1 : 0);

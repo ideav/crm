@@ -3457,7 +3457,7 @@ function Grant_1level($id)  # Check READ grant on the object
 	# SQL на одну выгрузку). static живёт один HTTP-запрос; в ключе — отпечаток грантов, чтобы
 	# смена роли/грантов в одном процессе (мерка 1449) не отдала чужой результат.
 	static $cache = array();
-	$ck = $id . "|" . md5(serialize($GLOBALS["GRANTS"]));
+	$ck = $id . "|" . md5(serialize(isset($GLOBALS["GRANTS"]) ? $GLOBALS["GRANTS"] : null));
 	if(isset($cache[$ck]))
 		return $cache[$ck];
 	elseif(isset($GLOBALS["GRANTS"][$id]))  # Explicit rights
