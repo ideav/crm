@@ -35,6 +35,8 @@ if(!defined("PUSH_RATE_PER_MIN"))
     define("PUSH_RATE_PER_MIN", 10);	# сообщений адресату в базе за минуту
 if(!defined("PUSH_MAX_PER_FLUSH"))
     define("PUSH_MAX_PER_FLUSH", 200);	# POST в FCM за один запрос на все устройства
+if(!defined("PUSH_FAILS_STOP"))
+    define("PUSH_FAILS_STOP", 3);	# сбоев FCM подряд (нет ответа или 5xx), после которых отправка прекращается
 
 # Конфиг: define или getenv (образец aiConfigValue). Пустые — модуль молчит.
 function Push_conf($names){
@@ -127,8 +129,9 @@ function Push_tokens_for_logins($db, $to, $fetch = NULL){
     return call_user_func($fetch ? $fetch : "Push_fetch_tokens", $db, $logins);
 }
 # Сколько сообщений можно отправить адресатам базы сейчас: $want — логин → сколько уведомлений
-# в буфере. Учитывает mute и минутный счётчик в `_push_prefs` и сразу записывает расход.
-# Без соединения или при ошибке реестра — только предел PUSH_BURST.
+# в буфере. Учитывает mute и минутный счётчик в `_push_prefs`; расход пишет Push_charge после
+# отправки. Таблицу создаёт регистрация токена (Push_registry): DDL в shutdown закоммитил бы
+# открытую транзакцию запроса. Нет соединения, таблицы или ошибка — только предел PUSH_BURST.
 function Push_quota($db, $want){
     $out = array();
     foreach($want as $login => $n)
@@ -137,7 +140,6 @@ function Push_quota($db, $want){
     if(!$conn || !count($out))
         return $out;
     try{
-        Push_prefs_registry($conn);
         $win = intdiv(time(), 60);
         $d = Push_quote($conn, $db);
         $esc = array();
@@ -157,16 +159,36 @@ function Push_quota($db, $want){
                 $out[$login] = max(0, min($out[$login], PUSH_RATE_PER_MIN - $used));
             }
         }
-        foreach($out as $login => $n)
-            if($n > 0)
-                Push_db("INSERT INTO ".PUSH_PREFS." (db, login, win, cnt) VALUES ($d, ".Push_quote($conn, $login).", $win, $n)"
-                    ." ON DUPLICATE KEY UPDATE cnt=IF(win=VALUES(win), cnt+VALUES(cnt), VALUES(cnt)), win=VALUES(win)");
     }
     catch(\Throwable $e){
         if(function_exists("wlog"))
             wlog("[push] quota: ".$e->getMessage(), "log");
     }
     return $out;
+}
+# Расход минутного счётчика: $sent — логин → сколько сообщений доставлено. Один запрос на базу.
+# Чтение и запись — разными запросами: параллельные запросы могут вместе превысить предел на
+# несколько сообщений, это допустимо.
+function Push_charge($db, $sent){
+    $conn = isset($GLOBALS["connection"]) ? $GLOBALS["connection"] : NULL;
+    if(!$conn)
+        return;
+    $win = intdiv(time(), 60);
+    $d = Push_quote($conn, $db);
+    $rows = array();
+    foreach($sent as $login => $n)
+        if((int)$n > 0)
+            $rows[] = "($d, ".Push_quote($conn, $login).", $win, ".(int)$n.")";
+    if(!count($rows))
+        return;
+    try{
+        Push_db("INSERT INTO ".PUSH_PREFS." (db, login, win, cnt) VALUES ".implode(", ", $rows)
+            ." ON DUPLICATE KEY UPDATE cnt=IF(win=VALUES(win), cnt+VALUES(cnt), VALUES(cnt)), win=VALUES(win)");
+    }
+    catch(\Throwable $e){
+        if(function_exists("wlog"))
+            wlog("[push] charge: ".$e->getMessage(), "log");
+    }
 }
 # Сводка вместо уведомлений сверх предела: заголовок — база, ссылка — на базу
 function Push_summary($db, $count){
@@ -290,11 +312,15 @@ function Push_flush($send = NULL, $token_fn = NULL, $fetch = NULL, $quota = NULL
         $bearer = "";
         $sent = FALSE;
         $budget = PUSH_MAX_PER_FLUSH;
+        $fails = 0;         # сбоев FCM подряд
+        $stop = FALSE;
         $byDb = array();    # база → логин → уведомления по порядку
         foreach($notify as $n)
             foreach($n["to"] as $login)
                 $byDb[$n["db"]][$login][] = $n;
         foreach($byDb as $db => $byLogin){
+            if($stop)
+                break;
             $db = (string)$db;
             $tokens = call_user_func($fetch, $db, array_map("strval", array_keys($byLogin)));
             $want = array();
@@ -304,32 +330,45 @@ function Push_flush($send = NULL, $token_fn = NULL, $fetch = NULL, $quota = NULL
             if(!count($want))
                 continue;
             $allowed = call_user_func($quota, $db, $want);
+            $delivered = array();   # логин → доставленных сообщений: только они идут в счётчик
             foreach($want as $login => $count){
                 $k = isset($allowed[$login]) ? min((int)$allowed[$login], $count) : 0;
-                if($k <= 0)
+                if($k <= 0 || $stop)
                     continue;
                 $messages = array_slice($byLogin[$login], 0, $count > $k ? $k - 1 : $k);
                 if($count > $k)
                     $messages[] = Push_summary($db, $count - count($messages));
                 foreach($messages as $n){
+                    $ok = FALSE;
                     foreach($tokens[$login] as $token){
-                        if($budget <= 0)
-                            return $sent;
+                        if($budget <= 0 || $fails >= PUSH_FAILS_STOP){
+                            $stop = TRUE;
+                            break;
+                        }
                         if($bearer === ""){
                             $bearer = call_user_func($token_fn ? $token_fn : function($c){ return Push_fcm_token($c); }, $credentials);
-                            if($bearer === "")
-                                return FALSE;
+                            if($bearer === ""){
+                                $stop = TRUE;
+                                break;
+                            }
                         }
                         $budget--;
                         $answer = call_user_func($send ? $send : function($u, $b, $t){ return Push_post($u, $b, $t); }, $url
                             , json_encode(Push_message($n, $token), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $bearer);
+                        $code = is_array($answer) && isset($answer["code"]) ? (int)$answer["code"] : 0;
+                        $fails = $code === 0 || $code >= 500 ? $fails + 1 : 0;
                         if(Push_dead($answer))
                             Push_unregister($db, $token);
-                        elseif(is_array($answer) && isset($answer["code"]) && $answer["code"] >= 200 && $answer["code"] < 300)
-                            $sent = TRUE;
+                        elseif($code >= 200 && $code < 300)
+                            $sent = $ok = TRUE;
                     }
+                    if($ok)
+                        $delivered[$login] = (isset($delivered[$login]) ? $delivered[$login] : 0) + 1;
+                    if($stop)
+                        break;
                 }
             }
+            Push_charge($db, $delivered);
         }
         return $sent;
     }

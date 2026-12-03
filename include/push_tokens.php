@@ -31,11 +31,12 @@ function Push_registry($conn){
 		.", db VARCHAR(64) NOT NULL, user_id BIGINT NOT NULL, login VARCHAR(255) NOT NULL DEFAULT ''"
 		.", platform VARCHAR(8) NOT NULL, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"
 		.", UNIQUE KEY (token), KEY (db, user_id), KEY (db, login)) DEFAULT CHARSET=utf8mb4");
+	Push_prefs_registry($conn);	# настройки и счётчики пушей (include/push.php читает их в shutdown, где DDL нельзя)
 }
 function Push_prefs_registry($conn){
 	Push_q($conn, "CREATE TABLE IF NOT EXISTS ".PUSH_PREFS." (db VARCHAR(64) NOT NULL, login VARCHAR(255) NOT NULL"
 		.", muted TINYINT NOT NULL DEFAULT 0, win INT UNSIGNED NOT NULL DEFAULT 0, cnt INT UNSIGNED NOT NULL DEFAULT 0"
-		.", PRIMARY KEY (db, login)) DEFAULT CHARSET=utf8mb4");
+		.", PRIMARY KEY (db, login)) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");	# логин уже в нижнем регистре; без _bin josé = jose
 }
 # Пуши пользователю в базе: $muted TRUE/FALSE — записать, NULL — только прочитать. Возвращает, отключены ли.
 function Push_mute($conn, $db, $login, $muted){

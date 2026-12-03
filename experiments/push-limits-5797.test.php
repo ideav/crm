@@ -30,6 +30,9 @@ function unq($s){ return stripslashes($s); }
 $GLOBALS["TOK"] = array();      # token => array("db", "login")
 $GLOBALS["PREFS"] = array();    # "db|login" => array("muted", "win", "cnt")
 $GLOBALS["NOTABLE"] = TRUE;     # `_push_prefs` ещё не создана — запросы к ней падают, пока нет CREATE
+$GLOBALS["CHARGES"] = 0;        # запросов записи счётчика
+$GLOBALS["DDL_IN_FLUSH"] = 0;   # CREATE во время отправки (shutdown) — нельзя: коммит открытой транзакции
+$GLOBALS["IN_FLUSH"] = FALSE;
 function mysqli_real_escape_string($c, $s){ return addslashes((string)$s); }
 function mysqli_error($c){ return "fake"; }
 function mysqli_fetch_assoc($res){ return is_object($res) ? array_shift($res->rows) : NULL; }
@@ -37,6 +40,8 @@ function rows($list){ $o = new \stdClass(); $o->rows = $list; return $o; }
 function mysqli_query($c, $sql){
     $s = "'((?:[^'\\\\]|\\\\.)*)'";
     $P = &$GLOBALS["PREFS"];
+    if(strpos($sql, "CREATE ") === 0 && $GLOBALS["IN_FLUSH"])
+        $GLOBALS["DDL_IN_FLUSH"]++;
     if(preg_match("/^CREATE TABLE IF NOT EXISTS `_push_prefs` /", $sql)){
         $GLOBALS["NOTABLE"] = FALSE;
         return TRUE;
@@ -75,15 +80,19 @@ function mysqli_query($c, $sql){
         $P[$k]["muted"] = (int)$m[3];
         return TRUE;
     }
-    if(preg_match("/^INSERT INTO `_push_prefs` \(db, login, win, cnt\) VALUES \($s, $s, (\d+), (\d+)\) ON DUPLICATE KEY UPDATE cnt=IF\(win=VALUES\(win\), cnt\+VALUES\(cnt\), VALUES\(cnt\)\), win=VALUES\(win\)$/", $sql, $m)){
-        $k = unq($m[1])."|".unq($m[2]);
-        $win = (int)$m[3];
-        $n = (int)$m[4];
-        if(!isset($P[$k]))
-            $P[$k] = array("muted" => 0, "win" => $win, "cnt" => $n);
-        else{
-            $P[$k]["cnt"] = $P[$k]["win"] === $win ? $P[$k]["cnt"] + $n : $n;
-            $P[$k]["win"] = $win;
+    if(preg_match("/^INSERT INTO `_push_prefs` \(db, login, win, cnt\) VALUES (.*) ON DUPLICATE KEY UPDATE cnt=IF\(win=VALUES\(win\), cnt\+VALUES\(cnt\), VALUES\(cnt\)\), win=VALUES\(win\)$/s", $sql, $mm)){
+        $GLOBALS["CHARGES"]++;
+        preg_match_all("/\($s, $s, (\d+), (\d+)\)/", $mm[1], $tuples, PREG_SET_ORDER);
+        foreach($tuples as $m){
+            $k = unq($m[1])."|".unq($m[2]);
+            $win = (int)$m[3];
+            $n = (int)$m[4];
+            if(!isset($P[$k]))
+                $P[$k] = array("muted" => 0, "win" => $win, "cnt" => $n);
+            else{
+                $P[$k]["cnt"] = $P[$k]["win"] === $win ? $P[$k]["cnt"] + $n : $n;
+                $P[$k]["win"] = $win;
+            }
         }
         return TRUE;
     }
@@ -111,7 +120,10 @@ $send = function($url, $body, $bearer) use (&$sent){
 };
 $tokfn = function($c){ return "ya29.test"; };
 function flush_with($send, $tokfn){
-    return Push_flush($send, $tokfn);
+    $GLOBALS["IN_FLUSH"] = TRUE;
+    $r = Push_flush($send, $tokfn);
+    $GLOBALS["IN_FLUSH"] = FALSE;
+    return $r;
 }
 function seed($token, $db, $login){ $GLOBALS["TOK"][$token] = array("db" => $db, "login" => $login); }
 function req($login, $post){
@@ -135,6 +147,19 @@ $BURST = $lim["PUSH_BURST"];
 $RATE = $lim["PUSH_RATE_PER_MIN"];
 $MAX = $lim["PUSH_MAX_PER_FLUSH"];
 expect($BURST >= 2 && $RATE >= $BURST && $MAX >= $RATE, "PUSH_BURST <= PUSH_RATE_PER_MIN <= PUSH_MAX_PER_FLUSH, сводке есть место");
+
+# ── 0. Таблицы настроек ещё нет (ни регистраций, ни mute) — отправка идёт, DDL в shutdown нет ──
+seed("tok-ann-0000000001", "shop", "ann");
+Push_notify("ann", array("msg" => "До таблицы"), "shop");
+$sent = array();
+flush_with($send, $tokfn);
+eq(count($sent), 1, "нет `_push_prefs` — пуш всё равно уходит");
+eq($GLOBALS["DDL_IN_FLUSH"], 0, "в отправке (shutdown) нет CREATE TABLE");
+expect($GLOBALS["NOTABLE"], "таблицу создаёт не отправка");
+Push_token_request($GLOBALS["connection"], "shop", array("login" => "ann", "id" => 7), "POST"
+    , array("token" => "tok-ann-registration-0001", "platform" => "android"));
+expect(!$GLOBALS["NOTABLE"], "регистрация токена создаёт `_push_prefs`");
+$GLOBALS["NOTABLE"] = TRUE;     # блок 1 проверяет, что mute создаёт таблицу сам
 
 # ── 1. Настройка «не слать пуши» ──
 eq(req("Ann", array("mute" => "get")), array("code" => 200, "body" => array("ok" => TRUE, "mute" => FALSE)), "mute=get до настройки — пуши включены");
@@ -198,6 +223,33 @@ Push_notify($to, array("msg" => "Всем"), "shop");
 $sent = array();
 flush_with($send, $tokfn);
 eq(count($sent), $MAX, "массовое уведомление — не больше PUSH_MAX_PER_FLUSH POST за запрос");
+
+eq($GLOBALS["DDL_IN_FLUSH"], 0, "ни в одной отправке нет CREATE TABLE");
+
+# ── 5б. Счётчик — только за доставленное: срезанное бюджетом и упавшее не списывается ──
+$charged = 0;
+foreach($GLOBALS["PREFS"] as $k => $v)
+    $charged += $v["cnt"];
+eq($charged, $MAX, "списано ровно столько, сколько доставлено (хвост сверх бюджета — нет)");
+$GLOBALS["PREFS"] = array();
+$GLOBALS["CHARGES"] = 0;
+Push_notify(array_slice($to, 0, 20), array("msg" => "Одним запросом"), "shop");
+$sent = array();
+flush_with($send, $tokfn);
+eq($GLOBALS["CHARGES"], 1, "расход 20 адресатов — одним запросом");
+
+# ── 5в. FCM лежит — после PUSH_FAILS_STOP сбоев подряд отправка прекращается, расход не пишется ──
+$GLOBALS["PREFS"] = array();
+$calls = 0;
+$sendDown = function($url, $body, $bearer) use (&$calls){
+    $calls++;
+    return array("code" => 0, "body" => "");
+};
+Push_notify(array_slice($to, 0, 50), array("msg" => "FCM лежит"), "shop");
+flush_with($sendDown, $tokfn);
+$stopAt = defined("PUSH_FAILS_STOP") ? PUSH_FAILS_STOP : 3;
+eq($calls, $stopAt, "после $stopAt сбоев подряд — больше ни одного POST");
+eq(count($GLOBALS["PREFS"]), 0, "недоставленное в счётчик не идёт");
 
 # ── 6. data.url — абсолютный https-адрес на хосте запроса: по нему приложение открывает запись ──
 $_SERVER["HTTP_HOST"] = "ideav.ru";
