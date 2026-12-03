@@ -9,8 +9,9 @@
 //
 //   node run.js prepare --corpus c.json --data DIR            # пользователь-админ, журнал, эталон суммы
 //   node run.js run --corpus c.json --data DIR --old URL --new URL --out results.jsonl [--expected f.tsv]
+//        [--hashes f.txt]   — только запросы с этими хэшами (по одному в строке)
 //   node run.js report --corpus c.json --out results.jsonl [--md agg.md]   # агрегаты (только числа)
-// Окружение: SET5902_DB (контейнер MariaDB, set5902-db), SET5902_DB_PASS.
+// Окружение: SET5902_DB (контейнер БД, set5902-db), SET5902_DB_PASS, SET5902_DB_CLI (mysql | mariadb).
 'use strict';
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -156,8 +157,12 @@ function plan(st, j, now) {
     const ids = [...new Set(ev.filter((e) => e.op === 'I' && e.p === st).map((e) => String(e.n.id)))].sort((a, b) => a - b);
     const map = new Map(ids.map((id, i) => [id, `#${i + 1}`]));
     const show = (p, r) => (r ? p.cols.map((c) => `${c}=${r[c]}`).join(' ') : '');
-    const lines = ev.map((e) => (e.p === st ? '' : `[${e.p.t}] `) + labelIds(stamp(`${e.op} ${show(e.p, e.o)} => ${show(e.p, e.n)}`, now), map)).sort();
-    return { lines, map, writes: ev.filter((e) => e.p === st).length };
+    // Счётчик использования базы — ord записи базы (t=271, обычно в центральной my): ядро прибавляет
+    // к нему стоимость вызова, она зависит от времени исполнения. Значение — метка <CNT>.
+    const cnt = (e, r) => (r && +r.t === 271 ? Object.assign({}, r, { ord: '<CNT>' }) : r);
+    const counter = (e) => e.op === 'U' && +e.o.t === 271 && e.p.cols.every((c) => c === 'ord' || String(e.o[c]) === String(e.n[c]));
+    const lines = ev.map((e) => (e.p === st ? '' : `[${e.p.t}] `) + labelIds(stamp(`${e.op} ${show(e.p, cnt(e, e.o))} => ${show(e.p, cnt(e, e.n))}`, now), map)).sort();
+    return { lines, map, writes: ev.filter((e) => e.p === st && !counter(e)).length };
 }
 function normResponse(r, map, xsrf, now) {
     let s = r.text;
@@ -267,7 +272,8 @@ async function run(o, corpus) {
         for (const l of fs.readFileSync(o.out, 'utf8').split('\n')) if (l) done.add(JSON.parse(l).hash);
     } else fs.writeFileSync(o.out, '');
     let n = 0;
-    const qs = corpus.queries.filter((x) => !o.only || x.base === o.only).slice(0, o.limit || Infinity);
+    const only = o.hashes ? new Set(fs.readFileSync(o.hashes, "utf8").split(/\s+/).filter(Boolean)) : null;
+    const qs = corpus.queries.filter((x) => (!o.only || x.base === o.only) && (!only || only.has(qhash(x)))).slice(0, o.limit || Infinity);
     for (const x of qs) {
         n++;
         const h = qhash(x);

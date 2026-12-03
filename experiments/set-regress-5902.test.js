@@ -39,7 +39,10 @@ check('журнал схемы: запись в другую таблицу-ба
     const j = [{ tbl: 'my', op: 'U', o: { id: 5, up: 1, ord: 3, t: 271, val: 'b1' }, n: { id: 5, up: 1, ord: 4, t: 271, val: 'b1' } }];
     const p = R.plan(me, j, NOW);
     assert.strictEqual(p.writes, 0);
-    assert.deepStrictEqual(p.lines, ['[my] U id=5 up=1 ord=3 t=271 val=b1 => id=5 up=1 ord=4 t=271 val=b1']);
+    // счётчик использования базы (ord записи t=271) — метка: прибавка зависит от времени вызова
+    assert.deepStrictEqual(p.lines, ['[my] U id=5 up=1 ord=<CNT> t=271 val=b1 => id=5 up=1 ord=<CNT> t=271 val=b1']);
+    // тот же счётчик в таблице самого запроса (база my) — тоже не запись запроса
+    assert.strictEqual(R.plan(me, [Object.assign({}, j[0], { tbl: 'b1' })], NOW).writes, 0);
 });
 
 check('ответ: xsrf и id новых записей — метки', () => {
