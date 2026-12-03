@@ -78,6 +78,14 @@ var JOB = { id: 'J1', dieId: 'D1', repeatMm: 300, status: 'Запланиров�
     assert(err && /расход/.test(err.error), 'C2 нет вида «расход» — ошибка с причиной', err && err.error);
     assert(!b.log.some(function(x) { return x.create || x.post; }), 'C2 и ничего не записано');
 
+    // C2b. Нет прав на справочник видов (чтение отказано) — тоже ошибка с причиной, ничего не записано.
+    var b2 = cutter([]);
+    b2.dc.state.moveKindsDenied = true;
+    await b2.dc.writePulls(JOB, 1, 200);
+    var err2 = b2.log.filter(function(x) { return x.error; })[0];
+    assert(err2 && /нет доступа/.test(err2.error), 'C2b нет прав на «Вид движения мастер-рулона» — ошибка с причиной', err2 && err2.error);
+    assert(!b2.log.some(function(x) { return x.create || x.post; }), 'C2b и ничего не записано');
+
     // ── C3 ──────────────────────────────────────────────────────────────────
     // R1 330 мм, 2000 м — в поле «Мастер-рулон» задания J1 (2000 м). J2 того же сырья и формата — 1000 м без рулона.
     var planRows = [

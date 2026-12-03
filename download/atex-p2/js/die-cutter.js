@@ -845,7 +845,8 @@
                 all(t.dieBrand && t.dieBrand.id).catch(function() { return []; }),
                 self.loadSettings(meta).catch(function() { return []; }),
                 all(t.dieType && t.dieType.id),
-                all(mrj.tables.moveKind && mrj.tables.moveKind.id)
+                // нет прав на справочник видов — пульт грузится, съём с рулоном объяснит, чего не хватает
+                all(mrj.tables.moveKind && mrj.tables.moveKind.id).catch(function() { return null; })
             ]).then(function(r) {
                 var dr = t.die.reqs, gr = t.finishedBatch.reqs;
                 // Колонки, которых нет в общем описании таблиц (label-production.js): ищутся по имени.
@@ -883,7 +884,8 @@
                     tables: t,
                     its: its.tables,
                     rollMove: mrj.tables.rollMove || null,
-                    moveKinds: r[15],
+                    moveKinds: r[15] || [],
+                    moveKindsDenied: r[15] === null,
                     missing: res.missing.filter(function(m) { return /^(Задание высечки|Событие смены высечки|Движение пробега|Нож|Партия ГП этикетки|Мастер-рулон) →/.test(m); }).concat(its.missing, t.masterRoll ? mrj.missing : []),
                     jobs: jobs,
                     rolls: rolls,
@@ -1186,6 +1188,7 @@
                 var setRest = !(plan.rest == null || !t.masterRoll || !t.masterRoll.reqs.rest);
                 // Расход в журнал склада МР: без него план считает задание невырубленным (ложный дефицит).
                 var move = setRest && s.rollMove ? { kindId: self.refByLabel(s.moveKinds, MOVE_OUT), delta: plan.rest - rollRest(j, 0) } : null;
+                if (move && s.moveKindsDenied) throw new Error('нет доступа к справочнику «Вид движения мастер-рулона» — расход рулона не записать, обратитесь к администратору');
                 if (move && !move.kindId) throw new Error('в справочнике «Вид движения мастер-рулона» нет «' + MOVE_OUT + '» — расход рулона не записать');
                 if (move && !(move.delta < 0)) move = null;
                 // #5504: по запросу на движение пробега и на партию ГП — счётчик в окне прогресса.
