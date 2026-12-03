@@ -48,8 +48,6 @@ function mysqli_query($c, $sql){
     }
     if(preg_match("/^CREATE TABLE IF NOT EXISTS `_push_tokens` /", $sql))
         return TRUE;
-    if(preg_match("/^SHOW INDEX FROM `_push_tokens` /", $sql))
-        return rows(array());   # таблица нового вида
     if(preg_match("/^SELECT token, login FROM `_push_tokens` WHERE db=$s AND login IN \((.*)\)$/s", $sql, $m)){
         preg_match_all("/$s/", $m[2], $ls);
         $logins = array_map(__NAMESPACE__."\\unq", $ls[1]);

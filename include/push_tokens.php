@@ -31,9 +31,6 @@ function Push_registry($conn){
 		.", db VARCHAR(64) NOT NULL, user_id BIGINT NOT NULL, login VARCHAR(255) NOT NULL DEFAULT ''"
 		.", platform VARCHAR(8) NOT NULL, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"
 		.", UNIQUE KEY token_db (token, db), KEY (db, user_id), KEY (db, login)) DEFAULT CHARSET=utf8mb4");
-	# Таблица прежнего вида — UNIQUE (token): ключ переводится на (token, db)
-	if(mysqli_fetch_assoc(Push_q($conn, "SHOW INDEX FROM ".PUSH_REGISTRY." WHERE Key_name='token'")))
-		Push_q($conn, "ALTER TABLE ".PUSH_REGISTRY." DROP INDEX token, ADD UNIQUE KEY token_db (token, db)");
 	Push_prefs_registry($conn);	# настройки и счётчики пушей (include/push.php читает их в shutdown, где DDL нельзя)
 }
 function Push_prefs_registry($conn){

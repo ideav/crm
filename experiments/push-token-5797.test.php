@@ -2,7 +2,7 @@
 # crm#5797: регистрация токена пушей мобильного приложения — POST /{db}/_push_token.
 # Проверяет Push_token_request (include/push_tokens.php) на реестре-заглушке в памяти:
 # коды ответов, строка на пару (токен, база) и перенос в базе на последнего вошедшего, отзыв
-# только своей регистрации, перевод ключа таблицы прежнего вида на (token, db),
+# только своей регистрации,
 # предел устройств на пользователя и то, что токен не уходит в Exec_sql (журнал базы).
 #
 # Запуск: php experiments/push-token-5797.test.php
@@ -36,15 +36,6 @@ function mysqli_query($c, $sql){
     $s = "'((?:[^'\\\\]|\\\\.)*)'";
     if(preg_match('/^CREATE /', $sql))
         return TRUE;
-    if(preg_match("/^SHOW INDEX FROM `_push_tokens` WHERE Key_name='token'$/", $sql)){
-        $o = new \stdClass();   # таблица прежнего вида — есть индекс token (UNIQUE по одному токену)
-        $o->rows = empty($GLOBALS["LEGACY_INDEX"]) ? array() : array(array("Key_name" => "token"));
-        return $o;
-    }
-    if(preg_match("/^ALTER TABLE `_push_tokens` DROP INDEX token, ADD UNIQUE KEY token_db \(token, db\)$/", $sql)){
-        $GLOBALS["LEGACY_INDEX"] = FALSE;
-        return TRUE;
-    }
     if(preg_match("/^INSERT INTO `_push_tokens` \(token, db, user_id, login, platform\) VALUES \($s, $s, (\d+), $s, $s\) ON DUPLICATE KEY UPDATE/", $sql, $m)){
         $tok = stripslashes($m[1]);
         $R[k($tok, stripslashes($m[2]))] = array("token" => $tok, "db" => stripslashes($m[2]), "user_id" => (int)$m[3]
@@ -155,15 +146,6 @@ for($i = 1; $i <= PUSH_TOKENS_PER_USER + 1; $i++){
 }
 $GLOBALS["CLOCK"] = 0;
 expect(isset($GLOBALS["ROWS"][k(sprintf("same-second-token-%04d", 10 + PUSH_TOKENS_PER_USER + 1), "shop")]), "в одну секунду только что записанный токен остаётся");
-
-# ── Таблица прежнего вида (UNIQUE по токену) — ключ переводится на (token, db) ──
-$GLOBALS["LEGACY_INDEX"] = TRUE;
-$GLOBALS["SQL"] = array();
-eq(req($ann, array("token" => $tok, "platform" => "android"))["code"], 200, "регистрация на таблице прежнего вида — 200");
-expect(empty($GLOBALS["LEGACY_INDEX"]), "старый UNIQUE (token) заменён на (token, db)");
-$alters = count(array_filter($GLOBALS["SQL"], function($q){ return strpos($q, "ALTER TABLE") === 0; }));
-req($ann, array("token" => $tok, "platform" => "android"));
-eq(count(array_filter($GLOBALS["SQL"], function($q){ return strpos($q, "ALTER TABLE") === 0; })), $alters, "на новой таблице ALTER не повторяется");
 
 # ── Ошибка MySQL — JSON 500, а не необработанное исключение ──
 $GLOBALS["SQL_FAIL"] = TRUE;
