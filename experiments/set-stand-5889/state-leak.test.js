@@ -8,37 +8,39 @@ const { run, only, byCore, stand, EXECUTE } = require('./lib.js');
 
 const page = (a, b, tpl = 'settwo') => run([a, b].filter(Boolean), tpl, { cookie: true });
 
-// ИЗВЕСТНЫЙ ДЕФЕКТ (ловушка 3): превью q_a (без EXECUTE) применяет q_b с EXECUTE, да ещё и со
-// своими значениями по номеру строки: строка 0 q_b («5» для Суммы З-2) уходит в Статус З-1,
-// а Сумма З-2, которую q_b и должен был изменить, не меняется.
-// Должно быть: меняется только Сумма З-2 (200 => 5), превью q_a базу не трогает.
-stand('превью первого запроса применяет второй, с EXECUTE — известный дефект', async () => {
+// Ловушка 3: состояние SET принадлежит вызову запроса. Превью q_a (без EXECUTE) базу не трогает,
+// q_b с EXECUTE меняет только Сумму З-2.
+// io — ИЗВЕСТНЫЙ ДЕФЕКТ (состояние общее): превью q_a применяет q_b, значения смешиваются по номеру строки.
+stand('превью первого запроса не применяется вторым, с EXECUTE (io — известный дефект)', async () => {
   const { diff } = await page(
     { id: 7000, name: 'q_a', cols: [{ f: 1100, name: 'order' }, { f: 1111, name: 'st', set: "'A-preview'" }] },
     { id: 7100, name: 'q_b', params: EXECUTE, cols: [{ f: 1100, name: 'order', from: 'З-2' }, { f: 1113, name: 'st', set: "'5'" }] });
-  const leaked = [
-    '4002: up=4001 ord=1 t=1111 val=новый => 4002: up=4001 ord=1 t=1111 val=5',
-    '4102: up=4101 ord=1 t=1111 val=новый => 4102: up=4101 ord=1 t=1111 val=A-preview',
-    '4202: up=4201 ord=1 t=1111 val=готов => 4202: up=4201 ord=1 t=1111 val=A-preview',
-  ];
-  // io Сумму З-2 всё же пишет: «значение не изменилось» там сверяется иначе
+  const own = '4103: up=4101 ord=2 t=1113 val=200 => 4103: up=4101 ord=2 t=1113 val=5';
   assert.deepEqual(diff, byCore({
-    main: only({ changed: leaked }),
-    io: only({ changed: [...leaked.slice(0, 2), '4103: up=4101 ord=2 t=1113 val=200 => 4103: up=4101 ord=2 t=1113 val=5', leaked[2]] }),
+    main: only({ changed: [own] }),
+    io: only({ changed: [
+      '4002: up=4001 ord=1 t=1111 val=новый => 4002: up=4001 ord=1 t=1111 val=5',
+      '4102: up=4101 ord=1 t=1111 val=новый => 4102: up=4101 ord=1 t=1111 val=A-preview',
+      own,
+      '4202: up=4201 ord=1 t=1111 val=готов => 4202: up=4201 ord=1 t=1111 val=A-preview',
+    ] }),
   }));
 });
 
-// ИЗВЕСТНЫЙ ДЕФЕКТ (ловушка 3): «объект меняется один раз» помнится между запросами, поэтому q_b
-// пропускает З-1, уже изменённый q_a. Должно быть: q_b ставит З-1 «B».
-stand('два EXECUTE с одним номером колонки: второй пропускает записи первого — известный дефект', async () => {
+// Ловушка 3: «объект меняется один раз» — в пределах одного вызова запроса. q_b ставит З-1 «B»
+// после q_a. io — ИЗВЕСТНЫЙ ДЕФЕКТ: q_b пропускает З-1, уже изменённый q_a.
+stand('два EXECUTE с одним номером колонки: второй меняет и записи первого (io — известный дефект)', async () => {
   const { diff } = await page(
     { id: 7000, name: 'q_a', params: EXECUTE, cols: [{ f: 1100, name: 'order' }, { f: 1111, name: 'st', set: "'A'" }] },
     { id: 7100, name: 'q_b', params: EXECUTE, cols: [{ f: 1100, name: 'order', from: 'З-1' }, { f: 1111, name: 'st', set: "'B'" }] });
-  assert.deepEqual(diff, only({ changed: [
-    '4002: up=4001 ord=1 t=1111 val=новый => 4002: up=4001 ord=1 t=1111 val=A',
+  const rest = [
     '4102: up=4101 ord=1 t=1111 val=новый => 4102: up=4101 ord=1 t=1111 val=A',
     '4202: up=4201 ord=1 t=1111 val=готов => 4202: up=4201 ord=1 t=1111 val=A',
-  ] }));
+  ];
+  assert.deepEqual(diff, byCore({
+    main: only({ changed: ['4002: up=4001 ord=1 t=1111 val=новый => 4002: up=4001 ord=1 t=1111 val=B', ...rest] }),
+    io: only({ changed: ['4002: up=4001 ord=1 t=1111 val=новый => 4002: up=4001 ord=1 t=1111 val=A', ...rest] }),
+  }));
 });
 
 stand('контроль: два EXECUTE над разными записями применяются оба', async () => {
