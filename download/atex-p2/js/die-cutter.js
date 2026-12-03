@@ -582,6 +582,19 @@
         return acts;
     }
 
+    // Колонки «Типа ножа» скрыты от роли: записи типов читаются (названия есть), а ни у одной нет
+    // ни одного параметра — без гранта на таблицу сервер отдаёт записи без колонок (#5885).
+    // Тогда у ножей нет этикеток на раппорте и вала, и длина ролика не считается.
+    function dieTypesHidden(typeRecs, t) {
+        var reqs = (t && t.dieType && t.dieType.reqs) || {};
+        var ids = Object.keys(reqs).map(function(k) { return String(reqs[k]); }).filter(Boolean);
+        var recs = typeRecs || [];
+        if (!recs.length || !ids.length) return false;
+        return !recs.some(function(r) {
+            return ids.some(function(id) { var v = r && r.reqs ? r.reqs[id] : null; return v != null && String(v).trim() !== ''; });
+        });
+    }
+
     // Поля записи «Движение мастер-рулона» вида «расход» за съёмы: рулон, задание, сколько метров
     // ушло (delta < 0) и остаток после. t — { id, reqs } журнала; p — { time, rollId, kindId, delta, rest, taskId, basis, userId }.
     function consumeMoveFields(t, p) {
@@ -886,7 +899,8 @@
                     rollMove: mrj.tables.rollMove || null,
                     moveKinds: r[15] || [],
                     moveKindsDenied: r[15] === null,
-                    missing: res.missing.filter(function(m) { return /^(Задание высечки|Событие смены высечки|Движение пробега|Нож|Партия ГП этикетки|Мастер-рулон) →/.test(m); }).concat(its.missing, t.masterRoll ? mrj.missing : []),
+                    missing: res.missing.filter(function(m) { return /^(Задание высечки|Событие смены высечки|Движение пробега|Нож|Партия ГП этикетки|Мастер-рулон) →/.test(m); }).concat(its.missing, t.masterRoll ? mrj.missing : [],
+                        dieTypesHidden(r[14], t) ? ['нет доступа к колонкам «Тип ножа» — этикеток на раппорте и вал ножа не видны, рулоны партии ГП считаются по ручьям'] : []),
                     jobs: jobs,
                     rolls: rolls,
                     runs: runsFromReport(r[1]),
@@ -1568,6 +1582,7 @@
             gpName: gpName,
             rollRest: rollRest,
             consumeMoveFields: consumeMoveFields,
+            dieTypesHidden: dieTypesHidden,
             MR_TABLES: MR_TABLES,
             jobProgress: jobProgress,
             takeoffPlan: takeoffPlan,
