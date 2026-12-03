@@ -28,6 +28,19 @@ jobs:
       - name: Прогон гейта
         run: bash scripts/run-tests.sh
 
+  # Стенд характеризации SET-запросов (#5889): MariaDB + оба ядра в docker, эталоны изменений базы.
+  # Отдельной работой — гейту хватает node, стенду нужен docker (~2 мин). docs/set-characterization-stand.md
+  set-stand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Стенд SET — оба ядра
+        run: bash experiments/set-stand-5889/stand.sh
+
   # Храповик (#4515): зелёный гейт ничего не значит, если ожидание теста правится тем же PR, что и
   # код. Отдельной работой — чтобы в списке чеков было видно, что именно покраснело.
   ratchet:
