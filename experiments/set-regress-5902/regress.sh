@@ -3,7 +3,7 @@
 # Описание и результаты — docs/set-regress-5902.md. Запускать в WSL/Linux с docker и node 20+.
 #
 #   bash experiments/set-regress-5902/regress.sh --old <sha> --new <путь к дереву> --data <каталог>
-#        [--corpus <corpus.json>] [--expected <ожидаемые.tsv>] [--out <results.jsonl>] [--limit N] [--resume] [--keep]
+#        [--corpus <corpus.json>] [--expected <ожидаемые.tsv>] [--out <results.jsonl>] [--limit N] [--hashes <файл>] [--resume] [--keep]
 #   bash experiments/set-regress-5902/regress.sh down      # убрать контейнеры (том с базами остаётся)
 #   bash experiments/set-regress-5902/regress.sh purge     # убрать и том с базами
 #
@@ -33,7 +33,7 @@ DB_PASS=set5902pass
 export SET5902_DB=$DB SET5902_DB_PASS=$DB_PASS SET5902_DB_CLI=$DB_CLI
 dbq(){ docker exec -e MYSQL_PWD="$DB_PASS" -i "$DB" "$DB_CLI" -uroot "$@"; }
 
-OLD="" NEW="" DATA="" CORPUS="" EXPECTED="" OUT="" LIMIT="" RESUME="" KEEP="" CMD=run
+OLD="" NEW="" DATA="" CORPUS="" EXPECTED="" OUT="" LIMIT="" HASHES="" RESUME="" KEEP="" CMD=run
 while [[ $# -gt 0 ]]; do
     case $1 in
         --old) OLD=$2; shift 2 ;;
@@ -43,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --expected) EXPECTED=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
+        --hashes) HASHES=$2; shift 2 ;;
         --resume) RESUME=--resume; shift ;;
         --keep) KEEP=1; shift ;;
         down|purge|run) CMD=$1; shift ;;
@@ -169,5 +170,5 @@ up
 load
 node "$HERE/run.js" prepare --corpus "$CORPUS" --data "$DATA"
 node "$HERE/run.js" run --corpus "$CORPUS" --data "$DATA" --old "http://127.0.0.1:$OLD_PORT" --new "http://127.0.0.1:$NEW_PORT" \
-    --out "$OUT" --expected "$EXPECTED" ${LIMIT:+--limit "$LIMIT"} $RESUME
+    --out "$OUT" --expected "$EXPECTED" ${LIMIT:+--limit "$LIMIT"} ${HASHES:+--hashes "$HASHES"} $RESUME
 node "$HERE/run.js" report --corpus "$CORPUS" --out "$OUT"

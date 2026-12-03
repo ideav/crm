@@ -21,6 +21,9 @@ const path = require('node:path');
 const DB_CONTAINER = process.env.SET5902_DB || 'set5902-db';
 const DB_PASS = process.env.SET5902_DB_PASS || 'set5902pass';
 const DB_CLI = process.env.SET5902_DB_CLI || 'mysql';   // клиент в контейнере БД: mysql (MySQL 8) | mariadb
+// Ожидание ответа ядра: тяжёлый EXECUTE пишет десятки тысяч строк дольше лимита PHP (лимит считает
+// процессорное время, ожидание БД в него не входит); ответ ждём до конца, а не обрываем.
+const HTTP_TIMEOUT_MS = +(process.env.SET5902_HTTP_TIMEOUT || 1800) * 1000;
 const TOKEN = 'tok5902admin';
 const USER = 18, ROLE = 42, TOKEN_T = 125;
 
@@ -182,30 +185,35 @@ function rowsOf(r) {
 }
 
 // ── HTTP ─────────────────────────────────────────────────────────────────────────────────────
-async function http(url, st, p, form) {
-    const headers = { 'X-Authorization': TOKEN, 'X-Set5902-Db': st.db };
-    const init = { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(120000) };
-    if (form) { init.method = 'POST'; headers['Content-Type'] = 'application/x-www-form-urlencoded'; init.body = new URLSearchParams(form).toString(); }
-    // Повтор — только при обрыве соединения до ответа: соединение keep-alive, закрытое Apache
-    // за время отката, рвётся на первом байте (запрос до ядра не дошёл). Таймаут не повторяется.
-    for (let attempt = 0; ; attempt++) {
-        try {
-            const r = await fetch(`${url}/${st.t}/${p}`, { ...init, signal: AbortSignal.timeout(120000) });
-            return { status: r.status, text: await r.text(), retries: attempt };
-        } catch (e) {
-            const code = (e.cause && e.cause.code) || '';
-            if (e.name !== 'TimeoutError' && attempt < 2 && /ECONNRESET|UND_ERR_SOCKET|EPIPE/.test(code)) continue;
-            return { status: 0, text: `fetch: ${e.message} ${code}`, timeout: true };
-        }
-    }
+// node:http, а не fetch: у fetch (undici) свой предел ожидания заголовков — 5 минут — и keep-alive,
+// который рвётся на шлюзе. Здесь — новое соединение на вызов и один общий предел HTTP_TIMEOUT_MS.
+function http(url, st, p, form) {
+    const u = new URL(`${url}/${st.t}/${p}`);
+    const body = form ? new URLSearchParams(form).toString() : null;
+    const headers = { 'X-Authorization': TOKEN, 'X-Set5902-Db': st.db, Connection: 'close' };
+    if (body !== null) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; headers['Content-Length'] = Buffer.byteLength(body); }
+    return new Promise((resolve) => {
+        const req = require('node:http').request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: body === null ? 'GET' : 'POST', headers, agent: false }, (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+            res.on('error', (e) => resolve({ status: 0, text: 'http: ' + e.message, timeout: true }));
+        });
+        req.setTimeout(HTTP_TIMEOUT_MS, () => req.destroy(new Error('timeout')));
+        req.on('error', (e) => resolve({ status: 0, text: 'http: ' + e.message, timeout: true }));
+        if (body !== null) req.write(body);
+        req.end();
+    });
 }
 
 // Соединения ядер с БД (по TCP из контейнеров; обвязка ходит через сокет) — ждать, пока закроются
-async function settle(st, limitMs = 180000) {
+async function settle(st, limitMs = HTTP_TIMEOUT_MS) {
     const t0 = Date.now();
-    for (;;) {
+    // тишина — три опроса подряд без соединений ядер
+    for (let quiet = 0; ;) {
         const n = +rows(sql(st.db, "SELECT COUNT(*) FROM information_schema.processlist WHERE host NOT LIKE 'localhost%' AND user<>'event_scheduler';"))[0][0];
-        if (n === 0) return Date.now() - t0;
+        quiet = n === 0 ? quiet + 1 : 0;
+        if (quiet >= 3) return Date.now() - t0;
         if (Date.now() - t0 > limitMs) return -1;
         await new Promise((r) => setTimeout(r, 300));
     }
