@@ -138,8 +138,8 @@ assert(typeof Controller.prototype.storeDate === 'undefined'
     '#4798 п.2: выбранный день не запоминается — дата всегда текущая календарная');
 assert(typeof Controller.prototype.renderWorkspaceTitle === 'function',
     '#4798 п.2: подпись пульта рисуется в шапке страницы');
-assert(typeof Controller.prototype.chooseCutter === 'function',
-    '#4798 п.2: втулкорез выбирается из шапки — модалкой');
+assert(typeof Controller.prototype.chooseCutter === 'undefined',
+    '#4798 п.2 (#5891): втулкорез в шапке не выбирается — его задают в таблице «Планшет»');
 
 assertEqual(core.workspaceTitleParts('Планшет №7', '2026-08-20', 'Втулкорез 1'),
     ['Планшет №7', '20.08.2026', 'Втулкорез 1'],
@@ -195,16 +195,9 @@ function task(id, extra) {
         && navbarSlot.textContent.indexOf('20.08.2026') !== -1
         && navbarSlot.textContent.indexOf('Втулкорез 1') !== -1,
         '#4798 п.2: шапка страницы показывает планшет, дату и втулкорез');
-    var navBtn = navbarSlot.querySelector('.atex-sc-nav-cutter');
-    assert(!!navBtn && navBtn.tagName === 'BUTTON',
-        '#4798 п.2: втулкорез в шапке — кнопка выбора');
-    if (navBtn) {
-        navBtn.click();
-        assert(inst.root.querySelector('.atex-sc-cutter-list') !== null,
-            '#4798 п.2: клик по втулкорезу открывает выбор из справочника');
-    } else {
-        assert(false, '#4798 п.2: клик по втулкорезу открывает выбор из справочника');
-    }
+    // #5891: втулкорез — подпись, кнопки выбора нет (поведение — atex-sc-5891-pad-cutter-only).
+    assert(navbarSlot.querySelector('.atex-sc-nav-cutter') === null,
+        '#4798 п.2 (#5891): втулкорез в шапке — подпись, не кнопка выбора');
 
     // п.3 (#4861): «Закрыть все» — в заголовке ДНЯ (.atex-sc-day-head), рядом со сводкой
     // этого дня: день закрывают целиком, а не окно. В тулбаре её по-прежнему нет.
