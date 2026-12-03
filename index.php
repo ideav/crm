@@ -6712,6 +6712,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
             }
 		}
 # Prepare the UPDATE list
+# План SET ($set_update) и отметки «запись уже подготовлена» ($set_progress) — локальные переменные
+# этого вызова Compile_Report: два запроса в одном HTTP-вызове их не делят (issue #5889).
 		if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])){
 			while(!isset($ready)){
 				$ready = 0;	# Assume, we got all the ID links for new records
@@ -6755,8 +6757,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 						if($u == 0)	# Our parent doesn't exist yet
 						{
         				    trace("_ Our parent doesn't exist yet");
-        				    if(isset($blocks["_update"]))
-                                foreach($blocks["_update"] as $upd => $col) // Find the column where our parent is being created
+        				    if(isset($set_update))
+                                foreach($set_update as $upd => $col) // Find the column where our parent is being created
                                     if(isset($col["t"]))
                                         if(isset($col["t"][$rec]))
                                             if(($col["t"][$rec] == $parent) && isset($col["new_id"][$rec]))
@@ -6775,31 +6777,31 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 							}
 						}
 						$i = $u;
-						if(!isset($blocks["_update"][$key]["id"][$i]))
-							$blocks["_update"][$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
+						if(!isset($set_update[$key]["id"][$i]))
+							$set_update[$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
 					}
 					else
 						$i = $row["i$key"];
 
-					if(isset($blocks["progress"][$key]["id"][$i]))	# The UPDATE params were already prepared for this record
+					if(isset($set_progress[$key]["id"][$i]))	# The UPDATE params were already prepared for this record
 						continue;
                     trace("_ $rec The value to set is row[u".$key."]=".$row["u$key"]);
 					$progress = TRUE;
-					$blocks["progress"][$key]["id"][$i] = true;
-					$blocks["_update"][$key]["id"][$i] = $rec;
+					$set_progress[$key]["id"][$i] = true;
+					$set_update[$key]["id"][$i] = $rec;
 					if($row["u$key"] == "")
 					{
 						if($new) # Do we have a Value to delete?
-							unset($blocks["_update"][$key]["id"][$i]);
+							unset($set_update[$key]["id"][$i]);
 						else{
-							$blocks["_update"][$key]["delete"][$rec] = "";
+							$set_update[$key]["delete"][$rec] = "";
 							$blocks["_data_col"][$id]["update"][$rec] .= "<s>".$GLOBALS["STORED_REPS"][$id]["head"][$key]."</s> (удалить)<br>";
 						}
 						continue;
 					}
 					if($new){	# No need to save Up and Ord for UPDATE statement
-						$blocks["_update"][$key]["up"][$rec] = $u;
-						$blocks["_update"][$key]["ord"][$rec] = $o;
+						$set_update[$key]["up"][$rec] = $u;
+						$set_update[$key]["ord"][$rec] = $o;
 					}
 					if(isRef($id, $par, $typ)){
 						$refOrig = $GLOBALS["STORED_REPS"][$id]["ref_typ"][$typ];
@@ -6826,24 +6828,24 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     				                # Cache "Seek Ref by val" hits column-wide so the same word
     				                # mentioned across many records (or repeated inside one record)
     				                # triggers at most one SELECT per prepare pass (issue #2776).
-    				                if(isset($blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey];
+    				                if(isset($set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey])){
+    				                    $refResolvedId = $set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey];
     				                }
-    				                elseif(isset($blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey];
+    				                elseif(isset($set_update[$key]["_pendingByVal"][$refOrig][$refItemKey])){
+    				                    $refResolvedId = $set_update[$key]["_pendingByVal"][$refOrig][$refItemKey];
     				                }
     				                else{
     				                    $refItemEsc = addslashes($refItem);
     				                    if($refRow = mysqli_fetch_array(Exec_sql("SELECT id, val FROM $z WHERE t=$refOrig AND up>0 AND val='$refItemEsc' LIMIT 1", "Seek Ref by val"))){
     				                        $refResolvedId = (int)$refRow["id"];
-    				                        $blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey] = $refResolvedId;
+    				                        $set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey] = $refResolvedId;
     				                    }
     				                    else{
     				                        if(!isset($GLOBALS["_pendingRefSeq"]))
     				                            $GLOBALS["_pendingRefSeq"] = 0;
     				                        $GLOBALS["_pendingRefSeq"]++;
     				                        $refResolvedId = -$GLOBALS["_pendingRefSeq"];
-    				                        $blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey] = $refResolvedId;
+    				                        $set_update[$key]["_pendingByVal"][$refOrig][$refItemKey] = $refResolvedId;
     				                        $refPending[$refResolvedId] = array("val" => $refItem, "refOrig" => $refOrig);
     				                    }
     				                }
@@ -6856,22 +6858,22 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     				            if(count($refIds)){
     				                $row["u$key"] = $refIds[0];
     				                if(count($refIds) > 1)
-    				                    $blocks["_update"][$key]["tList"][$rec] = $refIds;
+    				                    $set_update[$key]["tList"][$rec] = $refIds;
     				                if(count($refPending))
-    				                    $blocks["_update"][$key]["tListPending"][$rec] = $refPending;
+    				                    $set_update[$key]["tListPending"][$rec] = $refPending;
     				            }
     				        }
     				    if(!isset($dsRefs[$row["u$key"]]))
     						$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].": <s>#".$row["u$key"]."</s> (invalid)<br>";
     					else{
-    						$blocks["_update"][$key]["t"][$rec] = $row["u$key"];
+    						$set_update[$key]["t"][$rec] = $row["u$key"];
     						if($new)
-    							$blocks["_update"][$key]["val"][$rec] = $typ;
+    							$set_update[$key]["val"][$rec] = $typ;
     						# We'll show the pre-Update advice: what's added/changed during this UPDATE
     						$preview = ($row["u$key"] > 0 ? "#".$row["u$key"]." " : "(новое) ").$dsRefs[$row["u$key"]];
-    						if(isset($blocks["_update"][$key]["tList"][$rec])){
+    						if(isset($set_update[$key]["tList"][$rec])){
     						    $previewParts = array();
-    						    foreach($blocks["_update"][$key]["tList"][$rec] as $rid)
+    						    foreach($set_update[$key]["tList"][$rec] as $rid)
     						        $previewParts[] = ($rid > 0 ? "#$rid " : "(новое) ").(isset($dsRefs[$rid]) ? $dsRefs[$rid] : "");
     						    $preview = implode(", ", $previewParts);
     						}
@@ -6880,23 +6882,23 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     					}
 					}
 					else{
-						$blocks["_update"][$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $row["u$key"]);
-						trace("__ formatted value is ".$blocks["_update"][$key]["val"][$rec]);
+						$set_update[$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $row["u$key"]);
+						trace("__ formatted value is ".$set_update[$key]["val"][$rec]);
 						trace("__ base type: ".$GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]]);
 						/*
 						if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_FORMULA])) # We might have formulas to replace the value
 							if($i = array_search($setVal, $GLOBALS["STORED_REPS"][$id][REP_COL_FORMULA])) # Replace the value, if we found the formula
-								$blocks["_update"][$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $cur_line[$i]);
+								$set_update[$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $cur_line[$i]);
 						*/
-						trace("__ formula applied, value is ".$blocks["_update"][$key]["val"][$rec]);
+						trace("__ formula applied, value is ".$set_update[$key]["val"][$rec]);
 						$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].(substr($fields[$key],-4)===".ord"?" (ORD): ":": ");
 						if($new)
-							$blocks["_update"][$key]["t"][$rec] = $GLOBALS["STORED_REPS"][$id]["types"][$key];
+							$set_update[$key]["t"][$rec] = $GLOBALS["STORED_REPS"][$id]["types"][$key];
 						else # Indicate the old Value in the pre-Update advice
 							$blocks["_data_col"][$id]["update"][$rec] .= $blocks["_data_col"][$id][$names[$key]][$rec]." => ";
 
 						$blocks["_data_col"][$id]["update"][$rec] .= Format_Val_View($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_out"][$key]]
-																					, $blocks["_update"][$key]["val"][$rec])."<br>";
+																					, $set_update[$key]["val"][$rec])."<br>";
 					}
 				}
 				if(!isset($ready) && !$progress)	# We still need new IDs links, but no links created this round - no hope
@@ -6906,13 +6908,13 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 		}
 	}
 # Execute UPDATEs
-    trace("UPDATEs ".(isset($blocks["_update"]) ? count($blocks["_update"]) : 0));
+    trace("UPDATEs ".(isset($set_update) ? count($set_update) : 0));
     trace("parents ".print_r($GLOBALS["STORED_REPS"]["parents"], TRUE));
-	if(isset($blocks["_update"]) && (isset($_REQUEST["confirmed"])	# We have a confirmation to UPDATE
+	if(isset($set_update) && (isset($_REQUEST["confirmed"])	# We have a confirmation to UPDATE
                     || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))){
 		if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
 		    check();
-		foreach($blocks["_update"] as $key => $value){
+		foreach($set_update as $key => $value){
     	    trace(" Execute ".count($value["id"]));
 			# materialize every pending Ref for this column ONCE before the per-record
 			# loop, then remap all placeholder ids in t/tList. This guarantees a single Insert per
@@ -7023,7 +7025,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 			        trace(" value not changed: ".$dsRefs[$value["val"][$n]]);
     		}
 		}
-		unset($blocks["_update"]);
+		unset($set_update);
 	}
 	Report_tx_commit($id);
 # Format the Totals values according to their type
