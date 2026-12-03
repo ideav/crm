@@ -62,7 +62,8 @@
         }
     }
     W.mount(function (host) {
-        return Promise.all([W.loadSchedule(), W.loadFacts(), W.rows('Календарь'), W.rows('Вахта').catch(function () { return []; })]).then(function (r) {
+        /* Смены нужны только для плана после дня факта (прогноз квартала) - грузим их с FACT_DAY+1. */
+        return Promise.all([W.loadSchedule({ from: C.addDays(W.FACT_DAY, 1), to: '2026-12-31' }), W.loadFacts(), W.rows('Календарь'), W.rows('Вахта').catch(function () { return []; })]).then(function (r) {
             D.M = r[0]; D.F = r[1]; D.cal = W.calendar(r[2]); D.vahtas = r[3];
             if (!W.canRead('Вахта') || !D.vahtas.length) D.vahtas = [];
             render(host);

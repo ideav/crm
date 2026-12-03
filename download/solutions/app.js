@@ -95,27 +95,66 @@
       return p.to ? 'от ' + Core.rub(p.from) + ' до ' + Core.rub(p.to) + ' ₽' : 'от ' + Core.rub(p.from) + ' ₽';
     },
     // учётки демо-доступа (backlogram#976): строка колонки «Демо учётки» в формате
-    // «логин / пароль — роль», роль может содержать тире; мусорные строки отбрасываются
+    // «логин / пароль — роль», роль может содержать тире; мусорные строки отбрасываются.
+    // Гостевая учётка без пароля (backlogram#1056) — «логин — роль», без дроби: pass пустой
     demoAccounts: function (s) {
       return Core.splitLines(s).map(function (l) {
         var d = l.indexOf(' — ');
         var left = d < 0 ? l : l.slice(0, d), role = d < 0 ? '' : l.slice(d + 3).trim();
         var i = left.indexOf(' / ');
-        var login = i > 0 ? left.slice(0, i).trim() : '';
-        var pass = i > 0 ? left.slice(i + 3).trim() : '';
-        return login && pass ? { login: login, pass: pass, role: role } : null;
+        if (i > 0) {
+          var login = left.slice(0, i).trim(), pass = left.slice(i + 3).trim();
+          return login && pass ? { login: login, pass: pass, role: role } : null;
+        }
+        return left.trim() && role ? { login: left.trim(), pass: '', role: role } : null;
       }).filter(Boolean);
     },
     // блок «Демо» на странице решения: 1–2 учётки (кнопка «Открыть демо» — в шапке, здесь не дублируется);
     // без публичных учёток — «доступ по заявке»; без демо-ссылки или при «Демо скоро» блока нет
+    // имя демо-базы — первый сегмент пути демо-ссылки (https://ideav.ru/onboard/ → onboard)
+    demoDb: function (u) {
+      var m = Core.safeUrl(u).match(/^https?:\/\/[^\/]+\/([A-Za-z0-9_]+)(?:[\/?#]|$)/);
+      return m ? m[1] : '';
+    },
+    // вкладка, в которой открывается демо: имя базы, чтобы повторные входы не плодили вкладки
+    demoTarget: function (s) { return Core.demoDb(s.demo) || '_blank'; },
+    // backlogram#1059: вход под демо-учёткой — POST на /<база>/auth той же площадки, после входа —
+    // демо-страница; гостевая учётка без пароля — просто демо-ссылка
+    demoLogin: function (s, a) {
+      var db = Core.demoDb(s.demo);
+      if (!a.pass || !db) return { href: s.demo, target: Core.demoTarget(s) };
+      var m = s.demo.match(/^(https?:\/\/[^\/]+)(\/[^#]*)/);
+      return { action: m[1] + '/' + db + '/auth', target: db, fields: { login: a.login, pwd: a.pass, uri: m[2] } };
+    },
+    // клик по логину/паролю: пароль — в буфер (на случай повторного входа руками), затем вход;
+    // env = { doc, clip(text), open(url, target) } — браузерные зависимости, подменяются в мерке
+    demoGo: function (s, a, env) {
+      if (a.pass) env.clip(a.pass);
+      var go = Core.demoLogin(s, a);
+      if (go.href) { env.open(go.href, go.target); return; }
+      var f = env.doc.createElement('form');
+      f.method = 'post'; f.action = go.action; f.target = go.target;
+      ['login', 'pwd', 'uri'].forEach(function (k) {
+        var i = env.doc.createElement('input');
+        i.type = 'hidden'; i.name = k; i.value = go.fields[k];
+        f.appendChild(i);
+      });
+      env.doc.body.appendChild(f);
+      f.submit();
+      env.doc.body.removeChild(f);
+    },
     demoHtml: function (s, askHref) {
       if (!s.demo || s.demoSoon) return '';
       var e = Core.esc;
-      var h = '<section class="sl-demo"><h2 class="sl-h2">Демо</h2>' +
-        '<p class="sl-muted"><a href="' + e(s.demo) + '" target="_blank" rel="noopener">Открытая демо-копия</a> на вымышленных данных.</p>';
+      var h = '<section class="sl-demo"><div class="sl-demo-head"><h2 class="sl-h2">Демо</h2>' +
+        (s.demoAccounts.length ? '<span class="sl-hint">Нажмите логин или пароль — откроем демо уже со входом; пароль скопируется</span>' : '') +
+        '</div><p class="sl-muted"><a href="' + e(s.demo) + '" target="' + e(Core.demoTarget(s)) + '">Открытая демо-копия</a> на вымышленных данных.</p>';
       if (s.demoAccounts.length) {
-        h += '<ul class="sl-list sl-acc">' + s.demoAccounts.map(function (a) {
-          return '<li><code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>' +
+        h += '<ul class="sl-list sl-acc">' + s.demoAccounts.map(function (a, i) {
+          // клик по любому <code> строки — вход этой учёткой; строка фокусируется и входит по Enter
+          return '<li class="sl-go" data-acc="' + i + '" tabindex="0" title="Войти в демо">' + (a.pass
+            ? '<code>' + e(a.login) + '</code> / <code>' + e(a.pass) + '</code>'
+            : '<code>' + e(a.login) + '</code> — вход без пароля') +
             (a.role ? ' — ' + e(a.role) : '') + '</li>';
         }).join('') + '</ul>';
       } else {
@@ -401,9 +440,28 @@
     document.body.style.overflow = 'hidden';
     document.body.appendChild(box);
   }
+  // backlogram#1059: логин/пароль демо-учётки — вход в демо-базу во вкладке с её именем
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).catch(function () { /* без буфера вход всё равно идёт */ }); return; }
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) { /* без буфера вход всё равно идёт */ }
+    document.body.removeChild(ta);
+  }
+  function demoClicks(s) {
+    var env = { doc: document, clip: copyText, open: function (u, t) { window.open(u, t); } };
+    Array.prototype.forEach.call(app.querySelectorAll('.sl-acc [data-acc]'), function (el) {
+      var a = s.demoAccounts[+el.getAttribute('data-acc')];
+      if (!a) return;
+      function go() { Core.demoGo(s, a, env); }
+      el.addEventListener('click', function (e) { if (e.target.closest('code')) go(); });
+      el.addEventListener('keydown', function (e) { if (e.target === el && e.key === 'Enter') { e.preventDefault(); go(); } });
+    });
+  }
   function viewSolution(s) {
     if (!s) { app.innerHTML = '<p>Такого решения нет в каталоге. <a href="' + CATALOG + '">Вернуться к каталогу</a></p>'; return; }
-    var demo = s.demo && !s.demoSoon ? '<a class="sl-btn" href="' + esc(s.demo) + '" target="_blank" rel="noopener">Открыть демо</a>'
+    var demo = s.demo && !s.demoSoon ? '<a class="sl-btn" href="' + esc(s.demo) + '" target="' + esc(Core.demoTarget(s)) + '">Открыть демо</a>'
       : s.demoSoon ? '<span class="sl-btn alt" aria-disabled="true">Демо скоро</span>' : '';
     var hero = Core.heroFigure(s);
     var h = '<a class="sl-back" href="' + CATALOG + '">← Каталог</a>' + hero + '<h1 class="sl-h">' + esc(s.title) + '</h1><p class="sl-muted">' + esc(s.short) + '</p>' +
@@ -421,6 +479,7 @@
     h += Core.schemeFigure(s.scheme, s.title);
     app.innerHTML = h;
     zoomable(app.querySelectorAll('.sl-hero img, .sl-scheme img'));
+    demoClicks(s);
     document.title = s.title + ' — Решения Интеграм';
   }
 

@@ -4,15 +4,13 @@
     var W = window.Wfm, C = W.core, state = { month: '2026-11', region: '', tab: 'cards' };
     var MONTHS = [['2026-10', 'Октябрь 2026'], ['2026-11', 'Ноябрь 2026'], ['2026-12', 'Декабрь 2026']];
 
-    function tabelStats(tabels, month, tol) {
-        var mine = tabels.filter(function (t) { return C.toIso(t['Период']).slice(0, 7) === month; });
-        return Promise.all(mine.map(function (t) {
-            return W.rows('Запись табеля', t._id).then(function (z) {
-                var plan = 0, fact = 0, diff = 0;
-                z.forEach(function (r) { plan += C.num(r['Часы план']); fact += C.num(r['Часы факт']); if (Math.abs(C.num(r['Часы факт']) - C.num(r['Часы план'])) > tol) diff++; });
-                return { dept: t['Подразделение'], status: t['Статус табеля'], plan: plan, fact: fact, diff: diff };
-            });
-        }));
+    /* Итоги табелей месяца по записям, загруженным одним запросом (W.loadFacts за месяц). */
+    function tabelStats(tabels, recs, month, tol) {
+        return tabels.filter(function (t) { return C.toIso(t['Период']).slice(0, 7) === month; }).map(function (t) {
+            var plan = 0, fact = 0, diff = 0;
+            recs.forEach(function (r) { if (r.tabelId !== t._id) return; plan += r.plan; fact += r.fact; if (Math.abs(r.fact - r.plan) > tol) diff++; });
+            return { dept: t['Подразделение'], status: t['Статус табеля'], plan: plan, fact: fact, diff: diff };
+        });
     }
     function render(host, m, tabels, stats) {
         host.innerHTML = '';
@@ -56,8 +54,9 @@
     }
     function load(host) {
         host.textContent = 'Загрузка...';
-        W.loadSchedule().then(function (m) {
-            return W.rows('Табель').then(function (tabels) { return tabelStats(tabels, state.month, m.rules.tolerance).then(function (st) { render(host, m, tabels, st); }); });
+        var rg = W.monthRange(state.month);
+        Promise.all([W.loadSchedule(W.monthWindow(state.month)), W.loadFacts({ from: rg[0], to: rg[1] })]).then(function (r) {
+            render(host, r[0], r[1].tabels, tabelStats(r[1].tabels, r[1].recs, state.month, r[0].rules.tolerance));
         }).catch(W.fail);
     }
     W.mount(load);
