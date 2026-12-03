@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// backlogram#1056: гостевая учётка демо-базы — роль guest (READ на всё: таблицы, файлы,
-// структура; клон меню роли 145, у netclub/wfm сервисные пункты добирались из ролей
+// backlogram#1056: гостевая учётка демо-базы — роль guest (READ на таблицы и структуру,
+// файлы BARRED; клон меню роли 145, у netclub/wfm сервисные пункты добирались из ролей
 // «Организатор»/«HR-директор» отдельным прогоном) + пользователь guest: вход без пароля —
 // штатный Guest_session ядра (index.php:3707: пользователь guest + роль с именем guest).
 // Идемпотентно: роль/гранты/пункты меню/пользователь создаются, только если их нет.
 // Токен админа базы — из MySQL: SELECT val FROM <база> WHERE up=<id claude> AND t=125.
-//   node guest.mjs --db tracker --token <tok> [--apply] [--proxy http://127.0.0.1:8899]
+//   node guest.mjs --db tracker --token <tok> [--apply] [--proxy http://127.0.0.1:8899] [--roles 145,312]
+// --roles: роли-источники меню (по умолчанию 145 — админ); если у админа меню только
+// платформенное, добавить роли актёров — пункты сливаются, дубли по имени пропускаются.
 // Без --apply печатает план и ничего не пишет.
 'use strict';
 const fs = require('node:fs');
@@ -23,7 +25,15 @@ const PROXY = px > 0 ? process.argv[px + 1] : '';
 function curl(args) {
   const base = ['-s', '--retry', '4', '--retry-all-errors', '-H', 'X-Authorization: ' + TOKEN];
   if (PROXY) base.push('-x', PROXY);
-  const out = execFileSync('curl', base.concat(args), { encoding: 'utf8', maxBuffer: 1 << 26 });
+  // ideav.ru под нагрузкой рвёт соединения («Couldn't connect») — повтор с паузой
+  let out;
+  for (let a = 0; a < 8; a++) {
+    try {
+      out = execFileSync('curl', base.concat(args), { encoding: 'utf8', maxBuffer: 1 << 26 });
+      if (!/^Couldn.t connect/.test(out)) break;
+    } catch (e) { if (a === 7) throw e; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
+  }
   try { return JSON.parse(out); } catch (e) { throw new Error('не JSON: ' + out.slice(0, 300)); }
 }
 const get = p => curl([BASE + '/' + p]);
@@ -44,6 +54,20 @@ function post(p, form) {
   return r;
 }
 
+// меню роли напрямую из таблицы 151 (пункты up=роль, вложенные up=группа) — запасной путь,
+// когда отчёт MyRoleMenu возвращает null
+function menuFromTable(up) {
+  const m = { name: [], href: [], icon: [], menu_up: [], menu_id: [] };
+  const walk = rows => Array.isArray(rows) && rows.forEach(r => {
+    if (!r.r) return;
+    m.name.push(r.r[0]); m.href.push(r.r[1] || ''); m.icon.push(r.r[4] || '');
+    m.menu_up.push(String(r.u)); m.menu_id.push(String(r.i));
+    if (!r.r[1]) walk(get('object/151/?JSON_OBJ&LIMIT=0,200&F_U=' + r.i));
+  });
+  walk(get('object/151/?JSON_OBJ&LIMIT=0,200&F_U=' + up));
+  return m;
+}
+
 async function main() {
   XSRF = get('xsrf?JSON=1')._xsrf;
   const db = arg('db');
@@ -58,7 +82,8 @@ async function main() {
   // 2. роль guest + гранты одним вызовом схемы (термин находится по имени, идемпотентно)
   const schema = { roles: [{ name: 'guest', description: 'Гостевой демо-доступ: просмотр всех рабочих мест и таблиц, без правки (backlogram#1056)', grants: [
     { object: 'all', level: 'READ' },
-    { object: 'files', level: 'READ' },
+    // файлы гостю закрыты: через dir_admin отдавались logs/trace.log (SQL отчётов) и были бы бэкапы (ревью crm#5872)
+    { object: 'files', level: 'BARRED' },
     { object: 'types', level: 'READ' },
   ] }] };
   const existingRoles = get('object/42/?JSON_OBJ&NAMED&LIMIT=0,500');
@@ -82,21 +107,22 @@ async function main() {
   const kv = x => Array.isArray(x)
     ? (x.length ? Object.keys(x[0]).reduce((a, k) => (a[k] = x.map(r => r[k]), a), {}) : { name: [] })
     : x;
-  const adminMenu = kv(get('report/MyRoleMenu?JSON_KV&FR_RoleID=145'));
-  // меню роли гостя честнее смотреть гостевой сессией: под админом FR_RoleID теряет вложенные пункты
-  let guestMenu = { name: [] };
-  if (roleId) {
-    try {
-      const gs = curl([BASE + '/xsrf?JSON=1']);
-      if (gs && gs.user === 'guest' && gs.token) {
-        const gTok = gs.token;
-        guestMenu = kv(curl(['-H', 'X-Authorization: ' + gTok, BASE + '/report/MyRoleMenu?JSON_KV']));
-      } else {
-        guestMenu = kv(get('report/MyRoleMenu?JSON_KV&FR_RoleID=' + roleId));
-      }
-    } catch (e) { guestMenu = kv(get('report/MyRoleMenu?JSON_KV&FR_RoleID=' + roleId)); }
+  const SRC = String(arg('roles', '145')).split(',').map(x => x.trim()).filter(Boolean);
+  const adminMenu = { name: [], href: [], icon: [], menu_up: [], menu_id: [], src: [] };
+  for (const rid of SRC) {
+    let m = kv(get('report/MyRoleMenu?JSON_KV&FR_RoleID=' + rid));
+    if (!m || !m.name) m = menuFromTable(rid); // на части баз (onboard, consol, bankstmt) отчёт через API отдаёт null
+    (m.name || []).forEach((n, i) => {
+      adminMenu.name.push(n); adminMenu.href.push((m.href || [])[i] || ''); adminMenu.icon.push((m.icon || [])[i] || '');
+      adminMenu.menu_up.push(String((m.menu_up || [])[i])); adminMenu.menu_id.push(String((m.menu_id || [])[i])); adminMenu.src.push(rid);
+    });
   }
-  const have = new Set((guestMenu.name || []).map(n => n));
+  // меню гостя — прямо из таблицы 151: отчёт с FR_RoleID под админом теряет вложенные пункты,
+  // и повторный прогон создавал их заново (дубли в cpm/qms/procure, ревью crm#5872)
+  const guestMenu = roleId ? menuFromTable(roleId) : { name: [] };
+  // ключ = имя + адрес: сервисный пункт может называться как платформенный («Загрузка» load vs upload в psa)
+  const key = (n, h) => n + '|' + (h || '');
+  const have = new Set((guestMenu.name || []).map((n, i) => key(n, (guestMenu.href || [])[i])));
   const names = adminMenu.name || [];
   plan.push('меню админа: ' + names.length + ' п., у гостя сейчас: ' + have.size);
   const created = {}; // имя -> id пункта у гостя (новый или существующий)
@@ -109,9 +135,11 @@ async function main() {
       const menuUp = (adminMenu.menu_up || [])[i];
       const adminIds = adminMenu.menu_id || [];
       // группа (href пуст) или пункт верхнего уровня (up=145): up = guestRole; вложенный — up = созданная группа
-      const isNested = menuUp !== '145';
+      const isNested = menuUp !== adminMenu.src[i];
       const parentId = isNested ? created[adminMenu.name[adminIds.indexOf(String(menuUp))]] : roleId;
-      if (have.has(name)) continue;
+      if (href === 'dir_admin') continue; // «Файлы» гостю не показываем — доступ закрыт грантом
+      if (have.has(key(name, href))) continue;
+      have.add(key(name, href));
       if (!parentId) { console.error('нет родителя для «' + name + '» — пропуск'); continue; }
       const r = post('_m_new/151', { up: parentId, t151: name, t153: href, t391: icon });
       created[name] = r && r.obj ? r.obj : (r && r.id);
@@ -119,7 +147,7 @@ async function main() {
   } else {
     for (let i = 0; i < names.length; i++) {
       const href = (adminMenu.href || [])[i] || '';
-      plan.push('  пункт: ' + names[i] + ' -> ' + (href || '(группа)') + (have.has(names[i]) ? ' [уже есть]' : ''));
+      plan.push('  пункт: ' + names[i] + ' -> ' + (href || '(группа)') + (href === 'dir_admin' ? ' [пропуск: файлы гостю закрыты]' : have.has(key(names[i], href)) ? ' [уже есть]' : ''));
     }
   }
 
