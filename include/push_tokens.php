@@ -4,9 +4,9 @@
 # platform (android|ios), revoke=1 — отзыв. Ответ {"ok":true} — успех, иначе 400/403/405/500 JSON.
 #
 # Реестр — таблица `_push_tokens` в схеме приложения: имя базы начинается с буквы, поэтому с
-# таблицей базы не совпадает, а права нужны те же, что на таблицы баз. Одна строка на токен.
-# Повторная регистрация того же токена переносит его на текущих базу и пользователя —
-# устройство получает пуши только последнего вошедшего.
+# таблицей базы не совпадает, а права нужны те же, что на таблицы баз. Одна строка на пару
+# (токен, база): устройство получает пуши из каждой базы, где с него регистрировались. В одной
+# базе повторная регистрация того же токена переносит его на последнего вошедшего.
 # Запросы — через mysqli_query, не Exec_sql: токен не должен попасть в журнал <db>_sql.jsonl.
 #
 # Настройка «не слать пуши» — mute=1 (отключить), mute=0 (включить), mute=get (узнать); токен
@@ -30,7 +30,10 @@ function Push_registry($conn){
 	Push_q($conn, "CREATE TABLE IF NOT EXISTS ".PUSH_REGISTRY." (token VARCHAR(1024) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
 		.", db VARCHAR(64) NOT NULL, user_id BIGINT NOT NULL, login VARCHAR(255) NOT NULL DEFAULT ''"
 		.", platform VARCHAR(8) NOT NULL, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"
-		.", UNIQUE KEY (token), KEY (db, user_id), KEY (db, login)) DEFAULT CHARSET=utf8mb4");
+		.", UNIQUE KEY token_db (token, db), KEY (db, user_id), KEY (db, login)) DEFAULT CHARSET=utf8mb4");
+	# Таблица прежнего вида — UNIQUE (token): ключ переводится на (token, db)
+	if(mysqli_fetch_assoc(Push_q($conn, "SHOW INDEX FROM ".PUSH_REGISTRY." WHERE Key_name='token'")))
+		Push_q($conn, "ALTER TABLE ".PUSH_REGISTRY." DROP INDEX token, ADD UNIQUE KEY token_db (token, db)");
 	Push_prefs_registry($conn);	# настройки и счётчики пушей (include/push.php читает их в shutdown, где DDL нельзя)
 }
 function Push_prefs_registry($conn){
@@ -91,8 +94,8 @@ function Push_token_handle($conn, $db, $user, $method, $req){
 		return array("code" => 200, "body" => array("ok" => TRUE));
 	}
 	Push_q($conn, "INSERT INTO ".PUSH_REGISTRY." (token, db, user_id, login, platform) VALUES ($t, $d, $uid, "
-		.Push_esc($conn, $login).", ".Push_esc($conn, $platform).") ON DUPLICATE KEY UPDATE db=VALUES(db)"
-		.", user_id=VALUES(user_id), login=VALUES(login), platform=VALUES(platform), created=CURRENT_TIMESTAMP");
+		.Push_esc($conn, $login).", ".Push_esc($conn, $platform).") ON DUPLICATE KEY UPDATE"
+		." user_id=VALUES(user_id), login=VALUES(login), platform=VALUES(platform), created=CURRENT_TIMESTAMP");
 	# Сверх PUSH_TOKENS_PER_USER устройств — удаляются самые старые регистрации; только что
 	# записанный токен — первым (у created точность в секунду)
 	$res = Push_q($conn, "SELECT token FROM ".PUSH_REGISTRY." WHERE db=$d AND user_id=$uid"

@@ -48,6 +48,8 @@ function mysqli_query($c, $sql){
     }
     if(preg_match("/^CREATE TABLE IF NOT EXISTS `_push_tokens` /", $sql))
         return TRUE;
+    if(preg_match("/^SHOW INDEX FROM `_push_tokens` /", $sql))
+        return rows(array());   # таблица нового вида
     if(preg_match("/^SELECT token, login FROM `_push_tokens` WHERE db=$s AND login IN \((.*)\)$/s", $sql, $m)){
         preg_match_all("/$s/", $m[2], $ls);
         $logins = array_map(__NAMESPACE__."\\unq", $ls[1]);
@@ -264,6 +266,9 @@ eq($url(NULL), "https://ideav.ru/shop", "без ссылки — страниц�
 eq($url("//evil.example/x"), "https://ideav.ru/shop", "//хост — не путь, страница базы");
 eq($url("javascript:alert(1)"), "https://ideav.ru/shop", "не путь — страница базы");
 eq(Push_summary("shop", 5)["data"]["link"], "/shop", "сводка ведёт на базу");
+eq(Push_message(Push_summary("shop", 5), "tok")["message"]["notification"]["title"], "shop", "заголовок сводки — база");
+eq(Push_message(array("from" => "Carl", "db" => "shop", "data" => array("msg" => "x")), "tok")["message"]["notification"]["title"]
+    , "shop: Carl", "заголовок — «база: отправитель»");
 $_SERVER["HTTP_HOST"] = "evil host/";
 eq($url("/shop/42"), NULL, "непонятный хост — url не ставится");
 unset($_SERVER["HTTP_HOST"]);

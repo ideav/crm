@@ -1,8 +1,8 @@
 <?php
 # crm#5797: пуши мобильного приложения (gram-mobile) по событиям уведомлений — отправная часть.
 # Регистрация токена — POST /{db}/_push_token (include/push_tokens.php, реестр `_push_tokens`,
-# строка на токен: база, пользователь, логин, платформа; повторная регистрация переносит токен
-# на последнего вошедшего). Эта часть: уведомления (Ws_notify) после ответа уходят пушами
+# строка на пару (токен, база): пользователь, логин, платформа; в базе повторная регистрация
+# переносит токен на последнего вошедшего). Эта часть: уведомления (Ws_notify) после ответа уходят пушами
 # адресатам, у кого есть зарегистрированный токен, через FCM HTTP v1.
 #
 #   1. Ws_notify (include/ws_push.php) отдаёт каждое уведомление в Push_notify — в буфер запроса
@@ -195,10 +195,11 @@ function Push_summary($db, $count){
     return array("to" => array(), "from" => "", "db" => (string)$db
         , "data" => array("msg" => "Ещё уведомлений: ".(int)$count, "link" => "/".$db));
 }
-# Тело FCM HTTP v1 сообщения: token, notification {title = отправитель, body = текст},
+# Тело FCM HTTP v1 сообщения: token, notification {title = «база: отправитель», body = текст},
 # android priority HIGH, link и url — в data (значения data у FCM — строки).
 function Push_message($entry, $token){
-    $title = strlen((string)$entry["from"]) ? (string)$entry["from"] : (string)$entry["db"];
+    # Заголовок — «база: отправитель»: на устройстве видно, из какой базы пришло
+    $title = (string)$entry["db"].(strlen((string)$entry["from"]) ? ": ".(string)$entry["from"] : "");
     $msg = isset($entry["data"]["msg"]) && is_string($entry["data"]["msg"]) ? $entry["data"]["msg"] : "";
     $msg = mb_substr($msg, 0, 2000);
     $message = array("token" => (string)$token
