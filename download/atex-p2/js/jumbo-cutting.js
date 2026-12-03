@@ -1,8 +1,9 @@
 // Рабочее место atex «Раскрой джамбо» (роль Диспетчер; ideav/crm#5315, шаг 6 Фазы 2).
 //
 // Очередь большого слиттера и подбор карты раскроя партии джамбо:
-//   - потребность в форматах — отчёт die_tasks (открытые задания высечки без мастер-рулона),
-//     покрытие складом мастер-рулонов и очередью резки, дефицит и «не успевает»;
+//   - потребность в форматах — тот же расчёт, что вкладка «Дефицит форматов» плана высечки
+//     (die-planning-core.js cutDemand: свободные задания отчёта die_planning, склад МР с резервами
+//     и журналом, очередь резки), дефицит и «не успевает»;
 //   - партии джамбо к резке (остаток > 0, не стоят в открытом задании);
 //   - «Подобрать» — варианты карты по фактической ширине партии (минимальный отход /
 //     закрыть дефицит / компромисс), полосы под дефицит своего сырья и ходовые ширины в запас;
@@ -31,6 +32,8 @@
     var LP = (root && root.AtexLabelProduction) || (typeof require === 'function' ? require('../../atex/js/label-production.js') : null);
     var JM = (root && root.AtexJumboCutMap) || (typeof require === 'function' ? require('./jumbo-cut-map.js') : null);
     var PG = (root && root.AtexProgress) || (typeof require === 'function' ? require('./atex-progress.js') : null);
+    var MRA = (root && root.AtexMasterRolls) || (typeof require === 'function' ? require('./master-rolls-core.js') : null);
+    var DPA = (root && root.AtexDiePlanning) || (typeof require === 'function' ? require('./die-planning-core.js') : null);
     var lp = LP ? LP.core : null;
     var jc = JM ? JM.core : null;
 
@@ -121,15 +124,21 @@
 
     AtexJumboCutting.prototype.reload = function() {
         var self = this;
-        return JM.loadState(this.client, lp, { demand: true }).then(function(state) {
+        var c = this.client;
+        return Promise.all([
+            JM.loadState(c, lp, {}),
+            c.getJson('report/die_planning?JSON_KV&LIMIT=0,100000'),
+            MRA.loadState(c)
+        ]).then(function(r) {
+            var state = r[0], mr = r[2];
             self.state = state;
             var s = state.settings;
-            var groups = jc.demandGroups(state.dieRows, { tolerance: s.tolerance });
-            self.skipped = jc.demandGroups.lastSkipped || [];
-            var stock = jc.stockSupply(state.rolls);
             var queue = jc.queueSupply(state.openJobs, s.rollLength);
-            self.groups = jc.coverDemand(groups, stock, queue);
-            var warn = state.missing.concat(s.errors);
+            var dp = DPA.core;
+            var need = dp.cutDemand(dp.buildJobs(Array.isArray(r[1]) ? r[1] : []), mr.rolls, queue, s.tolerance, { tasks: mr.tasks, moves: mr.moves });
+            self.groups = need.groups;
+            self.skipped = need.skipped;
+            var warn = state.missing.concat(s.errors, Array.isArray(r[1]) ? [] : ['отчёт die_planning'], mr.missing);
             // Пусто — сообщение последнего действия («записано», «не записано») остаётся.
             if (warn.length) self.message('Проверьте настройку и схему: ' + warn.join('; '), 'warn');
             if (self.selectedBatchId && !state.batchesToCut.some(function(b) { return b.id === self.selectedBatchId; })) {
@@ -192,7 +201,7 @@
     AtexJumboCutting.prototype.renderDemand = function() {
         var el = this.$('atex-jc-demand');
         var html = '';
-        if (!this.groups.length) html = '<div class="atex-jb-empty">Потребности нет: у открытых заданий высечки мастер-рулоны назначены или заданий нет.</div>';
+        if (!this.groups.length) html = '<div class="atex-jb-empty">Потребности нет: свободных заданий высечки в плане нет.</div>';
         else {
             html = '<table class="atex-jb-table"><thead><tr><th>Сырьё</th><th>Формат, мм</th><th class="num">Нужно, м</th><th class="num">Склад</th>' +
                 '<th class="num">Очередь резки</th><th class="num">Дефицит</th><th>Нужен к</th><th>Резка даст</th><th></th></tr></thead><tbody>' +

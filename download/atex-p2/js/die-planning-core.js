@@ -868,7 +868,7 @@
             var min = num(j.minFormat) || num(j.usedFormat) || num(j.optFormat), range = JC.formatRange(min, j.optFormat, tolerance);
             var need = needOf(j.id), reserved = Math.min(need, ownCover[j.id] || 0);
             return { key: j.id, jobId: j.id, materialId: String(j.materialId), material: j.material, min: range.min, max: range.max,
-                need: need, reserved: round1(reserved), meters: Math.max(0, round1(need - reserved)), due: num(j.start) };
+                opt: num(j.optFormat) || num(j.usedFormat) || range.min, need: need, reserved: round1(reserved), meters: Math.max(0, round1(need - reserved)), due: num(j.start) };
         });
         return { demand: demand, pool: pool };
     }
@@ -901,20 +901,38 @@
     }
 
     // Вкладка «Дефицит форматов»: та же мера, сложенная по сырью и диапазону формата.
-    // → [{ key, materialId, material, min, max, meters (нужно), reserved, stock, whole, leftover, planned, deficit, due, late, jobs }].
+    // → [{ key, materialId, material, min, max, opt, meters (нужно), reserved, stock, whole, leftover, planned, deficit, due, readyAt, late, jobs }].
     function coverGroups(jobs, rolls, queue, tolerance, opts) {
         var by = {}, order = [];
         coverAll(jobs, rolls, queue, tolerance, opts).covered.forEach(function(c) {
             var key = c.materialId + '|' + c.min + '|' + c.max;
             var g = by[key];
-            if (!g) { g = by[key] = { key: key, materialId: c.materialId, material: c.material, min: c.min, max: c.max, meters: 0, reserved: 0, stock: 0, whole: 0, leftover: 0, planned: 0, deficit: 0, due: 0, late: false, jobs: [] }; order.push(key); }
+            if (!g) { g = by[key] = { key: key, materialId: c.materialId, material: c.material, min: c.min, max: c.max, opt: c.opt, meters: 0, reserved: 0, stock: 0, whole: 0, leftover: 0, planned: 0, deficit: 0, due: 0, readyAt: 0, late: false, jobs: [] }; order.push(key); }
             ['reserved', 'stock', 'whole', 'leftover', 'planned', 'deficit'].forEach(function(k) { g[k] = round1(g[k] + c[k]); });
             g.meters = round1(g.meters + c.need);
             if (c.late) g.late = true;
+            if (c.planned > 0 && num(c.readyAt) > g.readyAt) g.readyAt = num(c.readyAt);
             if (c.due > 0 && (!g.due || c.due < g.due)) g.due = c.due;
             g.jobs.push(c.jobId);
         });
         return order.map(function(k) { return by[k]; });
+    }
+
+    // Потребность в форматах для «Раскроя джамбо» — те же группы, что во вкладке «Дефицит форматов»
+    // (coverGroups по свободным заданиям плана), чтобы дефицит на двух экранах совпадал.
+    // «Склад» группы — свои рулоны заданий плюс остатки и целые. Задания без формата ножа и без
+    // сырья в подбор карты не идут — они в skipped.
+    // jobs — buildJobs(die_planning); → { groups, skipped: [{ jobId, reason }] }.
+    function cutDemand(jobs, rolls, queue, tolerance, opts) {
+        var open = (jobs || []).filter(isMovable), skipped = [];
+        open.forEach(function(j) {
+            if (!(num(j.minFormat) || num(j.usedFormat) || num(j.optFormat))) skipped.push({ jobId: j.id, reason: 'у ножа нет формата' });
+            else if (!String(j.materialId || '').trim()) skipped.push({ jobId: j.id, reason: 'у позиции нет сырья' });
+        });
+        var groups = coverGroups(open, rolls, queue, tolerance, opts).filter(function(g) { return String(g.materialId || '').trim() !== ''; })
+            .map(function(g) { return Object.assign({}, g, { stock: round1(g.reserved + g.stock) }); })
+            .sort(function(a, b) { return (a.due || Infinity) - (b.due || Infinity) || a.min - b.min; });
+        return { groups: groups, skipped: skipped };
     }
 
     // Резерв по заданиям (задания высечки в виде задач склада MR.buildTasks): рулоны подбираются
@@ -1340,7 +1358,7 @@
             dueEnd: dueEnd, buildJobs: buildJobs, setupKind: setupKind, setupMinutes: setupMinutes, runMinutes: runMinutes, jobFixedFields: jobFixedFields, flagOn: flagOn, movePlacement: movePlacement, rollLengthM: rollLengthM, kindOfSetup: kindOfSetup,
             machineAllows: machineAllows, createCalendar: createCalendar, orderQueue: orderQueue, compareJobs: compareJobs,
             jobFlags: jobFlags, jobRevs: jobRevs, openRevsByDie: openRevsByDie, coverJobs: coverJobs, coverOrder: coverOrder, planReservations: planReservations,
-            toolLoad: toolLoad, ganttDay: ganttDay, recordedPlan: recordedPlan, inScope: inScope, coverGroups: coverGroups, positionPickFields: positionPickFields, queueGrid: queueGrid, turretFits: turretFits, seriesFootage: seriesFootage, cylinderInRange: cylinderInRange, cylinderRangeText: cylinderRangeText, formJobs: formJobs, jobCreateFields: jobCreateFields, jobPlanFields: jobPlanFields,
+            toolLoad: toolLoad, ganttDay: ganttDay, recordedPlan: recordedPlan, inScope: inScope, coverGroups: coverGroups, cutDemand: cutDemand, positionPickFields: positionPickFields, queueGrid: queueGrid, turretFits: turretFits, seriesFootage: seriesFootage, cylinderInRange: cylinderInRange, cylinderRangeText: cylinderRangeText, formJobs: formJobs, jobCreateFields: jobCreateFields, jobPlanFields: jobPlanFields,
             sleeveDiameterMm: sleeveDiameterMm, pickCutter: pickCutter, sleevePlan: sleevePlan,
             jobFacts: jobFacts, turretVerdicts: turretVerdicts, shaftKey: shaftKey,
             sleeveCreateFields: sleeveCreateFields, sleeveUpdateFields: sleeveUpdateFields,
