@@ -174,7 +174,7 @@ function Push_summary($db, $count){
         , "data" => array("msg" => "Ещё уведомлений: ".(int)$count, "link" => "/".$db));
 }
 # Тело FCM HTTP v1 сообщения: token, notification {title = отправитель, body = текст},
-# android priority HIGH, link — в data (значения data у FCM — строки).
+# android priority HIGH, link и url — в data (значения data у FCM — строки).
 function Push_message($entry, $token){
     $title = strlen((string)$entry["from"]) ? (string)$entry["from"] : (string)$entry["db"];
     $msg = isset($entry["data"]["msg"]) && is_string($entry["data"]["msg"]) ? $entry["data"]["msg"] : "";
@@ -182,9 +182,26 @@ function Push_message($entry, $token){
     $message = array("token" => (string)$token
         , "notification" => array("title" => mb_substr($title, 0, 200), "body" => $msg)
         , "android" => array("priority" => "HIGH"));
-    if(isset($entry["data"]["link"]) && is_string($entry["data"]["link"]))
-        $message["data"] = array("link" => $entry["data"]["link"]);
+    $link = isset($entry["data"]["link"]) && is_string($entry["data"]["link"]) ? $entry["data"]["link"] : "";
+    if($link !== "")
+        $message["data"] = array("link" => $link);
+    $url = Push_url($link, (string)$entry["db"]);
+    if($url !== "")
+        $message["data"]["url"] = $url;
     return array("message" => $message);
+}
+# data.url — по нему приложение открывает запись по тапу (gram-mobile src/push/push.ts:
+# только https и хост приложения). Ссылка /… — на хосте запроса, https://… — как есть,
+# без ссылки — страница базы. Хоста нет (CLI) — пусто.
+function Push_url($link, $db){
+    if(preg_match('~^https://~i', $link))
+        return $link;
+    $host = isset($_SERVER["HTTP_HOST"]) ? strtolower((string)$_SERVER["HTTP_HOST"]) : "";
+    if(!preg_match('~^[a-z0-9.\-]+(:\d+)?$~', $host))
+        return "";
+    if($link === "" || $link[0] !== "/" || (strlen($link) > 1 && ($link[1] === "/" || $link[1] === "\\")))
+        $link = strlen($db) ? "/".$db : "";
+    return $link === "" ? "" : "https://".$host.$link;
 }
 # RS256-JWT для OAuth2 (образец getGoogleServiceAccountAccessToken, scope — firebase.messaging)
 function Push_b64url($s){

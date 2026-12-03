@@ -44,7 +44,10 @@ index.php ── Ws_notify ──► Push_notify (буфер запроса)
   `POST https://fcm.googleapis.com/v1/projects/<PROJECT>/messages:send`,
   заголовок `Authorization: Bearer <OAuth2>`,
   тело `{"message": {"token", "notification": {"title" = отправитель, "body" = текст},
-  "android": {"priority": "HIGH"}, "data": {"link"}}}`.
+  "android": {"priority": "HIGH"}, "data": {"link", "url"}}}`.
+- `data.url` — абсолютный адрес, по нему приложение открывает запись по тапу (только `https` и
+  хост приложения): ссылка `/…` уведомления — на хосте запроса (`HTTP_HOST`), `https://…` — как
+  есть, без ссылки или не путь — страница базы `https://<хост>/<база>`. Без хоста (CLI) `url` нет.
 - OAuth2: RS256-JWT по `INTEGRAM_FCM_CREDENTIALS_JSON` (JSON сервисного аккаунта) со scope
   `https://www.googleapis.com/auth/firebase.messaging` (`Push_jwt` — рецепт
   `getGoogleServiceAccountAccessToken`, index.php). Access-токен запрашивается один раз на

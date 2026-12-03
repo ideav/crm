@@ -8,7 +8,8 @@
 #      «Ещё уведомлений: K» последним сообщением;
 #   4) за минуту одному адресату в базе — не больше PUSH_RATE_PER_MIN сообщений, со следующей минуты
 #      счёт заново;
-#   5) за один запрос — не больше PUSH_MAX_PER_FLUSH POST в FCM на все устройства.
+#   5) за один запрос — не больше PUSH_MAX_PER_FLUSH POST в FCM на все устройства;
+#   6) data.url — абсолютный https-адрес на хосте запроса (приложение открывает только его).
 #
 # Запуск: php experiments/push-limits-5797.test.php
 namespace pushlimits;
@@ -197,6 +198,24 @@ Push_notify($to, array("msg" => "Всем"), "shop");
 $sent = array();
 flush_with($send, $tokfn);
 eq(count($sent), $MAX, "массовое уведомление — не больше PUSH_MAX_PER_FLUSH POST за запрос");
+
+# ── 6. data.url — абсолютный https-адрес на хосте запроса: по нему приложение открывает запись ──
+$_SERVER["HTTP_HOST"] = "ideav.ru";
+$url = function($link, $db = "shop"){
+    $m = Push_message(array("from" => "Carl", "db" => $db
+        , "data" => $link === NULL ? array("msg" => "x") : array("msg" => "x", "link" => $link)), "tok");
+    return isset($m["message"]["data"]["url"]) ? $m["message"]["data"]["url"] : NULL;
+};
+eq($url("/shop/42"), "https://ideav.ru/shop/42", "ссылка /… — на хосте запроса");
+eq($url("https://ideav.ru/shop/7"), "https://ideav.ru/shop/7", "https-ссылка — как есть");
+eq($url(NULL), "https://ideav.ru/shop", "без ссылки — страница базы");
+eq($url("//evil.example/x"), "https://ideav.ru/shop", "//хост — не путь, страница базы");
+eq($url("javascript:alert(1)"), "https://ideav.ru/shop", "не путь — страница базы");
+eq(Push_summary("shop", 5)["data"]["link"], "/shop", "сводка ведёт на базу");
+$_SERVER["HTTP_HOST"] = "evil host/";
+eq($url("/shop/42"), NULL, "непонятный хост — url не ставится");
+unset($_SERVER["HTTP_HOST"]);
+eq($url("/shop/42"), NULL, "без хоста (CLI) — url не ставится");
 
 echo $failures ? "\n$failures FAILED\n" : "\nALL PASSED\n";
 exit($failures ? 1 : 0);
