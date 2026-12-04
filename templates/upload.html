@@ -201,6 +201,7 @@ table.xlsx-grid td:hover { background: rgba(13, 110, 253, .22); }
         </div>
         <div class="d-inline-block pb-1 mr-4 pt-1">Разделитель полей <input type="text" id="delim" size="4" placeholder="auto"> <a onclick="$('#delim').val('\t');$('#upload').hide();$('#refresh').show();" style="border-bottom: 1px dashed">TAB</a></div>
         <div class="d-inline-block pb-1 mr-4 pt-1">Разделитель строк <input type="text" id="caret" size="4" placeholder="auto"></div>
+        <div class="d-inline-block pb-1 mr-3 pt-1">Строк в батче <input type="number" onchange="chunkSize=getChunkSize();importParse()" id="batchSize" min="1" max="10000" value="1000" placeholder="1000" title="Максимум 10000"></div>
         <div class="d-inline-block pb-1 mr-4 pt-1">Кодировка
             <select class="form-control form-control-sm" onchange="resetEncoding()" id="encoding">
                 <option value="utf-8">UTF-8</option>
@@ -286,6 +287,7 @@ table.xlsx-grid td:hover { background: rgba(13, 110, 253, .22); }
             <label class="mb-0" title="По какой колонке искать запись, которую обновить, — табельный номер, ИНН, артикул">Ключ обновления:
                 <select id="import-key" class="form-control form-control-sm d-inline-block" style="width:auto;max-width:20rem"><option value="">по настройке таблицы</option></select></label>
             <label class="mb-0" title="Ячейка с пробелом и пустое «да/нет» оставляют значение записи как есть"><input type="checkbox" id="keep-filled">&nbsp;Пробелы не стирают значения</label>
+            <label class="mb-0" title="Файл уходит одним запросом и пишется одной транзакцией: первая ошибка или отказ проверки откатывает весь файл. Предел — 8 МБ и 5 минут на запрос"><input type="checkbox" id="import-tx">&nbsp;Всё или ничего</label>
         </div>
         <button onclick="doDryRun()" class="btn btn-outline-primary" id="dry-run" title="Те же поиски записей без записи в базу: сколько будет создано, обновлено, удалено">Пробный прогон</button>
         <button onclick="$('#do-upload,.confirm').toggle()" class="btn btn-warning" id="do-upload">Загрузить</button>
@@ -744,20 +746,57 @@ function escapeSlashesNSemicolons(v){
 //    return v.replace(/\\/gm,'\\\\').replace(/;/gm,'\\;');
 //    return v.replace(/\\/gm,'\\\\').replace(/(?<!\\);/gm,'\\;');
 }
+// crm#5892: «Всё или ничего» и «Строк в батче» — из настройки загрузки и в неё
+function setImportOptions(set){
+    if(!set)
+        return;
+    $('#import-tx').prop('checked',!!set.tx);
+    $('#batchSize').val(set.batchSize||1000);
+    chunkSize=getChunkSize();
+}
+function saveImportOptions(set){
+    if($('#import-tx').prop('checked'))
+        set.tx=1;
+    set.batchSize=getChunkSize();
+}
+// Ответ на порцию загрузки: ошибка — на экран (с «Всё или ничего» файл откачен, загрузка
+// остановлена), иначе счётчики в итог и следующая порция
+function importChunkDone(json,h,index){
+    if(json===undefined)
+        $('#errors').html(h).show();
+    else if(json[0]&&json[0].error){
+        $('#errors').html(escape(json[0].error)).show();
+        if($('#import-tx').prop('checked')){
+            $('#progress').html('Файл не загружен, изменения откачены');
+            return;
+        }
+    }
+    else
+        addImportTotals(json.import);	// issue #5673: счётчики порции
+    if(json!==undefined)
+        doImport(index);
+}
+// Строк в одном запросе загрузки: поле «Строк в батче», 1…10000
+function getChunkSize(){
+    var n=parseInt($('#batchSize').val(),10);
+    return isNaN(n)?chunkSize:Math.max(1,Math.min(10000,n));
+}
 function doImport(count){
     if(chosenType===undefined)
         doCreateType();
     if(chosenType===undefined)
         return;
     count=count||1;
+    // crm#5892: «Всё или ничего» — весь файл одним запросом с tx=1, иначе порциями по chunkSize
+    var size=$('#import-tx').prop('checked')?toImport.length:chunkSize;
     if(count===1){
-        $('#progress').html('Отправка по'+' '+chunkSize+' записей'+ajax).show();
+        $('#progress').html(($('#import-tx').prop('checked')?'Отправка одним запросом, одной транзакцией':'Отправка по'+' '+size+' записей')+ajax).show();
         importTotals=null;
     }
-    var file=importText(count,count+chunkSize);
+    var file=importText(count,count+size);
     importChunkFrom=count;
     if(file!=='')
-        intApi('POST','object/'+chosenType+'?JSON&import=1','upload',importForm(file),Math.min(count+chunkSize,toImport.length));
+        intApi('POST','object/'+chosenType+'?JSON&import=1','upload',importForm(file),Math.min(count+size,toImport.length));
     else
         showImportTotals();
 }
@@ -776,6 +815,8 @@ function importForm(file){
         fd.append('importKey',$('#import-key').val());
     if($('#keep-filled').prop('checked'))
         fd.append('keepFilled',1);
+    if($('#import-tx').prop('checked'))
+        fd.append('tx',1);
     return fd;
 }
 // Строки toImport[from..to) в формате DATA (без заголовка)
@@ -926,6 +967,7 @@ function applySet(v){
     chosenSet=v;
     $('#chosenType').val(uploadSets[v].type);
     formulas=uploadSets[chosenSet].formulas;
+    setImportOptions(uploadSets[chosenSet]);	// crm#5892
     intApi('GET','object/'+uploadSets[v].type+'?JSON','type');
 }
 function addBr(v){
@@ -1159,6 +1201,7 @@ function intApi(m,u,b,vars,index){ // Параметры: метод, адрес
                     saveSet['importKey']=$('#import-key').val();
                 if($('#keep-filled').prop('checked'))
                     saveSet['keepFilled']=1;
+                saveImportOptions(saveSet);
                 if($('#searchParent').val().length>0)
                     saveSet['searchParent']=$('#searchParent').attr('up-id');
                 // issue #3384: сохраняем настройку импорта из Excel — лист, старт и
@@ -1182,13 +1225,8 @@ function intApi(m,u,b,vars,index){ // Параметры: метод, адрес
                 break;
                 
             case 'upload':
-                $('#progress').html('Отправка по 1000 записей, обработано'+' '+(index-1)+' ('+Math.round(index/toImport.length*100)+'%) '+(index<toImport.length?ajax:''));
-                if(json===undefined)
-                    $('#errors').html(h).show();
-                else{
-                    addImportTotals(json.import);	// issue #5673: счётчики порции
-                    doImport(index);
-                }
+                $('#progress').html('Отправка по'+' '+($('#import-tx').prop('checked')?toImport.length:chunkSize)+' записей, обработано'+' '+(index-1)+' ('+Math.round(index/toImport.length*100)+'%) '+(index<toImport.length?ajax:''));
+                importChunkDone(json,h,index);
                 break;
 
             case 'dry':	// issue #5673: ответ пробного прогона
