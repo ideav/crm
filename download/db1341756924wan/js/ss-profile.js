@@ -52,7 +52,7 @@
       section('Образ жизни и предпочтения', kv(cur, LIFE_F), w ? '<button class="ss-btn ss-btn-sm" data-ed="life">Править</button>' : '') + '</div>';
     h += '<div class="ss-pf-grid"><div id="ss-pf-sc"></div><div id="ss-pf-gl"></div><div id="ss-pf-cs"></div></div>';
     box.innerHTML = h;
-    sub('ss-pf-sc', 'Повода и посыл', S.scenario, scen, [{ label: 'Повод', key: 'Повод' }, { label: 'Посыл', key: 'Посыл' }, { label: '% недели', num: 1, key: 'Доля недели, %' }, { label: 'Как хочу себя чувствовать', key: 'Как хочу себя чувствовать' }]);
+    sub('ss-pf-sc', 'Поводы и посыл', S.scenario, scen, [{ label: 'Повод', key: 'Повод' }, { label: 'Посыл', key: 'Посыл' }, { label: '% недели', num: 1, key: 'Доля недели, %' }, { label: 'Как хочу себя чувствовать', key: 'Как хочу себя чувствовать' }]);
     sub('ss-pf-gl', 'Цели по фигуре (выбирает клиентка)', S.clientGoal, goals, [{ label: 'Зона', key: 'Зона фигуры' }, { label: 'Цель', key: 'Цель' }, { label: 'Комментарий', key: 'Комментарий' }]);
     sub('ss-pf-cs', 'Согласия', S.consent, cons, [{ label: 'Согласие', render: function (r) { return '<b>' + esc(r.name) + '</b>'; } }, { label: 'Дата', key: 'Дата' }, { label: 'До', key: 'Действует до' },
       { label: 'Статус', render: function (r) { return String(r.f['Отозвано']) === '1' ? '<span class="ss-chip c-red">отозвано</span>' : '<span class="ss-chip c-green">действует</span>'; } }]);

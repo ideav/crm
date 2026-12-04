@@ -318,15 +318,17 @@
       '<table><tr><th>Город</th><td>' + esc(f['Город']) + '</td><th>Дата выдачи</th><td>' + (c.date ? esc(c.date) : '<b class="w">не задана</b>') + '</td></tr><tr><th>Ателье</th><td>' + esc((f['Ателье капсулы'] || '').split(',').join(', ').replace(/&comma;/g, ',')) + '</td><th>Порог партии</th><td>' + c.threshold + ' шт</td></tr>' +
       '<tr><th>Культурный код</th><td colspan="3">' + esc(f['Культурный код'] || '') + '</td></tr></table><h2>Изделия</h2><table><tr><th>Модель</th><th>Ткань и цвет</th><th>Крой</th><th>Варианты лекал и клиентки</th><th>Технология</th><th>Мотив</th></tr>';
     st.set.forEach(function (m) {
-      var byV = {}, marks = {};
-      st.clients.forEach(function (cl) { var pv = E.pickVariant(m, cl); var k = pv.v ? pv.v.name + (pv.v.pattern ? ' (' + pv.v.pattern + ')' : '') : 'вариант не подобран'; byV[k] = (byV[k] || 0) + 1;
-        cl.special.forEach(function (s) { if (spec[s]) marks[s] = spec[s]; }); });
+      var byV = {};
+      st.clients.forEach(function (cl) { var pv = E.pickVariant(m, cl); var k = pv.v ? pv.v.name + (pv.v.pattern ? ' (' + pv.v.pattern + ')' : '') : 'вариант не подобран'; byV[k] = (byV[k] || 0) + 1; });
       var mo = m.motif ? st.kb.motifs[m.motif] || {} : null;
       h += '<tr><td><b>' + esc(m.name) + '</b><div class="m">' + esc(m.kind) + ' · ' + esc(m.role) + '</div></td><td>' + esc(m.material || '') + '<br>' + colorCell(m) + '</td>' +
         '<td>' + esc(m.silhouette) + ', ' + esc(m.fit || '') + '<div class="m">' + esc(m.construction) + '</div></td><td>' + Object.keys(byV).map(function (k) { return esc(k) + ': ' + byV[k]; }).join('<br>') +
-        (Object.keys(marks).length ? '<div class="w">Особые условия: ' + Object.keys(marks).map(function (k) { return esc(k) + ' — ' + esc(marks[k]); }).join('; ') + '</div>' : '') + '</td>' +
+        '</td>' +
         '<td>сложность ' + m.complexity + ' · ' + m.hours + ' ч · мин. партия ' + (m.minBatch || '—') + '<div class="m">себестоимость ' + SS.money(m.cost) + '</div></td><td>' + (mo ? esc(mo.name) + '<div class="m">' + esc(mo.status || '') + '</div>' : '—') + '</td></tr>';
     });
+    var sp = {}; st.clients.forEach(function (cl) { cl.special.forEach(function (s) { (sp[s] = sp[s] || []).push(cl.name); }); });
+    if (Object.keys(sp).length) h += '</table><h2>Особые условия клиенток</h2><table><tr><th>Условие</th><th>Клиентки</th><th>Что учитывает ателье</th></tr>' + Object.keys(sp).map(function (s) {
+      return '<tr><td><b>' + esc(s) + '</b></td><td>' + esc(sp[s].join(', ')) + '</td><td>' + esc(spec[s] || '—') + '</td></tr>'; }).join('');
     h += '</table><h2>Цвета клиенток</h2><table><tr><th>Клиентка</th><th>Подтон</th><th>Цвета у лица — предложить при заказе</th></tr>' + st.clients.map(function (cl) {
       var a = E.colorAdvice(cl); return '<tr><td>' + esc(cl.name) + '</td><td>' + esc(a.note.split(':')[0]) + '</td><td>' + (a.colors.length ? esc(a.colors.join(', ')) : '<span class="w">не заданы — подобрать драпировкой</span>') + '</td></tr>'; }).join('');
     return h + '</table><h2>Подписи</h2><p>Координатор: ____________ &nbsp; Технолог ателье (технологичность, вариант лекала): ____________</p>';

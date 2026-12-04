@@ -28,7 +28,7 @@
         ['Оценка посадки', avg(fb.map(function (x) { return x.f['Оценка посадки 1–5']; })), 'шкала 1–5, отзывов ' + fb.length],
         ['Возвраты', pct(ret.length, fb.length), Object.keys(reasons).map(function (k) { return k + ': ' + reasons[k]; }).join(' · ') || 'возвратов нет'],
         ['Повторные заказы', pct(rep, cl.length), 'клиенток с предзаказами в двух кампаниях и больше']];
-      var h = '<div class="ss-grid ss-grid-kpi">' + K.map(function (k) { return '<div class="ss-kpi"><div class="ss-kpi-l">' + esc(k[0]) + '</div><div class="ss-kpi-v">' + esc(k[1]) + '</div><div class="ss-kpi-d">' + esc(k[2]) + '</div></div>'; }).join('') + '</div>';
+      var h = '<div class="ss-grid ss-grid-kpi" style="margin-bottom:18px">' + K.map(function (k) { return '<div class="ss-kpi"><div class="ss-kpi-l">' + esc(k[0]) + '</div><div class="ss-kpi-v">' + esc(k[1]) + '</div><div class="ss-kpi-d">' + esc(k[2]) + '</div></div>'; }).join('') + '</div>';
       /* считывание посыла: средние по шкалам для каждого посыла */
       var byMsg = {}; ro.forEach(function (x) { (byMsg[x.f['Посыл'] || '—'] = byMsg[x.f['Посыл'] || '—'] || []).push(x); });
       var sc = ['Тёплый', 'Серьёзный', 'Дорогой', 'Заметный', 'Привлекательный'];

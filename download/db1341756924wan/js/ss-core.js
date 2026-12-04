@@ -332,7 +332,9 @@
     if (!rowsArr.length) h += '<tr><td colspan="' + cfg.columns.length + '"><div class="ss-empty">' + esc(cfg.empty || 'Записей пока нет') + '</div></td></tr>';
     rowsArr.forEach(function (r, i) {
       h += '<tr data-i="' + i + '"' + (cfg.onRowClick ? ' class="ss-row-click"' : '') + '>' + cfg.columns.map(function (c) {
-        var v = c.render ? c.render(r) : esc(r.f ? r.f[c.key] : r[c.key]);
+        var raw = r.f ? r.f[c.key] : r[c.key];
+        /* подпись ссылки приходит из API с запятыми, экранированными как «&comma;» */
+        var v = c.render ? c.render(r) : esc(raw == null ? raw : String(raw).replace(/&comma;/g, ','));
         return '<td' + (c.num ? ' class="ss-num"' : '') + '>' + (v == null || v === '' ? '<span class="ss-muted">—</span>' : v) + '</td>';
       }).join('') + '</tr>';
     });
