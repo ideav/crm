@@ -52,7 +52,7 @@
       return res[0].filter(function (r) { return !ids_ || ids_.indexOf(r.id) >= 0; }).map(function (r) {
         var f = r.f;
         return { id: r.id, name: r.name, city: r.ref['Город'], fig: f['Тип фигуры'], form: f['Форма низа'], tone: +f['Подтон'] || 0, contrast: +f['Контраст'] || 0,
-          like: f['Любимое'], dislike: f['Нелюбимое'], dontTouch: f['Не трогать'], budget: +f['Бюджет на вещь'] || 0, special: names(f['Особые условия']), checked: yes(f['Профиль проверен стилистом']),
+          like: f['Любимое'], dislike: f['Нелюбимое'], dontTouch: f['Не трогать'], budget: +f['Бюджет на вещь'] || 0, special: names(f['Особые условия']), checked: yes(f['Профиль проверен стилистом']), faceColors: f['Цвета у лица'] || '',
           scenarios: (sc[r.id] || []).map(function (s) { return { occ: s.ref['Повод'], msg: s.ref['Посыл'], share: +s.f['Доля недели, %'] || 0 }; }),
           goals: (gl[r.id] || []).map(function (g) { return { zone: g.f['Зона фигуры'], goal: g.f['Цель'] }; }), rec: r };
       });

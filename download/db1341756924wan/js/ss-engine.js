@@ -104,8 +104,9 @@
     var fOk = !occ.fmin || (f >= occ.fmin - 1 && f <= (occ.fmax || occ.fmin) + 1);
     parts.W_OCCASION = inOcc ? (fOk ? 1 : 0.4) : 0;
     if (inOcc) why.push({ code: 'W_OCCASION', text: 'Уместна для повода «' + (occ.name || '') + '»' });
+    /* вещь без цвета красится по выбору клиентки при заказе — цвет в оценке не участвует */
     var tone = +cl.tone || 0, mt = +model.tone || 0;
-    parts.W_COLOR = clamp01(1 - Math.abs(tone - mt) / 4);
+    parts.W_COLOR = model.color ? clamp01(1 - Math.abs(tone - mt) / 4) : null;
     if (parts.W_COLOR >= 0.75) why.push({ code: 'W_COLOR', text: 'Цвет «' + (model.color || '') + '» в вашей гамме' });
     var lk = words(cl.like), mw = words(model.name + ' ' + model.color + ' ' + model.silhouette);
     var likeHit = lk.some(function (x) { return mw.some(function (y) { return y.indexOf(x.slice(0, 5)) === 0; }); });
@@ -119,9 +120,14 @@
     if (cap.threshold && model.minBatch && fitVars * model.minBatch > cap.threshold && w(kb, 'P_BATCH_SPLIT'))
       pen.push({ code: 'P_BATCH_SPLIT', v: w(kb, 'P_BATCH_SPLIT') / 100, text: fitVars + ' варианта посадки дробят партию' });
     var keys = ['W_FIT', 'W_GOALS', 'W_MESSAGE', 'W_OCCASION', 'W_COLOR', 'W_PREF', 'W_TECH'], sw = 0, s = 0;
-    keys.forEach(function (k) { var ww = w(kb, k); sw += ww; s += ww * parts[k]; });
+    keys.forEach(function (k) { if (parts[k] == null) return; var ww = w(kb, k); sw += ww; s += ww * parts[k]; });
     var score = (sw ? s / sw : 0) - pen.reduce(function (a, p) { return a + p.v; }, 0);
     return { score: Math.round(clamp01(score) * 100) / 100, parts: parts, pen: pen, why: why, variant: pv.v, inOcc: inOcc };
+  }
+  /* цвет по выбору: что предложить клиентке при заказе бесцветной вещи */
+  function colorAdvice(cl) {
+    var colors = String(cl.faceColors || '').split(/[,;]/).map(function (x) { return x.trim(); }).filter(Boolean), t = +cl.tone || 0;
+    return { colors: colors, note: (t > 0 ? 'тёплый подтон' : t < 0 ? 'холодный подтон' : 'нейтральный подтон') + (colors.length ? '' : ': цвета у лица не заданы, подбирать драпировкой') };
   }
   /* матрица оценок: модель × клиентка × сценарий */
   function matrix(models, clients, cap, kb) {
@@ -188,8 +194,8 @@
     pc = clients.length ? pc / clients.length : 0;
     var vers = set.reduce(function (a, m) { var k = looks.filter(function (l) { return has(l.items, m); }).length; return a + Math.min(k, V) / V; }, 0) / set.length;
     var bv = set.reduce(function (a, m) { return a + (base[m.id] || 0); }, 0) / set.length;
-    var colors = {}; set.forEach(function (m) { if (SLOT[m.kind] !== 'outer') colors[m.color] = 1; });
-    var tones = set.map(function (m) { return +m.tone || 0; }), mixed = tones.some(function (t) { return t > 0; }) && tones.some(function (t) { return t < 0; });
+    var colors = {}; set.forEach(function (m) { if (m.color && SLOT[m.kind] !== 'outer') colors[m.color] = 1; });
+    var tones = set.filter(function (m) { return m.color; }).map(function (m) { return +m.tone || 0; }), mixed = tones.some(function (t) { return t > 0; }) && tones.some(function (t) { return t < 0; });
     var pal = (on(kb, 'C_PALETTE') && Object.keys(colors).length > 4 ? 0.5 : 0) + (on(kb, 'C_PALETTE') && mixed ? 0.3 : 0);
     var variety = Math.min(looks.length / (nsc * 4), 1); /* разнообразие: до 4 образов на сценарий */
     return 3 * cover + 3 * pc + vers + bv + 0.8 * variety - pal;
@@ -276,9 +282,9 @@
   function checks(set, clients, auto, cap, kb, mx, looks, extra) {
     var out = [], N = cap.looksPerClient || 3;
     var c1 = chk('C_PALETTE', 'Сочетаемость'), colors = {};
-    set.forEach(function (m) { if (SLOT[m.kind] !== 'outer') colors[m.color] = 1; });
+    set.forEach(function (m) { if (m.color && SLOT[m.kind] !== 'outer') colors[m.color] = 1; });
     if (on(kb, 'C_PALETTE') && Object.keys(colors).length > 4) lift(c1, 'warn', 'Основных цветов ' + Object.keys(colors).length + ' (> 4): ' + Object.keys(colors).join(', '));
-    var tones = set.map(function (m) { return +m.tone || 0; });
+    var tones = set.filter(function (m) { return m.color; }).map(function (m) { return +m.tone || 0; });
     if (on(kb, 'C_PALETTE') && tones.some(function (t) { return t > 0; }) && tones.some(function (t) { return t < 0; })) lift(c1, 'warn', 'Смешаны тёплый и холодный подтоны');
     looks.forEach(function (l) { l.warn.forEach(function (x) { lift(c1, 'warn', 'Образ «' + l.items.map(function (m) { return m.name; }).join(' + ') + '»: ' + x); }); });
     out.push(c1);
@@ -372,6 +378,6 @@
     if (!f.length) return { form: '', confidence: 0, note: 'Мало данных: снимите выступ ягодиц и ширину бёдер (5.1а)' };
     return { form: f.length > 1 ? 'Смешанная' : f[0], confidence: f.length > 1 ? 60 : 75, note: f.join(' + ') };
   }
-  var API = { AX: AX, SLOT: SLOT, rule: rule, on: on, w: w, has: has, clamp01: clamp01, words: words, climateOk: climateOk, hardCapsule: hardCapsule, wearMonths: wearMonths, hardClient: hardClient, needsStylist: needsStylist, pickVariant: pickVariant, scoreItem: scoreItem, matrix: matrix, looksFor: looksFor, allLooks: allLooks, objective: objective, THETA: THETA, assemble: assemble, explainModel: explainModel, explainText: explainText, badWords: badWords, evaluate: evaluate, checks: checks, blocked: blocked, simulate: simulate, indices: indices, suggestLowerForm: suggestLowerForm };
+  var API = { AX: AX, SLOT: SLOT, rule: rule, on: on, w: w, has: has, clamp01: clamp01, words: words, climateOk: climateOk, hardCapsule: hardCapsule, wearMonths: wearMonths, hardClient: hardClient, needsStylist: needsStylist, pickVariant: pickVariant, scoreItem: scoreItem, matrix: matrix, looksFor: looksFor, allLooks: allLooks, objective: objective, THETA: THETA, assemble: assemble, explainModel: explainModel, explainText: explainText, badWords: badWords, evaluate: evaluate, checks: checks, blocked: blocked, simulate: simulate, indices: indices, suggestLowerForm: suggestLowerForm, colorAdvice: colorAdvice };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SSE = API;
 })(typeof window !== 'undefined' ? window : globalThis);

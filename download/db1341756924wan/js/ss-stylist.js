@@ -92,8 +92,8 @@
     var a = st.auto && st.auto.items.filter(function (i) { return i.model === m; })[0];
     var looks = st.ev.looks.filter(function (l) { return l.items.indexOf(m) >= 0; }).length;
     var src = st.src[m.id] || 'стилист';
-    return '<div class="ss-card ss-st-item" data-id="' + m.id + '"><div class="ss-st-sw" style="background:' + labCss(m.lab) + '"></div>' +
-      '<div class="ss-st-ib"><b>' + esc(m.name) + '</b><div class="ss-small ss-muted">' + esc(m.kind) + ' · ' + esc(m.color) + ' · ' + esc(m.material || '') + ' · ' + SS.money(m.price) + '</div>' +
+    return '<div class="ss-card ss-st-item" data-id="' + m.id + '"><div class="ss-st-sw" style="background:' + (m.color ? labCss(m.lab) : 'repeating-linear-gradient(45deg,#eee 0 4px,#fff 4px 8px)') + '" title="' + (m.color ? '' : CHOICE) + '"></div>' +
+      '<div class="ss-st-ib"><b>' + esc(m.name) + '</b><div class="ss-small ss-muted">' + esc(m.kind) + ' · ' + esc(m.color || CHOICE) + ' · ' + esc(m.material || '') + ' · ' + SS.money(m.price) + '</div>' +
       '<div class="ss-small">образов: <b>' + looks + '</b>' + (a ? ' · оценка ' + Math.round(a.score * 100) : '') + ' · <span class="ss-chip ' + (src === 'авто' ? 'c-blue' : 'c-sand') + '">' + esc(src) + '</span>' +
       (m.motif ? ' · мотив' : '') + '</div>' + (st.notes[m.id] ? '<div class="ss-small ss-st-note">' + esc(st.notes[m.id]) + '</div>' : '') + '</div>' +
       (canEdit() ? '<div class="ss-st-ia"><button class="ss-btn ss-btn-sm" data-act="note" title="Личная заметка клиенткам">✎</button><button class="ss-btn ss-btn-sm" data-act="swap" title="Заменить">⇄</button><button class="ss-btn ss-btn-sm ss-btn-danger" data-act="del" title="Убрать из капсулы">×</button></div>' : '') + '</div>';
@@ -304,6 +304,8 @@
   });
   /* ---------- паспорт капсулы для ателье и карточки показа ---------- */
   var PRINT_CSS = 'body{font:13px/1.45 system-ui,sans-serif;color:#1d1b1a;margin:24px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:18px 0 6px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top}.m{color:#6f6a66}.w{color:#b26a00}.sw{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:middle;margin-right:4px}.card{display:inline-block;width:260px;border:1px solid #ccc;border-radius:10px;padding:12px;margin:6px;vertical-align:top;page-break-inside:avoid}.big{height:90px;border-radius:8px;margin-bottom:8px}@media print{button{display:none}}';
+  var CHOICE = 'цвет по выбору клиентки';
+  function colorCell(m) { return m.color ? '<span class="sw" style="background:' + labCss(m.lab) + '"></span>' + esc(m.color) + '<div class="m">Lab ' + m.lab.join(' / ') + ' · допуск ΔE 2</div>' : '<span class="m">' + CHOICE + ' (колонка «Цвет» предзаказа)</span>'; }
   function printWin(title, body) {
     var w = window.open('', '_blank'); if (!w) { SS.toast('Разрешите всплывающие окна для печати', 'err'); return; }
     w.document.write('<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + PRINT_CSS + '</style></head><body><button onclick="print()">Печать</button>' + body + '</body></html>');
@@ -320,11 +322,13 @@
       st.clients.forEach(function (cl) { var pv = E.pickVariant(m, cl); var k = pv.v ? pv.v.name + (pv.v.pattern ? ' (' + pv.v.pattern + ')' : '') : 'вариант не подобран'; byV[k] = (byV[k] || 0) + 1;
         cl.special.forEach(function (s) { if (spec[s]) marks[s] = spec[s]; }); });
       var mo = m.motif ? st.kb.motifs[m.motif] || {} : null;
-      h += '<tr><td><b>' + esc(m.name) + '</b><div class="m">' + esc(m.kind) + ' · ' + esc(m.role) + '</div></td><td>' + esc(m.material || '') + '<br><span class="sw" style="background:' + labCss(m.lab) + '"></span>' + esc(m.color) + '<div class="m">Lab ' + m.lab.join(' / ') + ' · допуск ΔE 2</div></td>' +
+      h += '<tr><td><b>' + esc(m.name) + '</b><div class="m">' + esc(m.kind) + ' · ' + esc(m.role) + '</div></td><td>' + esc(m.material || '') + '<br>' + colorCell(m) + '</td>' +
         '<td>' + esc(m.silhouette) + ', ' + esc(m.fit || '') + '<div class="m">' + esc(m.construction) + '</div></td><td>' + Object.keys(byV).map(function (k) { return esc(k) + ': ' + byV[k]; }).join('<br>') +
         (Object.keys(marks).length ? '<div class="w">Особые условия: ' + Object.keys(marks).map(function (k) { return esc(k) + ' — ' + esc(marks[k]); }).join('; ') + '</div>' : '') + '</td>' +
         '<td>сложность ' + m.complexity + ' · ' + m.hours + ' ч · мин. партия ' + (m.minBatch || '—') + '<div class="m">себестоимость ' + SS.money(m.cost) + '</div></td><td>' + (mo ? esc(mo.name) + '<div class="m">' + esc(mo.status || '') + '</div>' : '—') + '</td></tr>';
     });
+    h += '</table><h2>Цвета клиенток</h2><table><tr><th>Клиентка</th><th>Подтон</th><th>Цвета у лица — предложить при заказе</th></tr>' + st.clients.map(function (cl) {
+      var a = E.colorAdvice(cl); return '<tr><td>' + esc(cl.name) + '</td><td>' + esc(a.note.split(':')[0]) + '</td><td>' + (a.colors.length ? esc(a.colors.join(', ')) : '<span class="w">не заданы — подобрать драпировкой</span>') + '</td></tr>'; }).join('');
     return h + '</table><h2>Подписи</h2><p>Координатор: ____________ &nbsp; Технолог ателье (технологичность, вариант лекала): ____________</p>';
   }
   $('ss-passport').addEventListener('click', function () {
@@ -337,7 +341,7 @@
     var auto = st.clients.filter(function (c) { return !E.needsStylist(st.kb, c); });
     return '<h1>' + esc(st.rec.name) + '</h1><div class="m">Карточки для показа · ' + SS.today() + '</div>' + st.set.map(function (m) {
       var why = E.explainText(m.name, E.explainModel(m, auto, st.cap, st.ev.mx, st.kb));
-      return '<div class="card"><div class="big" style="background:' + (m.photo ? 'url(' + esc(SS.fileUrl(m.photo)) + ') center/cover' : labCss(m.lab)) + '"></div><b>' + esc(m.name) + '</b><div class="m">' + esc(m.color) + ' · ' + esc(m.material || '') + '</div><div><b>' + SS.money(m.price) + '</b></div><p>' + esc(why) + '</p>' + (st.notes[m.id] ? '<p><i>' + esc(st.notes[m.id]) + '</i></p>' : '') + '</div>';
+      return '<div class="card"><div class="big" style="background:' + (m.photo ? 'url(' + esc(SS.fileUrl(m.photo)) + ') center/cover' : m.color ? labCss(m.lab) : '#eee') + '"></div><b>' + esc(m.name) + '</b><div class="m">' + esc(m.color || CHOICE) + ' · ' + esc(m.material || '') + '</div><div><b>' + SS.money(m.price) + '</b></div><p>' + esc(why) + '</p>' + (st.notes[m.id] ? '<p><i>' + esc(st.notes[m.id]) + '</i></p>' : '') + '</div>';
     }).join('');
   }
   $('ss-cards').addEventListener('click', function () {

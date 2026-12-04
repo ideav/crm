@@ -130,3 +130,29 @@ test('9.3: форма низа по замерам — подсказка с у�
   assert.strictEqual(E.suggestLowerForm({ 'Выступ ягодиц': 2, 'Обхват бёдер': 100, 'Ширина бёдер': 33 }).form, 'Плоская');
   assert.strictEqual(E.suggestLowerForm({}).form, '');
 });
+
+// Решение владельца (python2node#1552, 04.12.2026): «изначально всё бесцветное, красится по выбору».
+function colourless(fx) { fx.models.forEach((m) => { m.color = ''; m.lab = ['', '', '']; m.tone = 0; }); return fx; }
+
+test('цвет по выбору: оценка бесцветной вещи не зависит от подтона клиентки', () => {
+  const fx = colourless(fresh());
+  const m = fx.models.find((x) => x.kind !== 'Пальто'), sc = fx.cap.scenarios[0];
+  const warm = Object.assign({}, fx.clients[0], { tone: 0 }), cold = Object.assign({}, fx.clients[0], { tone: 2 });
+  const a = E.scoreItem(m, warm, sc, fx.cap, fx.kb), b = E.scoreItem(m, cold, sc, fx.cap, fx.kb);
+  assert.strictEqual(a.score, b.score);
+  assert.ok(!a.why.some((x) => x.code === 'W_COLOR'), 'причина про цвет у бесцветной вещи');
+});
+
+test('цвет по выбору: капсула из бесцветных вещей не получает замечаний палитры', () => {
+  const fx = colourless(fresh());
+  const five = fx.models.filter((m) => m.kind !== 'Пальто').slice(0, 6);
+  const c = E.evaluate(five, fx.clients, fx.cap, fx.kb).checks.find((x) => x.code === 'C_PALETTE');
+  assert.ok(!c.items.some((x) => /цвет|подтон/i.test(x)), c.items.join('; '));
+});
+
+test('цвет по выбору: клиентке предлагаются цвета из её гаммы у лица', () => {
+  const adv = E.colorAdvice({ faceColors: 'Молочный, графит; винный', tone: 1 });
+  assert.deepStrictEqual(adv.colors, ['Молочный', 'графит', 'винный']);
+  assert.strictEqual(E.colorAdvice({ faceColors: '', tone: -1 }).colors.length, 0);
+  assert.match(E.colorAdvice({ faceColors: '', tone: -1 }).note, /холодн/);
+});
