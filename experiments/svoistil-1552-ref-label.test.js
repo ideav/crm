@@ -1,6 +1,7 @@
 // СвойСтиль (ideav/python2node#1552): значение ссылки с запятой в подписи приходит из API как «Офис&comma; смарт-кэжуал».
 // Таблица рабочих мест (SS.table) показывает подпись с запятой, а не служебное «&comma;».
-// rules: none (defect python2node#1552)
+// rules: none (defect #5915)
+// задача: python2node#1552
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
