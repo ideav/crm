@@ -6,6 +6,8 @@
 (`templates/db1341756924wan/` → на сервере `templates/custom/db1341756924wan/`), логика —
 в `download/db1341756924wan/` (публично `/download/<db>/…`).
 
+Описание сервиса по ролям со скриншотами — [docs/svoistil/README.md](../../docs/svoistil/README.md).
+
 ## Раскладка
 
 | Репозиторий | Что это |
