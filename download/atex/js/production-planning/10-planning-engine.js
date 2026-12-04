@@ -6468,6 +6468,16 @@
         return pickedId;
     }
 
+    // #5913: партия раскладки при генерации. Планируют на дни вперёд, сырьё перемещают позже:
+    // нет активной «Партии сырья» этого вида с остатком (или её остаток выбрали прежние раскладки
+    // этой генерации) — задание всё равно создаётся, без партии, и ждёт сырья (awaiting). Партию
+    // ему подставит лечение #4452 (FIFO), когда её заведут и включат «В работе».
+    // → { batchId: id|'' , awaiting: bool }.
+    function generationBatchForLayout(batches, materialId, requiredLinearM, remainingByBatch) {
+        var id = pickBatchFIFOForRun(batches, materialId, requiredLinearM, remainingByBatch);
+        return id ? { batchId: String(id), awaiting: false } : { batchId: '', awaiting: true };
+    }
+
     // #3120 группа C (Фаза 1a, п.4): у резки задан материал, но нет ни одной подходящей
     // партии сырья с остатком (pickBatchFIFO === null) → резку нельзя обеспечить сырьём.
     // Резки без материала (materialId пуст) не помечаем. genBatches — [{id,materialId,...,remainder}].
@@ -6540,9 +6550,13 @@
                 if (fifo) { batch = String(fifo); source = 'fifo'; }
             }
             if (batch === '') {
-                unresolved.push({ cutId: id, materialId: mat, reason: mat === ''
-                    ? 'у задания нет «Вида сырья» — партию выводить не из чего'
-                    : 'нет активной «Партии сырья» вида ' + mat + ' с остатком; цепочка дробления и «Расход сырья» пусты' });
+                // #5913: вид сырья есть, партии нет — задание ждёт сырья (план на дни вперёд), это
+                // не ошибка данных. Без «Вида сырья» партию выводить не из чего — ошибка данных.
+                unresolved.push(mat === ''
+                    ? { cutId: id, materialId: mat, awaiting: false,
+                        reason: 'у задания нет «Вида сырья» — партию выводить не из чего' }
+                    : { cutId: id, materialId: mat, awaiting: true,
+                        reason: 'ждёт «Партию сырья»: активной партии вида ' + mat + ' с остатком нет; цепочка дробления и «Расход сырья» пусты' });
                 return;
             }
             c.batchId = batch;
