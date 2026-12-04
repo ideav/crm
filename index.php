@@ -202,6 +202,8 @@ define("RETRIES", 301); # #3581: счётчик попыток входа дол
 define("RETRIES_LIMIT", 5);
 define("CHECKCODE_RETRIES_LIMIT", 2);
 define("CAPTCHA_AFTER_RETRIES", 2);   # #1139: со стольких неудач подряд у логина вход только с капчей
+define("CAPTCHA_STATE_TTL", 60);       # #5909: сколько секунд помнить недоступность/доступность сервиса капчи
+define("CAPTCHA_TOKEN_MAX", 4096);    # #5909: длиннее токен не шлём в Яндекс (413 не должен открыть вход)
 define("TOKEN", 125);
 # python2node#1043: сессии на устройство, MCP-токены, блокировка подбора (функции — в блоке auth-1043)
 defined("SESSION_IDLE") || define("SESSION_IDLE", 30*86400);
@@ -769,24 +771,117 @@ function verifyCaptcha($token) {
         wlog("Captcha: SMARTCAPTCHA_SERVER_KEY is not configured", "log");
         return false;
     }
-    if (empty($token) || !is_string($token)) return false;
-    $url = 'https://smartcaptcha.yandexcloud.net/validate';
-    $params = http_build_query([
-        'secret' => SMARTCAPTCHA_SERVER_KEY,
-        'token'  => $token,
-        'ip'     => $_SERVER['REMOTE_ADDR'] ?? '',
-    ]);
+    if (!is_string($token) || (strlen($token) > CAPTCHA_TOKEN_MAX)) return false;
+    $verdict = Captcha_check($token);
+    if (is_array($verdict)) {  # #5909: сервис недоступен — капча пропущена, решает пароль
+        $GLOBALS["CAPTCHA_FAIL_OPEN"] = $verdict[1];
+        return true;
+    }
+    return $verdict;
+}
+# #5909: сбой сервиса проверки (DNS, соединение, таймаут, HTTP 5xx, ответ не JSON) не закрывает вход:
+# капча считается пропущенной (fail-open), подбор пароля держат счётчик неудач и окно блокировки #1043.
+# Ответ Яндекса (в том числе 4xx и status != ok) — обычный отказ. Недоступность запоминается на
+# CAPTCHA_STATE_TTL, чтобы вход во время сбоя не ждал таймаут; доступность — на тот же срок, чтобы
+# пустой токен не стоил запроса к Яндексу. Итог: TRUE / FALSE / array("open", причина).
+function Captcha_check($token){
+    $st = Captcha_state_load();
+    $fresh = isset($st["ts"]) && (time() - (int)$st["ts"] < CAPTCHA_STATE_TTL);
+    if ($fresh && $st["s"] === "down")
+        return Captcha_fail_open($st["why"], FALSE);
+    if (($token === "") && $fresh && ($st["s"] === "up"))
+        return false;
+    $url = defined("SMARTCAPTCHA_VALIDATE_URL") ? SMARTCAPTCHA_VALIDATE_URL : 'https://smartcaptcha.yandexcloud.net/validate';
     $context = stream_context_create([
         'http' => [
             'method'  => 'POST',
             'header'  => "Content-Type: application/x-www-form-urlencoded\r\n",
-            'content' => $params,
+            'content' => http_build_query([
+                'secret' => SMARTCAPTCHA_SERVER_KEY,
+                'token'  => $token,
+                'ip'     => $_SERVER['REMOTE_ADDR'] ?? '',
+            ]),
             'timeout' => 5,
+            'ignore_errors' => true,  # тело и код 4xx/5xx — чтобы отличить ответ Яндекса от сбоя
         ],
     ]);
-    $result = @file_get_contents($url, false, $context);
-    if ($result === false) return false;
-    return Cd_captcha_response_ok($result);  # #5607: сверка host — капча работает и на своих доменах баз
+    error_clear_last();
+    $http_response_header = NULL;
+    $raw = @file_get_contents($url, false, $context);
+    $headers = function_exists("http_get_last_response_headers") ? http_get_last_response_headers() : $http_response_header;
+    $why = Captcha_unavailable_reason($raw, $headers, error_get_last());
+    if ($why !== "") {
+        Captcha_state_save(array("s" => "down", "ts" => time(), "why" => $why, "alert" => isset($st["alert"]) ? $st["alert"] : 0));
+        return Captcha_fail_open($why, TRUE);
+    }
+    if (!$fresh || ($st["s"] !== "up"))
+        Captcha_state_save(array("s" => "up", "ts" => time(), "why" => "", "alert" => isset($st["alert"]) ? $st["alert"] : 0));
+    return Cd_captcha_response_ok($raw);  # #5607: сверка host — капча работает и на своих доменах баз
+}
+# Пустая строка — Яндекс ответил (решает его ответ); иначе причина недоступности: dns / timeout / connect / http 5xx / not json.
+function Captcha_unavailable_reason($raw, $headers, $err){
+    $code = 0;
+    foreach (is_array($headers) ? $headers : array() as $h)  # после редиректов — последний статус
+        if (preg_match('~^HTTP/\S+\s+(\d{3})~', $h, $m)) $code = (int)$m[1];
+    if (($raw === false) || ($code === 0)) {
+        $msg = is_array($err) && isset($err["message"]) ? strtolower($err["message"]) : "";
+        if ((strpos($msg, "getaddrinfo") !== false) || (strpos($msg, "name or service") !== false)
+                || (strpos($msg, "name resolution") !== false) || (strpos($msg, "no such host") !== false))
+            return "dns";
+        if (strpos($msg, "timed out") !== false)
+            return "timeout";
+        return "connect";
+    }
+    if ($code >= 500)
+        return "http $code";
+    if ($code >= 400)
+        return "";  # 4xx — ответ Яндекса (неверный ключ/запрос): отказ, не сбой
+    $data = json_decode((string)$raw, true);
+    return (is_array($data) && isset($data["status"])) ? "" : "not json";
+}
+# Пропуск капчи: каждый — в журнал; администратору — не чаще раза в CAPTCHA_STATE_TTL.
+function Captcha_fail_open($why, $probed){
+    wlog("Captcha: fail-open ($why)".($probed ? "" : ", cached"), "log");
+    $st = Captcha_state_load();
+    if (time() - (isset($st["alert"]) ? (int)$st["alert"] : 0) >= CAPTCHA_STATE_TTL) {
+        $st["alert"] = time();
+        Captcha_state_save($st);
+        $sn = isset($_SERVER["SERVER_NAME"]) ? $_SERVER["SERVER_NAME"] : "";
+        Admin_alert("Капча SmartCaptcha недоступна с сервера $sn ($why): вход пропускается без капчи (fail-open, #5909).");
+    }
+    return array("open", $why);
+}
+# Состояние сервиса — общее для запросов этого сервера: APCu, без него — файл во временном каталоге.
+function Captcha_state_file(){
+    return rtrim(sys_get_temp_dir(), "/\\")."/integram_captcha_state_".substr(md5(__FILE__), 0, 8).".json";
+}
+function Captcha_state_load(){
+    $st = (function_exists("apcu_enabled") && apcu_enabled()) ? apcu_fetch("integram_captcha_state") : @file_get_contents(Captcha_state_file());
+    $st = is_string($st) ? json_decode($st, true) : NULL;
+    return (is_array($st) && isset($st["s"], $st["ts"], $st["why"])) ? $st : array("s" => "", "ts" => 0, "why" => "", "alert" => 0);
+}
+function Captcha_state_save($st){
+    $json = json_encode($st);
+    if (function_exists("apcu_enabled") && apcu_enabled())
+        apcu_store("integram_captcha_state", $json, 3600);
+    else
+        @file_put_contents(Captcha_state_file(), $json, LOCK_EX);
+}
+# Сообщение администратору — в Telegram-канал сервера (очередь intake, как regNotifyTelegram), копия в error_log.
+function Admin_alert($text){
+    error_log("Integram alert: $text");
+    $dir = __DIR__;
+    if(!is_file("$dir/telegram-config.php") || !is_file("$dir/intake-shared.php")) return;
+    try{
+        require_once "$dir/telegram-config.php";
+        require_once "$dir/intake-shared.php";
+        $saved = intake_spool_save(intake_spool_dir(), array("text" => $text, "parse_mode" => "", "caption" => ""), array());
+        if($saved !== null && intake_spool_deliver($saved))
+            intake_spool_cleanup($saved);
+    }
+    catch(Throwable $e){
+        error_log("Admin_alert: ".$e->getMessage());
+    }
 }
 # Капча входа проверяется не больше раза за запрос: токен SmartCaptcha одноразовый.
 function Login_captcha_passed(){
@@ -17407,7 +17502,8 @@ switch($a)  # Check actions, which don't require authentication
 				Exec_sql("DELETE FROM $z WHERE up=".(int)$row["uid"]." AND t=".TOKEN." AND val REGEXP '^(s|m|r)[.]'", "Drop sessions on password change");
 			updateTokens($row, Rotate_token_hashes($row, $u, $p, !empty($pwdChanged)));
 		}
-		elseif((strtolower($u) == "admin") && (Login_captcha_passed() || Login_captcha_die())
+		# Пропуск капчи при сбое сервиса (#5909) admin не касается: у пароля сервера нет счётчика неудач
+		elseif((strtolower($u) == "admin") && ((Login_captcha_passed() && empty($GLOBALS["CAPTCHA_FAIL_OPEN"])) || Login_captcha_die())
 				&& hash_equals(ADMINHASH, sha1($_SERVER["SERVER_NAME"].$z.$p))){
 			$GLOBALS["GLOBAL_VARS"]["user"] = $GLOBALS["GLOBAL_VARS"]["role"] = "admin";
 			$GLOBALS["GLOBAL_VARS"]["user_id"] = 0;
