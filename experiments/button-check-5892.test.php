@@ -1,7 +1,8 @@
 <?php
 # crm#5892: проверка перед записью — колонка-кнопка с action.check (формула или запрос).
 # Пусто — запись допустима, иначе текст отказа; отказ отменяет запись. _m_batch?tx=1 — пакет
-# одной транзакцией: первый отказ откатывает весь пакет.
+# одной транзакцией: первый отказ откатывает весь пакет. Импорт файлом DATA — проверки построчно:
+# без флага tx отклонённая строка откатывается и пропускается, с tx=1 откатывается весь файл.
 #
 # Часть 1 — движок include/button_triggers.php и нормализатор include/field_attrs.php со стаб-портом.
 # Часть 2 — связка ядра: Write_tx_begin, Report_tx_*, my_die, BtHookBefore/BtCheckAfter/BtHookAfter,
@@ -360,6 +361,108 @@ echo "5. _m_del_batch: BtDeleteDenial\n";
 reset_db();
 eq(BtDeleteDenial(2), "Задание с датой не удаляется", "запись с датой — отказ удаления");
 eq(BtDeleteDenial(1), "", "запись без даты — удалять можно");
+
+echo "6. Импорт файлом DATA: проверки построчно, tx=1 — весь файл\n";
+foreach(array("ImportChecks", "ImportRowBegin", "ImportRowBefore", "ImportRowCheck", "ImportRowCommit", "ImportDeleteDenied", "ImportReject") as $fn)
+    eval("namespace Test5892;\nuse Exception;\nuse Throwable;\n".core_function($src, $fn));
+# Цикл импорта так, как его ведёт index.php: строка — найти/создать запись, записать значения,
+# проверить; удаление (пустая первая колонка) — проверить до удаления. Новая строка может создать
+# значение справочника — оно в кэше $GLOBALS["refs"] и в сводке, откат строки их убирает.
+function import_file($rows, $tx = FALSE){
+    unset($_REQUEST["tx"], $GLOBALS["IMPORT_DRY"]);
+    if($tx) $_REQUEST["tx"] = "1";
+    $GLOBALS["warning"] = "";
+    $GLOBALS["refs"] = array();
+    $stat = array("created" => 0, "updated" => 0, "unchanged" => 0, "deleted" => 0, "skipped" => 0, "parents" => 0, "refs" => array());
+    try{
+        $ic = ImportChecks(500);
+        $line = 1;
+        foreach($rows as $r){
+            $line++;
+            ImportRowBegin($ic, $stat);
+            if(isset($r["del"])){
+                if(!ImportDeleteDenied($ic, $r["del"], $line, $stat)){
+                    unset($GLOBALS["DB"][$r["del"]]);
+                    $stat["deleted"]++;
+                }
+                continue;
+            }
+            $vals = array();
+            foreach($r as $k => $v) if(is_int($k)) $vals[$k] = (string)$v;
+            if(isset($r["id"])){
+                ImportRowBefore($ic, $r["id"]);
+                $id = $r["id"];
+                $GLOBALS["DB"][$id]["values"] = $vals + $GLOBALS["DB"][$id]["values"];
+            }
+            else{
+                $id = $GLOBALS["NEXT_ID"]++;
+                $GLOBALS["DB"][$id] = array("id" => $id, "type" => 500, "up" => 1, "val" => "З-$id", "values" => $vals);
+                if(isset($vals[502]) && !isset($GLOBALS["refs"][7][$vals[502]])){
+                    $GLOBALS["refs"][7][$vals[502]] = $id + 1000;
+                    $stat["refs"][502][] = $vals[502];
+                }
+            }
+            if(!ImportRowCheck($ic, $id, !isset($r["id"]), $line, $stat))
+                continue;
+            $stat[isset($r["id"]) ? "updated" : "created"]++;
+        }
+        ImportRowCommit($ic);
+        Report_tx_commit("import");	# в index.php — после последнего сброса батча
+        return $stat;
+    }
+    catch(ApiDump $e){
+        $j = json_decode($e->getMessage(), TRUE);
+        return is_array($j) && isset($j[0]["error"]) ? $j[0]["error"] : $e->getMessage();
+    }
+}
+
+reset_db();
+$GLOBALS["VACATION"] = array("С3");
+$st = import_file(array(
+    array(502 => "С1", 504 => "10"),            # строка 2: создана
+    array("id" => 1, 504 => "999"),             # строка 3: вне диапазона — отклонена
+    array(502 => "С3", 504 => "5"),             # строка 4: станок в отпуске — отклонена (запрос видит новую запись)
+    array("id" => 2, 504 => "300"),             # строка 5: обновлена
+    array("del" => 2),                          # строка 6: задание с датой не удаляется
+    array("del" => 1),                          # строка 7: удалена
+));
+ok(is_array($st), "без tx: импорт доходит до конца", json_encode($st, JSON_UNESCAPED_UNICODE));
+eq(array($st["created"], $st["updated"], $st["deleted"], $st["rejected"]), array(1, 1, 1, 3), "без tx: сводка created/updated/deleted/rejected");
+eq(array(isset($GLOBALS["DB"][100]), isset($GLOBALS["DB"][101]), $GLOBALS["DB"][2]["values"][504], isset($GLOBALS["DB"][1])), array(TRUE, FALSE, "300", FALSE), "без tx: отклонённые строки откатились, остальные записаны");
+eq(array_map(function($r){ return $r["line"]; }, $st["rejects"]), array(3, 4, 6), "без tx: rejects — номера отклонённых строк файла");
+eq($st["rejects"][0]["error"], "Вал вне диапазона станка", "без tx: rejects — причина отказа");
+eq($st["refs"], array(502 => array("С1")), "без tx: новое значение справочника отклонённой строки не попадает в сводку");
+ok(!isset($GLOBALS["refs"][7]["С3"]), "без tx: откат строки убирает её значение из кэша справочников");
+ok(strpos($GLOBALS["warning"], "Строка 3") !== false && strpos($GLOBALS["warning"], "Вал вне диапазона станка") !== false
+    && strpos($GLOBALS["warning"], "Станок С3 в отпуске") !== false && strpos($GLOBALS["warning"], "Задание с датой не удаляется") !== false, "без tx: причины отказов — в предупреждениях с номером строки", $GLOBALS["warning"]);
+ok(!isset($GLOBALS["REPORT_TX"]) && $GLOBALS["TX"] === null, "без tx: открытых транзакций не осталось");
+
+reset_db();
+$st = import_file(array(
+    array(502 => "С1", 504 => "10"),
+    array("id" => 2, 504 => "300"),
+    array("id" => 1, 504 => "999"),
+    array(502 => "С2", 504 => "20"),
+), TRUE);
+ok(is_string($st) && strpos($st, "Строка 4") !== false && strpos($st, "Вал вне диапазона станка") !== false, "tx=1: отказ останавливает импорт с номером строки и причиной", json_encode($st, JSON_UNESCAPED_UNICODE));
+eq(array(isset($GLOBALS["DB"][100]), $GLOBALS["DB"][2]["values"][504], $GLOBALS["DB"][1]["values"][504], isset($GLOBALS["DB"][101])), array(FALSE, "200", "100", FALSE), "tx=1: база как до импорта");
+eq($GLOBALS["TX_LOG"], array("BEGIN", "ROLLBACK"), "tx=1: одна транзакция на файл, откат");
+
+reset_db();
+$st = import_file(array(array(502 => "С1", 504 => "10"), array("id" => 2, 504 => "300")), TRUE);
+ok(is_array($st) && $st["created"] === 1 && $st["updated"] === 1, "tx=1 без отказов: импорт выполнен");
+eq($GLOBALS["TX_LOG"], array("BEGIN", "COMMIT"), "tx=1 без отказов: одна фиксация на файл, строки своих транзакций не открывают");
+
+reset_db();
+$st = import_file(array(array("del" => 2)), TRUE);
+ok(is_string($st) && strpos($st, "Задание с датой не удаляется") !== false && isset($GLOBALS["DB"][2]), "tx=1: отказ удаления останавливает импорт");
+
+reset_db();
+$GLOBALS["META"] = meta500(array());
+$st = import_file(array(array(502 => "С1", 504 => "999")));
+ok(is_array($st) && $st["created"] === 1 && $GLOBALS["TX_LOG"] === array(), "таблица без проверок: импорт как раньше, без транзакций");
+$st = import_file(array(array(502 => "С1", 504 => "1")), TRUE);
+eq($GLOBALS["TX_LOG"], array("BEGIN", "COMMIT"), "tx=1 без проверок: файл всё равно одной транзакцией");
 
 echo $failed ? "\nFAILED: $failed\n" : "\nALL PASSED\n";
 exit($failed ? 1 : 0);

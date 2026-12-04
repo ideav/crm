@@ -755,6 +755,7 @@ function doImport(count){
         importTotals=null;
     }
     var file=importText(count,count+chunkSize);
+    importChunkFrom=count;
     if(file!=='')
         intApi('POST','object/'+chosenType+'?JSON&import=1','upload',importForm(file),Math.min(count+chunkSize,toImport.length));
     else
@@ -817,11 +818,11 @@ function doDryRun(){
     $('#dry-result').html('Пробный прогон'+ajax).show();
     intApi('POST','object/'+chosenType+'?JSON&import=1&dryRun=1','dry',fd);
 }
-var importTotals=null,importReqNames={};
+var importTotals=null,importReqNames={},importChunkFrom=1;
 function importStatText(s,future){
     var parts=[],names=future
         ?[['created','будет создано'],['updated','обновлено'],['unchanged','без изменений'],['deleted','удалено'],['skipped','пропущено строк'],['parents','создано родителей']]
-        :[['created','создано'],['updated','обновлено'],['unchanged','без изменений'],['deleted','удалено'],['skipped','пропущено строк'],['parents','создано родителей']];
+        :[['created','создано'],['updated','обновлено'],['unchanged','без изменений'],['deleted','удалено'],['skipped','пропущено строк'],['rejected','отклонено проверкой'],['parents','создано родителей']];
     for(var i=0;i<names.length;i++)
         if(s[names[i][0]]||i<3)
             parts.push(names[i][1]+': <b>'+(s[names[i][0]]||0)+'</b>');
@@ -831,6 +832,10 @@ function importStatText(s,future){
         refs.push(escape(importReqNames[k]||('#'+k))+': '+s.refs[k].map(escape).join(', '));
     if(refs.length)
         h+='<br>Новые значения справочников'+(future?' (будут созданы)':'')+':<br>'+refs.join('<br>');
+    // crm#5892: строки, отклонённые проверкой перед записью, и причины
+    if(s.rejects&&s.rejects.length)
+        h+='<div class="mt-1" style="max-height:8rem;overflow:auto">Отклонены проверкой:<br>'
+            +s.rejects.map(function(r){ return 'строка '+r.line+': '+escape(r.error); }).join('<br>')+'</div>';
     return h;
 }
 function addImportTotals(s){
@@ -841,6 +846,12 @@ function addImportTotals(s){
         if(k==='refs'){
             for(var r in s.refs)
                 importTotals.refs[r]=(importTotals.refs[r]||[]).concat(s.refs[r]);
+        }
+        else if(k==='rejects'){
+            // строка порции (первая — заголовок DATA) → строка исходного файла
+            importTotals.rejects=(importTotals.rejects||[]).concat(s.rejects.map(function(r){
+                return {line:importChunkFrom+r.line-1,error:r.error};
+            }));
         }
         else
             importTotals[k]=(importTotals[k]||0)+s[k];

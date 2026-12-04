@@ -7206,7 +7206,8 @@ function Report_tx_commit($id){
 	trace("COMMIT transaction for report $id");
 	return TRUE;
 }
-# crm#5892: транзакция записи — проверка перед записью ($tag "check") и пакет _m_batch?tx=1 ("batch").
+# crm#5892: транзакция записи — проверка перед записью ($tag "check"), пакет _m_batch?tx=1 ("batch") и
+# импорт файла DATA с tx=1 ("import").
 # Признак тот же, что у запроса с InTransaction (REPORT_TX): отказ (my_die) откатывает, вложенный запрос
 # свою транзакцию не открывает, изменения уходят подписчикам после фиксации. Фиксирует
 # Report_tx_commit($tag). Транзакция уже открыта (операция пакета с tx=1) — FALSE, работаем в ней.
@@ -7220,7 +7221,7 @@ function Write_tx_begin($tag){
 	if(empty($GLOBALS["WRITE_TX_GUARD"])){
 		$GLOBALS["WRITE_TX_GUARD"] = TRUE;
 		register_shutdown_function(function(){
-			if(isset($GLOBALS["REPORT_TX"]) && in_array($GLOBALS["REPORT_TX"], array("check", "batch"), TRUE))
+			if(isset($GLOBALS["REPORT_TX"]) && in_array($GLOBALS["REPORT_TX"], array("check", "batch", "import"), TRUE))
 				Report_tx_rollback();
 		});
 	}
@@ -9489,6 +9490,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 					$stat = array("created" => 0, "updated" => 0, "unchanged" => 0, "deleted" => 0, "skipped" => 0
 					            , "parents" => 0, "refs" => array());
 					$GLOBALS["IMPORT_WRITES"] = 0;
+					$ic = ImportChecks($id);	# crm#5892: проверки перед записью, флаг tx — файл одной транзакцией
 				    trace("$id is ".($isUnique?"":"not ")."unique");
     				while($json_import ? ($jsonRow < count($archive["rows"])) : !feof($handle)){
     					if($json_import){	# issue #4968: строка архива — тот же позиционный массив, что и строка файла
@@ -9544,6 +9546,10 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
                                 $parentForDelete = isset($parent) ? $parent : 1;
                                 // Pass includeVal=false: the first column is empty, so do not filter by obj.val
                                 if($existingRow = FindUniqueRecordDuplicate($id, 0, $parentForDelete, "", $keyValuesForDelete, false)){
+                                    if(ImportDeleteDenied($ic, $existingRow["id"], $count + 1, $stat)){	# crm#5892
+                                        $count++;
+                                        continue;
+                                    }
                                     trace(" issue-2522: empty first column, deleting existing #".$existingRow["id"]." by composite key");
                                     Delete($existingRow["id"]);
                                     $stat["deleted"]++;
@@ -9572,6 +9578,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					unset($existing);
         				trace("(".$count++.") Buffer: $buffer");
     					$writes = $GLOBALS["IMPORT_WRITES"];	# issue #5673: записи этой строки — «обновлено» или «без изменений»
+    					ImportRowBegin($ic, $stat);	# crm#5892: без tx — транзакция строки
     					if($getParent){
     					    $orid = is_numeric($object[0]) ? "OR par.id=".(int)$object[0] : "";
     					    $parentVal = Format_Val($parentBase, ImportField($object, 0, $json_import));
@@ -9622,25 +9629,27 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 						                        ? array("kind" => "ref", "ref_id" => (int)$req["ref_id"], "values" => array(), "multi" => $req["multi"], "has_missing_ref" => false)
 						                        : array("kind" => "value", "value" => "");
 						            }
-						            if($existingRow = FindUniqueRecordDuplicate($id, 0, $parent, "", $keyValuesForDelete, false)){
+						            if(($existingRow = FindUniqueRecordDuplicate($id, 0, $parent, "", $keyValuesForDelete, false))
+						                    && !ImportDeleteDenied($ic, $existingRow["id"], $count, $stat)){	# crm#5892
 						                trace(" issue-2524: empty value under getParent, deleting existing #".$existingRow["id"]." by composite key (parent=$parent)");
 						                Delete($existingRow["id"]);
 						                $stat["deleted"]++;
 						                $GLOBALS["warning"] .= t9n("[RU]Удалена запись типа $id с пустым значением (строка $count)[EN]Deleted record of type $id with empty value (string #$count)");
 						                $count++;
 						            }
-						            else
+						            elseif(!$existingRow)
 						                $stat["skipped"]++;
 						        } elseif($isUnique && !$importKey){	# issue #5673: пустой ключ-колонка ничего не удаляет
 						            // issue #2530: simple uniqueness — find the existing child record under the resolved parent and delete it
-						            if($existingRow = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE up=$parent AND t=$id LIMIT 1", "Find child for empty-value delete (issue #2530)"))){
+						            if(($existingRow = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE up=$parent AND t=$id LIMIT 1", "Find child for empty-value delete (issue #2530)")))
+						                    && !ImportDeleteDenied($ic, $existingRow["id"], $count, $stat)){	# crm#5892
 						                trace(" issue-2530: empty value under getParent with simple uniqueness, deleting existing #".$existingRow["id"]." (parent=$parent)");
 						                Delete($existingRow["id"]);
 						                $stat["deleted"]++;
 						                $GLOBALS["warning"] .= t9n("[RU]Удалена запись типа $id с пустым значением (строка $count)[EN]Deleted record of type $id with empty value (string #$count)");
 						                $count++;
 						            }
-						            else
+						            elseif(!$existingRow)
 						                $stat["skipped"]++;
 						        } else {
 						            $GLOBALS["warning"] .= t9n("[RU]Пропущен пустой объект типа $id (строка $count)[EN]Empty object of type $id skipped (string #$count)");
@@ -9751,6 +9760,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					}
     					if(isset($existing)){
         					$new_id = $existing;
+        					ImportRowBefore($ic, $existing);	# crm#5892: снимок для проверок UPDATE
         					// Composite-key uniqueness (the first column itself is not unique) — the existing
         					// record was matched via UniqueKeyReqs without obj.val in the WHERE clause
         					// (FindUniqueRecordDuplicate, $includeVal=false), so the first column in the DB may
@@ -9876,6 +9886,9 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     							}
     						}
     				    }
+    					# crm#5892: проверки строки; отказ без tx — строка откачена и не считается
+    					if(!ImportRowCheck($ic, $new_id, !isset($existing), $count, $stat))
+    					    continue;
     					# issue #4140: the batch is flushed between records only, so the requisites of a record
     					# are either wholly pending or wholly stored - never half of its unique key
     					if(!isset($existing))
@@ -9886,6 +9899,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					    $stat["unchanged"]++;
     					Maybe_flush_batch("Plain import #$count");
     				}
+    				ImportRowCommit($ic);
     				# issue #5673: счётчики строк — в ответ. Пробный прогон на этом заканчивается:
     				# в базу ничего не записано, сводки в журнале нет.
     				if(!empty($GLOBALS["IMPORT_DRY"])){
@@ -10087,6 +10101,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 #					echo $buffer;
 				}
 				Insert_batch("", "", "", "", "Import");
+				Report_tx_commit("import");	# crm#5892: файл с tx=1 — фиксация после последнего сброса батча
 				logImportEnd();
 				fclose($handle);
 #				print_r($GLOBALS["parents"]);print_r($GLOBALS["local_struct"]);die("$ftell=".$buffer);
@@ -17189,6 +17204,109 @@ function BtDeleteDenial($id){
 	if($msg !== "")
 		BtLog("отказ в удалении #$id: ".$msg);
 	return $msg;
+}
+# crm#5892: проверки перед записью при импорте файла DATA. Флаг tx (как у _m_batch) — весь файл одной
+# транзакцией: первый отказ откатывает файл и останавливает импорт с номером строки. Без флага каждая
+# строка с проверками пишется в своей транзакции: отказ откатывает строку, она считается отклонённой
+# (rejected в сводке, причина — в предупреждениях). Пробный прогон проверок не выполняет: записей нет.
+# null — проверять нечего и транзакции нет.
+function ImportChecks($id){
+	if(!empty($GLOBALS["IMPORT_DRY"]))
+		return null;
+	$tx = isset($_REQUEST["tx"]) && is_scalar($_REQUEST["tx"])
+		&& !in_array(strtolower(trim((string)$_REQUEST["tx"])), array("", "0", "false", "no", "off"), TRUE);
+	$ic = array("tx" => $tx && Write_tx_begin("import"), "rowTx" => FALSE, "before" => null, "saved" => null);
+	$meta = BtMeta((int)$id);
+	foreach(array("create" => "CREATE", "update" => "UPDATE", "delete" => "DELETE") as $k => $e)
+		$ic[$k] = $meta && count(BtCheckColumns($meta, $e)) > 0;
+	return ($ic["tx"] || $ic["create"] || $ic["update"] || $ic["delete"]) ? $ic : null;
+}
+# Начало строки файла: закрыть строку, оставшуюся открытой (пропущена через continue), открыть
+# транзакцию строки и запомнить то, что откат строки должен вернуть: сводку и кэш справочников
+function ImportRowBegin(&$ic, $stat){
+	if(!$ic || !($ic["create"] || $ic["update"]))
+		return;
+	ImportRowCommit($ic);
+	if(!$ic["tx"])
+		$ic["rowTx"] = Write_tx_begin("check");
+	$ic["before"] = null;
+	$ic["saved"] = array("stat" => $stat, "refs" => isset($GLOBALS["refs"]) ? $GLOBALS["refs"] : null);
+}
+# Снимок существующей записи до изменения — для проверок UPDATE (какие колонки изменились)
+function ImportRowBefore(&$ic, $rec){
+	if($ic && $ic["update"])
+		$ic["before"] = BtRecord((int)$rec);
+}
+function ImportRowCommit(&$ic){
+	if($ic && $ic["rowTx"]){
+		$ic["rowTx"] = FALSE;
+		Report_tx_commit("check");
+	}
+}
+# Конец строки: дописать её реквизиты из батча и проверить. TRUE — строка принята.
+function ImportRowCheck(&$ic, $rec, $created, $line, &$stat){
+	if(!$ic || !($created ? $ic["create"] : $ic["update"])){
+		ImportRowCommit($ic);
+		return TRUE;
+	}
+	Insert_batch("", "", "", "", "Import check #$line");	# проверка читает запись из базы
+	$msg = "";
+	try{
+		$after = BtRecord((int)$rec);
+		if($created)
+			$msg = BtCheck(BtCorePort(), "CREATE", $after);
+		elseif($ic["before"]){
+			$changed = BtDiff($ic["before"], $after);
+			if(count($changed))
+				$msg = BtCheck(BtCorePort(), "UPDATE", $after, $changed);
+		}
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg === ""){
+		ImportRowCommit($ic);
+		return TRUE;
+	}
+	BtLog("импорт, строка $line, #$rec: ".$msg);
+	if($ic["tx"])	# останов импорта, откат файла
+		ImportReject($ic, $line, $msg, $stat);
+	Report_tx_rollback();
+	$ic["rowTx"] = FALSE;
+	$stat = $ic["saved"]["stat"];
+	if($ic["saved"]["refs"] === null)
+		unset($GLOBALS["refs"]);
+	else
+		$GLOBALS["refs"] = $ic["saved"]["refs"];
+	ImportReject($ic, $line, $msg, $stat);
+	return FALSE;
+}
+# Удаление строкой файла (пустая первая колонка): TRUE — проверка DELETE запретила, удалять нельзя
+function ImportDeleteDenied(&$ic, $rec, $line, &$stat){
+	if(!$ic || !$ic["delete"])
+		return FALSE;
+	try{
+		$msg = BtDeleteDenial($rec);
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg === "")
+		return FALSE;
+	ImportReject($ic, $line, $msg, $stat);
+	return TRUE;
+}
+# Отказ строки: с tx — останов импорта и откат файла (my_die). Без tx — счётчик rejected, причина
+# в сводке (rejects: строка файла и текст, первые 50) и в предупреждениях
+function ImportReject($ic, $line, $msg, &$stat){
+	if($ic["tx"])
+		my_die(t9n("[RU]Строка $line: $msg. Файл не загружен[EN]Line $line: $msg. The file is not loaded"));
+	$stat["rejected"] = (isset($stat["rejected"]) ? $stat["rejected"] : 0) + 1;
+	if(!isset($stat["rejects"]) || (count($stat["rejects"]) < 50))
+		$stat["rejects"][] = array("line" => $line, "error" => $msg);
+	if(!isset($GLOBALS["warning"]))
+		$GLOBALS["warning"] = "";
+	$GLOBALS["warning"] .= t9n("[RU]Строка $line отклонена: [EN]Line $line rejected: ").$msg."<br>";
 }
 # После успешной записи: проверки (crm#5892), затем события CREATE / UPDATE / DELETE.
 # Возвращает предупреждения. $newRec — созданная запись (new, копия при save) или null.

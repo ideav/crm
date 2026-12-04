@@ -216,8 +216,12 @@ foreach(array("BATCH_ASIS" => -1, "BATCH_SCALAR" => 0, "BATCH_REF" => 1, "BATCH_
 $code = "";
 foreach(array("Insert", "UpdateTyp", "Update_Val", "Delete", "Insert_batch", "Batch_row_len"
             , "Batch_row_sql", "Drop_batch_column", "Maybe_flush_batch", "Flush_batch", "Boolean_Store_Val"
-            , "UniqueKeyUnmaskRefValue", "UniqueKeySplitRefValues", "UniqueKeyNormalizeRefs") as $f)
+            , "UniqueKeyUnmaskRefValue", "UniqueKeySplitRefValues", "UniqueKeyNormalizeRefs"
+            , "ImportChecks", "ImportRowBegin", "ImportRowBefore", "ImportRowCheck", "ImportRowCommit"
+            , "ImportDeleteDenied", "ImportReject") as $f)
     $code .= core_function($CORE, $f);
+// crm#5892: проверки перед записью при импорте — у таблиц этого теста колонок-проверок нет
+function BtMeta($t){ return null; }
 $code .= core_function($JA, "ImportField").core_function($JA, "ImportHasValue");
 eval("namespace ".__NAMESPACE__."; ".$code);
 $BLOCK = core_plain_block($CORE);
