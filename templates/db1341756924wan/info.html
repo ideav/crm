@@ -1,0 +1,179 @@
+<!-- Главная страница приложения СвойСтиль -->
+<link rel="stylesheet" href="/download/{_global_.z}/css/svoistil.css?{_global_.version}.3">
+<section class="ig-info ss-app">
+  <div class="ss-card" style="background:linear-gradient(120deg,var(--ss-sand-soft),var(--ss-accent-soft));border:0;padding:22px">
+    <h1 style="margin:0 0 6px;font-size:26px"><span class="ss-brand">СвойСтиль</span> — платформа персонализированной моды</h1>
+    <div>Одежда под реальную фигуру, сшитая в своём городе по предзаказу: без складов, без возвратов, по цене масс-маркета.</div>
+  </div>
+
+  <h2>Что это за приложение</h2>
+  <p>Приложение ведёт весь цикл «СвойСтиль»: клиентка снимает замеры в хабе или вносит их сама, система определяет тип фигуры и подбирает капсулу. Дизайнер создаёт капсулы под типы фигур с культурным кодом города, координатор запускает кампанию предзаказа и показы в женских сообществах. Когда набирается порог предзаказов (30 шт.), координатор передаёт партию в местное ателье, ателье отмечает этапы пошива, хаб выдаёт заказы и собирает фит-чеки о посадке. Руководитель видит сводку по выручке, сбору предзаказов и загрузке ателье.</p>
+
+  <h3>Что умеет — по шагам</h3>
+  <ol>
+    <li><b>Замеры и тип фигуры.</b> 10 параметров замера, автоматический подбор одного из 5 типов фигуры (песочные часы, прямоугольник, груша, яблоко, перевёрнутый треугольник) и рекомендации по крою.</li>
+    <li><b>Капсулы и библиотека лекал.</b> Капсула — 3 сочетающиеся вещи; у каждой вещи — лекало, ткань и себестоимость пошива, считается маржа.</li>
+    <li><b>Кампании предзаказа и показы.</b> Прогресс сбора до порога, закрытые и открытые показы в сообществах, витрина для клиенток и гостей с подбором по фигуре.</li>
+    <li><b>Предзаказы и выдача.</b> Статусы «Новый → Оплачен → В пошиве → Готов к выдаче → Выдан», контроль предоплаты, кнопка «Выдать».</li>
+    <li><b>Производство.</b> Партии пошива по ателье-партнёрам на доске статусов: назначена → раскрой → пошив → ОТК → готова → передана в хаб.</li>
+    <li><b>Фит-чеки.</b> Оценка посадки и замечания клиенток — основа для улучшения лекал и подбора (как у зарубежных сервисов персонального стиля).</li>
+    <li><b>Сводка и доступ.</b> Выручка, загрузка ателье, типы фигур клиенток; руководитель сам управляет пользователями и ролями.</li>
+  </ol>
+
+  <h3>Модуль «Стилист»</h3>
+  <p>Рабочее место, где алгоритм собирает капсулу из профилей клиенток, поводов, посылов и целей по фигуре, а стилист проверяет, правит и отправляет на утверждение координатору.</p>
+  <ol>
+    <li><b>Профиль клиентки</b> (меню «Профиль клиентки»). Замеры с источником и уверенностью, производные индексы, класс фигуры как подпись, форма низа по меркам, цвет, образ жизни, поводы и посыл, цели по фигуре, особые условия и согласия. Расхождения между замером и профилем подсвечиваются.</li>
+    <li><b>Справочники и правила</b> (меню «Справочники стилиста»). 13 поводов, 13 посылов на шести осях, зоны открытости, сигналы тела, приёмы по фигуре, формы низа, особые условия, климат городов, запретные слова. У каждого правила есть уровень доказательности [Ф], [И] или [П] и статус: гипотеза, подтверждено или отброшено. Вес правила и галка «Активно» меняют подбор сразу.</li>
+    <li><b>Каталог вещей</b>. Модель → вариант лекала (под форму низа, тип фигуры или особое условие) → единица заказа в предзаказе. У модели есть ткань, зоны открытости, воздействие на фигуру, вклад в посыл, поводы, технология и климат. Модель бесцветная: цвет выбирает клиентка при заказе, а в паспорте капсулы для каждой клиентки перечислены цвета её гаммы. Культурные мотивы ведутся в реестре: мотив без статуса «Разрешено» блокирует вещь.</li>
+    <li><b>Рабочее место стилиста</b> (меню «Стилист»). Автосборка выбирает подмножество каталога по совместимости, универсальности и охвату сценариев. Капсула отображается доской по ролям вещей, матрицей «образы × вещи» и панелью «почему» с правилами и уровнями доказательности. Есть проверки сочетаемости, охвата фигур, технологичности, климата, экономики, мотивов и особых условий; критические проверки блокируют утверждение. Капсула сохраняется версиями, две версии можно сравнить. Для ателье печатается паспорт, для показа — карточки (последние сохраняются для работы без сети). Симулятор порога партии показывает, где порог набран, и предлагает решения для остальных моделей.</li>
+    <li><b>Метрики стилиста</b>. Принятие автосборки, время сборки, охват сценариев, оценка посадки, возвраты по причинам, считывание посыла, повторные заказы, статусы правил.</li>
+  </ol>
+
+  <h2>Роли</h2>
+  <ul>
+    <li><b>Руководитель</b> — видит сводку и все данные, ведёт справочники (города, хабы, ателье, статусы), добавляет пользователей, меняет роли и закрывает доступ.</li>
+    <li><b>Координатор</b> — запускает кампании предзаказа и показы, ведёт ателье-партнёров и хабы, передаёт партии в пошив, контролирует предзаказы; утверждает капсулу и передаёт паспорт ателье.</li>
+    <li><b>Дизайнер</b> — создаёт капсулы под типы фигур с культурным кодом города, ведёт библиотеку лекал, типов фигур и видов изделий; в модуле «Стилист» собирает и правит капсулы, ведёт каталог и профили, пишет пояснения клиенткам.</li>
+    <li><b>Методолог</b> — ведёт справочники модуля «Стилист», шкалы посылов, веса и статусы правил, реестр культурных мотивов и климат городов.</li>
+    <li><b>Администратор хаба</b> — регистрирует клиенток, снимает замеры, оформляет предзаказы и предоплату, выдаёт заказы и записывает фит-чеки.</li>
+    <li><b>Ателье</b> — видит только партии своего ателье, отмечает этапы пошива, скачивает лекала.</li>
+    <li><b>Клиентка</b> — в личном кабинете вносит замеры, узнаёт свой тип фигуры, оформляет предзаказ на капсулу, следит за статусом и оставляет фит-чек.</li>
+    <li><b>Гость</b> — без входа смотрит витрину капсул и прогресс сбора, подбирает капсулу по трём обхватам.</li>
+  </ul>
+
+  <h2>Тестовые доступы</h2>
+  <div id="ig-creds">Загрузка…</div>
+
+  <p class="ig-hint">
+    После тестирования войдите под администратором, нажмите кнопку ниже, чтобы
+    стереть тестовые пароли с этой страницы, и <b>смените пароли пользователей</b>
+    в настройках — тогда доступы будете знать только вы.
+  </p>
+  <button id="ig-wipe" class="ig-btn-danger">Удалить тестовые пароли</button>
+</section>
+
+<style>
+  .ig-info{max-width:900px;margin:0 auto;padding:16px;line-height:1.55}
+  .ig-info h2{margin-top:26px}
+  .ig-creds-row{padding:8px 0;border-bottom:1px solid #8883}
+  .ig-creds-row code{font-size:1.05em}
+  .ig-creds-row a{color:var(--ss-accent)}
+  .ig-hint{margin-top:24px;opacity:.85}
+  .ig-btn-danger{padding:10px 16px;border:0;border-radius:8px;cursor:pointer;
+    background:#c0392b;color:#fff;font-size:15px}
+  .ig-btn-danger[disabled]{opacity:.5;cursor:default}
+</style>
+
+<script>
+  const DB = "{_global_.z}";
+  const XSRF = "{_global_.xsrf}";
+  const ROLE = "{_global_.role}";
+  const REPORT_ID = 4759;
+
+  const box = document.getElementById("ig-creds");
+  const btn = document.getElementById("ig-wipe");
+  const esc = s => String(s == null ? "" : s).split("&").join("&amp;")
+    .split("<").join("&lt;").split(">").join("&gt;").split('"').join("&quot;");
+  let creds = [];
+
+  async function loadCreds() {
+    const rows = await fetch("/" + DB + "/report/" + REPORT_ID + "?JSON_KV")
+      .then(r => r.json()).catch(() => []);
+    creds = Array.isArray(rows) ? rows : [];
+    creds.sort((a, b) => Number(a.id) - Number(b.id));
+    if (!creds.length) {
+      box.innerHTML = "<i>Тестовые пароли удалены.</i>";
+      btn.style.display = "none";
+      return;
+    }
+    if (ROLE !== "admin") btn.style.display = "none";
+    box.innerHTML = creds.map((o, i) =>
+      '<div class="ig-creds-row" data-id="' + esc(o.id) + '">' +
+      "<b>" + esc(o.role) + "</b> — " +
+      "вход: <code>" + esc(o.login) + "</code> / <code>" + esc(o.pass) + "</code>" +
+      ' · <a href="' + esc(startUrl(o.login)) + '" data-open="' + i + '">открыть</a>' +
+      ' · <a href="#" data-copy="' + i + '">скопировать ссылку и пароль</a>' +
+      "</div>").join("");
+  }
+
+  function startUrl(login) {
+    return "https://" + location.host + "/start.html?db=" + DB + "&u=" + encodeURIComponent(login);
+  }
+
+  function inviteText(o) {
+    return "Ссылка для входа: " + startUrl(o.login) + "\nПароль: " + o.pass;
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+    return ok;
+  }
+
+  async function openAs(o, link) {
+    link.textContent = "входим…";
+    try {
+      const body = new URLSearchParams();
+      body.set("login", o.login); body.set("pwd", o.pass);
+      const r = await fetch("/" + DB + "/auth?JSON", {
+        method: "POST",
+        headers: new Headers([["Content-Type", "application/x-www-form-urlencoded"]]),
+        body: body.toString()
+      });
+      const j = await r.json().catch(() => new Object());
+      if (!r.ok || !j.token) throw new Error(j.error || "вход не удался");
+      if (String(o.login).toLowerCase() === DB.toLowerCase()) {
+        location.href = "/" + DB;
+        return;
+      }
+      const html = await fetch("/" + DB).then(x => x.text());
+      const menu = (html.match(/var menuData = \[([\s\S]*?)\];/) || [])[1] || "";
+      const first = [...menu.matchAll(/href:'([^']*)'/g)].map(m => m[1]).find(Boolean);
+      location.href = first ? "/" + DB + "/" + first : "/" + DB;
+    } catch (e) {
+      link.textContent = "открыть";
+      alert("Не удалось войти как " + o.login + ": " + e.message);
+    }
+  }
+
+  box.addEventListener("click", async ev => {
+    const a = ev.target.closest("a[data-open],a[data-copy]");
+    if (!a) return;
+    ev.preventDefault();
+    if (a.dataset.open !== undefined) return openAs(creds[+a.dataset.open], a);
+    const ok = await copyText(inviteText(creds[+a.dataset.copy]));
+    const label = a.textContent;
+    a.textContent = ok ? "скопировано" : "не удалось скопировать";
+    setTimeout(() => { a.textContent = label; }, 2000);
+  });
+
+  async function delRow(id) {
+    const body = new URLSearchParams();
+    body.set("_xsrf", XSRF);
+    return fetch("/" + DB + "/_m_del/" + id + "?JSON", {
+      method: "POST",
+      headers: new Headers([["Content-Type", "application/x-www-form-urlencoded"]]),
+      body: body.toString()
+    });
+  }
+
+  btn.addEventListener("click", async () => {
+    if (!confirm("Стереть тестовые пароли с этой страницы? Отменить нельзя.")) return;
+    btn.disabled = true;
+    const ids = [...box.querySelectorAll(".ig-creds-row")]
+      .map(el => el.dataset.id).filter(Boolean);
+    for (const id of ids) {
+      try { await delRow(id); } catch (e) { /* продолжаем остальные */ }
+    }
+    await loadCreds();
+    btn.disabled = false;
+  });
+
+  loadCreds();
+</script>

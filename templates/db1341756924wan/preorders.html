@@ -1,0 +1,10 @@
+<link rel="stylesheet" href="/download/{_global_.z}/css/svoistil.css?{_global_.version}.5">
+<div class="ss-app" id="ss-root" data-db="{_global_.z}" data-xsrf="{_global_.xsrf}" data-grants="{_global_.grants}" data-user="{_global_.user}" data-uid="{_global_.user_id}" data-role="{_global_.role}">
+<div class="ss-head"><h1><span class="ss-brand">СвойСтиль</span> · Предзаказы</h1><span class="ss-spacer"></span><button class="ss-btn ss-btn-primary" id="ss-add-order" data-create="487">+ Добавить предзаказ</button><div class="ss-sub">Приём предзаказов, контроль оплаты, выдача в хабе и фит-чеки — отзывы о посадке, которые улучшают подбор.</div></div>
+<div class="ss-tabs"><button class="ss-tab active" data-pane="ss-p-orders">Предзаказы</button><button class="ss-tab" data-pane="ss-p-fits">Выдача и фит-чеки</button></div>
+<div class="ss-pane active" id="ss-p-orders"><div class="ss-toolbar"><input class="ss-input" id="ss-q" placeholder="Поиск: №, клиентка, комментарий"><select class="ss-select" id="ss-f-camp"><option value="">Все кампании</option></select><select class="ss-select" id="ss-f-st"><option value="">Все статусы</option><option>Новый</option><option>Оплачен</option><option>В пошиве</option><option>Готов к выдаче</option><option>Выдан</option><option>Отменён</option></select><span class="ss-muted ss-small" id="ss-orders-sum"></span></div><div id="ss-orders"><div class="ss-empty">Загрузка…</div></div></div>
+<div class="ss-pane" id="ss-p-fits"><div class="ss-toolbar"><button class="ss-btn ss-btn-primary" id="ss-add-fit" data-create="486">+ Добавить фит-чек</button><span class="ss-muted ss-small">Фит-чек: оценка посадки 1–5 и что поправить. Собирается при выдаче и через 2 недели носки.</span></div><div id="ss-fits"></div></div>
+</div>
+<script src="/download/{_global_.z}/js/ss-ids.js?{_global_.version}.5"></script>
+<script src="/download/{_global_.z}/js/ss-core.js?{_global_.version}.5"></script>
+<script src="/download/{_global_.z}/js/ss-preorders.js?{_global_.version}.5"></script>

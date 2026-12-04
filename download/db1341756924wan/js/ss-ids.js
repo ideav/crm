@@ -1,0 +1,5 @@
+/* id таблиц и отчётов базы СвойСтиль */
+window.SS_T = {"city": 470, "fig": 471, "kind": 472, "stOrder": 473, "stCamp": 474, "stBatch": 475, "stPart": 476, "hub": 477, "atelier": 478, "pattern": 479, "item": 480, "capsule": 481, "meas": 482, "client": 483, "show": 484, "campaign": 485, "fit": 486, "order": 487, "batch": 488, "demo": 489};
+window.SS_R = {"demo": 4759, "progress": 4771, "myatelier": 4797};
+/* id таблиц модуля «Стилист» (python2node#1552) */
+window.SS_S = {"level":5344,"ruleStatus":5345,"priority":5346,"axis":5347,"occasion":5348,"occCity":5349,"message":5350,"zone":5351,"signal":5352,"bodyZone":5353,"goal":5354,"technique":5355,"lowerForm":5356,"special":5357,"role":5358,"fit":5359,"fabric":5360,"motifStatus":5361,"motif":5362,"climate":5383,"badWord":5363,"returnReason":5364,"rule":5365,"model":5366,"variant":5368,"modelZone":5367,"impact":5369,"capStatus":5370,"scenario":5374,"clientGoal":5375,"consent":5376,"capScenario":5377,"capClient":5378,"capItem":5379,"look":5380,"capVersion":5381,"reaction":5382,"feedback":5371,"readout":5372,"journal":5373};

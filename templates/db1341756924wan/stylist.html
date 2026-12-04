@@ -1,0 +1,30 @@
+<link rel="stylesheet" href="/download/{_global_.z}/css/svoistil.css?{_global_.version}.6">
+<div class="ss-app" id="ss-root" data-db="{_global_.z}" data-xsrf="{_global_.xsrf}" data-grants="{_global_.grants}" data-user="{_global_.user}" data-uid="{_global_.user_id}" data-role="{_global_.role}">
+<div class="ss-head"><h1><span class="ss-brand">СвойСтиль</span> · Рабочее место стилиста</h1><span class="ss-spacer"></span>
+<div class="ss-st-pick" id="ss-cap-pick"></div>
+<button class="ss-btn" id="ss-new-cap" data-create="481">+ Капсула</button>
+<div class="ss-sub">Алгоритм собирает капсулу из профилей клиенток, поводов, посылов и целей по фигуре; стилист проверяет, правит и отправляет на утверждение. У каждой рекомендации — причина и уровень доказательности: [Ф] факт кроя, [И] исследования, [П] практика стилистов.</div></div>
+<div id="ss-cap-bar" class="ss-st-bar"></div>
+<div class="ss-toolbar ss-st-actions">
+<button class="ss-btn ss-btn-primary" id="ss-auto">Автосборка</button>
+<button class="ss-btn" id="ss-save">Сохранить версию</button>
+<button class="ss-btn" id="ss-review">На проверку</button>
+<button class="ss-btn" id="ss-approve">Утвердить</button>
+<button class="ss-btn" id="ss-passport">Паспорт для ателье</button>
+<button class="ss-btn" id="ss-cards">Карточки показа</button>
+<span class="ss-muted ss-small" id="ss-dirty"></span>
+</div>
+<div class="ss-tabs"><button class="ss-tab active" data-pane="ss-p-board">Доска капсулы</button><button class="ss-tab" data-pane="ss-p-matrix">Образы × вещи</button><button class="ss-tab" data-pane="ss-p-why">Почему</button><button class="ss-tab" data-pane="ss-p-checks">Проверки <span id="ss-chk-badge"></span></button><button class="ss-tab" data-pane="ss-p-group">Клиентки</button><button class="ss-tab" data-pane="ss-p-show">Показ и предзаказы</button><button class="ss-tab" data-pane="ss-p-ver">Версии</button></div>
+<div class="ss-pane active" id="ss-p-board"><div id="ss-board"><div class="ss-empty">Загрузка…</div></div></div>
+<div class="ss-pane" id="ss-p-matrix"><div id="ss-matrix"></div></div>
+<div class="ss-pane" id="ss-p-why"><div class="ss-toolbar"><label class="ss-small">Клиентка </label><select class="ss-input ss-st-sel" id="ss-why-client"></select></div><div id="ss-why"></div></div>
+<div class="ss-pane" id="ss-p-checks"><div id="ss-checks"></div></div>
+<div class="ss-pane" id="ss-p-group"><div id="ss-group"></div></div>
+<div class="ss-pane" id="ss-p-show"><div id="ss-show"></div></div>
+<div class="ss-pane" id="ss-p-ver"><div id="ss-ver"></div></div>
+</div>
+<script src="/download/{_global_.z}/js/ss-ids.js?{_global_.version}.6"></script>
+<script src="/download/{_global_.z}/js/ss-core.js?{_global_.version}.6"></script>
+<script src="/download/{_global_.z}/js/ss-engine.js?{_global_.version}.6"></script>
+<script src="/download/{_global_.z}/js/ss-kb.js?{_global_.version}.6"></script>
+<script src="/download/{_global_.z}/js/ss-stylist.js?{_global_.version}.6"></script>
