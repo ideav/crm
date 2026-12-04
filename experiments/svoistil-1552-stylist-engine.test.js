@@ -1,6 +1,5 @@
 // СвойСтиль, модуль «Стилист» (ideav/python2node#1552): движок подбора капсулы.
 // Фикстура — снимок справочников, каталога и демо-капсулы базы db1341756924wan (имена клиенток обезличены).
-// rules: none (новый модуль, ТЗ «Стилист» v1.0 разделы 8–10, 14.3, 15)
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');

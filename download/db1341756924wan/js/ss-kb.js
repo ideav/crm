@@ -3,7 +3,9 @@
 (function (root) {
   'use strict';
   function yes(v) { return String(v) === '1'; }
-  function num(v) { return v === '' || v == null ? '' : +v; }
+  function numOrEmpty(v) { return v === '' || v == null ? '' : +v; }
+  /* снимок версии капсулы (колонка «Снимок» — JSON) */
+  function snapshot(rec) { try { return JSON.parse(rec.f['Снимок'] || '{}'); } catch (e) { return {}; } }
   function ids(v) { return String(v || '').split(',').filter(Boolean); }
   function names(v) { return String(v || '').split(',').filter(Boolean).map(function (x) { return x.replace(/&comma;/g, ','); }); }
   function month(d) { var m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(d || ''); return m ? +m[2] : 0; }
@@ -11,7 +13,7 @@
   var AX = ['Т', 'К', 'С', 'З', 'О', 'И'];
   function axes(f) { return AX.map(function (a) { return +f[a] || 0; }); }
 
-  function load(rows, S) {
+  function loadKb(rows, S) {
     var all = { 'F_U': '&F_U=0' };
     var keys = ['rule', 'occasion', 'occCity', 'message', 'motif', 'motifStatus', 'climate', 'badWord', 'model', 'variant', 'modelZone', 'impact', 'special'];
     return Promise.all(keys.map(function (k) { return rows(S[k], { extra: all.F_U, limit: 5000 }); })).then(function (res) {
@@ -21,8 +23,8 @@
         var c = r.f['Код правила']; if (!c) return;
         kb.rules[c] = { code: c, id: r.id, on: yes(r.f['Активно']), w: +r.f['Вес'] || 0, level: r.f['Уровень'], status: r.f['Статус правила'], text: r.name, expl: r.f['Объяснение для клиентки'], cat: r.f['Категория'], effect: r.f['Эффект'] };
       });
-      d.occasion.forEach(function (r) { kb.occById[r.id] = { id: r.id, name: r.name, fmin: num(r.f['Формальность от']), fmax: num(r.f['Формальность до']), budget: num(r.f['Бюджет открытости']), order: +r.f['Порядок'] || 0 }; });
-      d.occCity.forEach(function (r) { (kb.occCity[r.up] = kb.occCity[r.up] || {})[r.ref['Город']] = { f: num(r.f['Формальность']), budget: num(r.f['Бюджет открытости']), note: r.f['Примечание'] }; });
+      d.occasion.forEach(function (r) { kb.occById[r.id] = { id: r.id, name: r.name, fmin: numOrEmpty(r.f['Формальность от']), fmax: numOrEmpty(r.f['Формальность до']), budget: numOrEmpty(r.f['Бюджет открытости']), order: +r.f['Порядок'] || 0 }; });
+      d.occCity.forEach(function (r) { (kb.occCity[r.up] = kb.occCity[r.up] || {})[r.ref['Город']] = { f: numOrEmpty(r.f['Формальность']), budget: numOrEmpty(r.f['Бюджет открытости']), note: r.f['Примечание'] }; });
       d.message.forEach(function (r) { kb.msgById[r.id] = { id: r.id, name: r.name, v: axes(r.f) }; });
       var st = {}; d.motifStatus.forEach(function (r) { st[r.id] = yes(r.f['Разрешает пошив']); });
       d.motif.forEach(function (r) { kb.motifs[r.id] = { id: r.id, name: r.name, status: r.f['Статус мотива'], allowed: !!st[r.ref['Статус мотива']], sacral: yes(r.f['Сакральный']), city: r.ref['Город'] }; });
@@ -32,10 +34,10 @@
       kb.models = d.model.map(function (r) {
         var f = r.f;
         return { id: r.id, name: r.name, kind: f['Вид изделия'], role: f['Роль'], silhouette: f['Силуэт'] || '', fit: f['Облегание'], construction: f['Конструкция'] || '',
-          material: f['Материал'], color: f['Цвет'] || '', lab: [num(f['L']), num(f['a']), num(f['b'])], tone: +f['Подтон цвета'] || 0, print: f['Принт'] || 'нет', posPrint: yes(f['Позиционный принт']),
+          material: f['Материал'], color: f['Цвет'] || '', lab: [numOrEmpty(f['L']), numOrEmpty(f['a']), numOrEmpty(f['b'])], tone: +f['Подтон цвета'] || 0, print: f['Принт'] || 'нет', posPrint: yes(f['Позиционный принт']),
           motif: r.ref['Мотив'] || '', occasions: ids(r.ref['Повода']), formality: +f['Формальность'] || 0, v: axes(f), complexity: +f['Сложность 1–5'] || 3, hours: +f['Норма времени, ч'] || 0,
           minBatch: +f['Мин. партия, шт'] || 0, ateliers: ids(r.ref['Ателье']), atelierNames: names(f['Ателье']), cost: +f['Себестоимость'] || 0, price: +f['Цена'] || 0,
-          tmin: num(f['Т мин, °C']), tmax: num(f['Т макс, °C']), photo: f['Фото'], descr: f['Описание'],
+          tmin: numOrEmpty(f['Т мин, °C']), tmax: numOrEmpty(f['Т макс, °C']), photo: f['Фото'], descr: f['Описание'],
           zones: (zz[r.id] || []).map(function (z) { return { zone: z.f['Зона открытости'] || z.name, open: yes(z.f['Открывает']) }; }),
           impacts: (iz[r.id] || []).map(function (z) { return { zone: z.f['Зона фигуры'], goal: z.f['Цель'], level: z.f['Уровень'] }; }),
           variants: (vz[r.id] || []).map(function (v) { return { id: v.id, name: v.name, pattern: v.f['Лекало'], fig: v.f['Тип фигуры'], form: v.f['Форма низа'], special: (v.f['Особое условие'] || '').replace(/&comma;/g, ','), changes: yes(v.f['Меняет посадку']) }; }) };
@@ -67,6 +69,6 @@
       if (o.f !== '') { kb.occById[oid].fmin = o.f; kb.occById[oid].fmax = o.f; } if (o.budget !== '') kb.occById[oid].budget = o.budget; } });
     return cap;
   }
-  var API = { load: load, clients: clients, capsule: capsule, month: month, names: names, ids: ids };
+  var API = { load: loadKb, clients: clients, capsule: capsule, month: month, names: names, ids: ids, snapshot: snapshot };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SSKB = API;
 })(typeof window !== 'undefined' ? window : globalThis);
