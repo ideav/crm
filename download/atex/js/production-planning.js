@@ -4879,6 +4879,11 @@
             // равной цене порядка. Времени переналадки она не стои́т: подпись заправки — вид
             // сырья и намотка (materialSetupSig, #4481).
             //
+            // ЖДЁТ СЫРЬЯ — НЕ НАРУШЕНИЕ (#5913). Планируют на дни вперёд, сырьё перемещают позже:
+            // у задания есть «Вид сырья», но активной партии этого вида с остатком пока нет.
+            // Резольвер отдаёт { awaiting: true } — задание стоит в плане, партия подставится FIFO,
+            // когда её заведут. Нарушение — задание, у которого партию выводить не из чего.
+            //
             // ПОЧЕМУ FILL, А НЕ ЗАПРЕТ. Отбросить операцию значило бы потерять работу: задание
             // никуда не денется, оно просто останется незапланированным и по-прежнему без партии.
             // Поэтому страж СНАЧАЛА чинит — просит ctx.resolveBatchForCut разрешить партию
@@ -4918,6 +4923,9 @@
                     if (seen[key]) return;
                     var r = resolve(cutId) || {};
                     if (r.batchId) return;
+                    // #5913: задание ждёт сырья (вид есть, партии в работе пока нет) — допустимо:
+                    // планируют на дни вперёд, партия подставится, когда её заведут.
+                    if (r.awaiting) return;
                     seen[key] = true;
                     out.push(ppViolation('CUT_BATCH', cutId, 'задание без «Партии сырья»: ' + (r.reason || 'источник партии не найден'),
                         { reason: String(r.reason || 'источник партии не найден') }));
@@ -12019,6 +12027,16 @@
         return pickedId;
     }
 
+    // #5913: партия раскладки при генерации. Планируют на дни вперёд, сырьё перемещают позже:
+    // нет активной «Партии сырья» этого вида с остатком (или её остаток выбрали прежние раскладки
+    // этой генерации) — задание всё равно создаётся, без партии, и ждёт сырья (awaiting). Партию
+    // ему подставит лечение #4452 (FIFO), когда её заведут и включат «В работе».
+    // → { batchId: id|'' , awaiting: bool }.
+    function generationBatchForLayout(batches, materialId, requiredLinearM, remainingByBatch) {
+        var id = pickBatchFIFOForRun(batches, materialId, requiredLinearM, remainingByBatch);
+        return id ? { batchId: String(id), awaiting: false } : { batchId: '', awaiting: true };
+    }
+
     // #3120 группа C (Фаза 1a, п.4): у резки задан материал, но нет ни одной подходящей
     // партии сырья с остатком (pickBatchFIFO === null) → резку нельзя обеспечить сырьём.
     // Резки без материала (materialId пуст) не помечаем. genBatches — [{id,materialId,...,remainder}].
@@ -12091,9 +12109,13 @@
                 if (fifo) { batch = String(fifo); source = 'fifo'; }
             }
             if (batch === '') {
-                unresolved.push({ cutId: id, materialId: mat, reason: mat === ''
-                    ? 'у задания нет «Вида сырья» — партию выводить не из чего'
-                    : 'нет активной «Партии сырья» вида ' + mat + ' с остатком; цепочка дробления и «Расход сырья» пусты' });
+                // #5913: вид сырья есть, партии нет — задание ждёт сырья (план на дни вперёд), это
+                // не ошибка данных. Без «Вида сырья» партию выводить не из чего — ошибка данных.
+                unresolved.push(mat === ''
+                    ? { cutId: id, materialId: mat, awaiting: false,
+                        reason: 'у задания нет «Вида сырья» — партию выводить не из чего' }
+                    : { cutId: id, materialId: mat, awaiting: true,
+                        reason: 'ждёт «Партию сырья»: активной партии вида ' + mat + ' с остатком нет; цепочка дробления и «Расход сырья» пусты' });
                 return;
             }
             c.batchId = batch;
@@ -15383,6 +15405,7 @@
         nextSequenceForCuts: nextSequenceForCuts,
         pickBatchFIFO: pickBatchFIFO,
         pickBatchFIFOForRun: pickBatchFIFOForRun,
+        generationBatchForLayout: generationBatchForLayout,   // #5913
         batchIsActive: batchIsActive,
         isStockStrip: isStockStrip,
         maxStockKey: maxStockKey,
@@ -17748,8 +17771,20 @@
         });
         this._batchHealReport = r;
         this._batchUnresolvedReason = {};
+        this._batchAwaiting = {};   // #5913: задания, ждущие сырья (вид есть, партии в работе нет)
         var reasons = this._batchUnresolvedReason;
-        r.unresolved.forEach(function(u) { reasons[String(u.cutId)] = u.reason; });
+        var awaitingById = this._batchAwaiting;
+        r.unresolved.forEach(function(u) {
+            reasons[String(u.cutId)] = u.reason;
+            if (u.awaiting) awaitingById[String(u.cutId)] = true;
+        });
+        var awaiting = r.unresolved.filter(function(u) { return u.awaiting; });
+        var broken = r.unresolved.filter(function(u) { return !u.awaiting; });
+        if (awaiting.length) {
+            console.log('[pp] ⏳ #5913: задания ждут «Партию сырья» (' + awaiting.length + '): '
+                + awaiting.slice(0, 20).map(function(u) { return u.cutId + ' — вид ' + u.materialId; }).join('; ')
+                + (awaiting.length > 20 ? '; …ещё ' + (awaiting.length - 20) : ''));
+        }
         if (r.healed.length) {
             var bySource = { chain: 0, consumption: 0, fifo: 0 };
             r.healed.forEach(function(h) { if (bySource[h.source] != null) bySource[h.source]++; });
@@ -17758,14 +17793,14 @@
                 + ', FIFO активной партии ' + bySource.fifo + ')',
                 { healed: r.healed });
         }
-        if (r.unresolved.length) {
+        if (broken.length) {
             // Не молчим (crm no-silent-fallback): партию не из чего вывести — это ошибка данных,
             // и она стои́т ложной переналадки с каждым соседом того же сырья. Здесь — полная трасса
             // «где именно»; тост оператору даёт страж в момент записи плана (там же, где правило
             // действует по ТЗ: Сгенерировать / Упорядочить / Пересчитать наладку / перенос).
-            console.error('[pp] ⛔ #4452: задания БЕЗ «Партии сырья» (' + r.unresolved.length + '): '
-                + r.unresolved.slice(0, 20).map(function(u) { return u.cutId + ' — ' + u.reason; }).join('; ')
-                + (r.unresolved.length > 20 ? '; …ещё ' + (r.unresolved.length - 20) : ''));
+            console.error('[pp] ⛔ #4452: задания БЕЗ «Партии сырья» (' + broken.length + '): '
+                + broken.slice(0, 20).map(function(u) { return u.cutId + ' — ' + u.reason; }).join('; ')
+                + (broken.length > 20 ? '; …ещё ' + (broken.length - 20) : ''));
         }
         return r;
     };
@@ -17789,7 +17824,8 @@
         if (!c) return { batchId: '', source: '', reason: 'задания ' + key + ' нет в загруженной очереди' };
         var b = (c.batchId != null) ? String(c.batchId).trim() : '';
         if (b !== '') return { batchId: b, source: c.batchHealedFrom || 'own' };
-        return { batchId: '', source: '', reason: (this._batchUnresolvedReason || {})[key] || 'источник партии не найден' };
+        return { batchId: '', source: '', awaiting: !!(this._batchAwaiting || {})[key],   // #5913
+                 reason: (this._batchUnresolvedReason || {})[key] || 'источник партии не найден' };
     };
 
     // Число привязок (обеспечений) к конкретной резке.
@@ -23244,6 +23280,7 @@
         var nPositions = 0;
         var nSleeveTasks = 0;
         var nSleeves = 0;
+        var nAwaitingBatch = 0;   // #5913: раскладки без партии сырья — задания ждут сырья
         var nCuts = layouts.length;
         var doneCuts = 0;
         var timingDiagnostics = cutGenerationTimingDiagnostics(layouts, this.genPositions, this.opTimes);
@@ -23272,16 +23309,14 @@
         layouts.forEach(function(lay, layIdx) {
             var plannedRuns = plannedRunsForLayout(lay, posById);
             var runLength = layoutRunLength(lay, posById);
-            var batchId = pickBatchFIFOForRun(self.genBatches, lay.mat, runLength, batchRemainingById);
-            // #3453: нет партии сырья (нет активной «Партии сырья» этого вида с остатком) —
-            // не создаём резку с пустой «Партией сырья», а помечаем позиции пропущенными.
-            // pickBatchFIFOForRun при отсутствии партии возвращает null без списания остатка.
-            if (!batchId) {
-                console.warn('[pp] 🔧 runGenerateCuts: раскладка без партии сырья (сырьё ' + lay.mat + ') — пропущена');
-                (lay.positionsCovered || []).forEach(function(pid) {
-                    skipped.push({ positionId: pid, reason: 'нет партии сырья' });
-                });
-                return;
+            // #5913: нет активной «Партии сырья» этого вида с остатком — задание всё равно ставим
+            // в план (планируют на дни вперёд, сырьё приходит позже). Оно создаётся без партии и
+            // ждёт сырья; партию подставит лечение #4452 (FIFO), когда её заведут «В работе».
+            var batchPick = generationBatchForLayout(self.genBatches, lay.mat, runLength, batchRemainingById);
+            var batchId = batchPick.batchId;
+            if (batchPick.awaiting) {
+                nAwaitingBatch++;
+                console.warn('[pp] 🔧 runGenerateCuts: раскладка без партии сырья (сырьё ' + lay.mat + ') — задание ждёт сырья');
             }
             var cutMainValue = nextCutMainValue(sequenceCuts, controllerNowMs(self), cutMainState);
             var day = cutPlanDayKey({ planDate: cutMainValue });
@@ -23339,7 +23374,7 @@
             });
         });
         if (layoutPlans.length) self.lastCutMainValue = cutMainState.last;
-        nCuts = layoutPlans.length;   // #3453: раскладки без партии сырья отброшены — считаем по факту
+        nCuts = layoutPlans.length;
 
         // #3848: ВЫРАВНИВАНИЕ ЗАГРУЗКИ СТАНКОВ — в памяти, по массиву layoutPlans (никаких
         // запросов в базу, #3857). Жадное chooseSlitterBySetup группирует одно сырьё/ножи на
@@ -23777,7 +23812,8 @@
             console.log('[pp] 🔧 runGenerateCuts: ГОТОВО за ' + totalElapsed + 'с. резок:', layouts.length, 'полос:', nStrips, 'втулок:', nSleeveTasks, 'пропущено:', skipped.length);
             self.notify('Создано ' + nRecords + ' производственных заданий (' + planningStrategyLabel(planOptions.strategy) + '), заданий на втулки ' + nSleeveTasks +
                 (sleeveMin > 0 ? ' (' + sleeveMin + ' мин)' : '') +
-                ', пропущено ' + skipped.length + ' позиций' + (reasons ? ' (' + reasons + ')' : ''), 'success');
+                ', пропущено ' + skipped.length + ' позиций' + (reasons ? ' (' + reasons + ')' : '') +
+                (nAwaitingBatch ? '; ждут «Партию сырья»: ' + nAwaitingBatch + ' (партия подставится, когда её заведут «В работе»)' : ''), 'success');
             // #3792: после создания заданий пересобираем очередь по правилам (preserveOrder=false):
             // минимум переналадок (группировка сырья), при прочих равных — больше полос раньше.
             // Под каждый день — своё «Задание в производство» + «Партия ГП» + «Обеспечение»,
