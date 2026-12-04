@@ -1,7 +1,8 @@
 <?php
 # crm#5797: регистрация токена пушей мобильного приложения — POST /{db}/_push_token.
 # Проверяет Push_token_request (include/push_tokens.php) на реестре-заглушке в памяти:
-# коды ответов, перенос токена на последнего вошедшего, отзыв только своей регистрации,
+# коды ответов, строка на пару (токен, база) и перенос в базе на последнего вошедшего, отзыв
+# только своей регистрации,
 # предел устройств на пользователя и то, что токен не уходит в Exec_sql (журнал базы).
 #
 # Запуск: php experiments/push-token-5797.test.php
@@ -19,10 +20,11 @@ function eq($got, $want, $name){
 function t9n($s){ return $s; }
 function Exec_sql($sql){ $GLOBALS["EXEC_SQL"][] = $sql; return TRUE; }
 
-# Реестр в памяти: token => строка. Заглушка понимает ровно те запросы, что шлёт модуль.
+# Реестр в памяти: "токен@база" => строка. Заглушка понимает ровно те запросы, что шлёт модуль.
 $GLOBALS["ROWS"] = array();
 $GLOBALS["CLOCK"] = 0;
 function unq($s){ return stripslashes(substr($s, 1, -1)); }
+function k($tok, $db){ return $tok."@".$db; }   # ключ реестра — пара (токен, база)
 function mysqli_real_escape_string($c, $s){ return addslashes($s); }
 function mysqli_error($c){ return "fake"; }
 function mysqli_fetch_assoc($res){ return array_shift($res->rows); }
@@ -36,14 +38,14 @@ function mysqli_query($c, $sql){
         return TRUE;
     if(preg_match("/^INSERT INTO `_push_tokens` \(token, db, user_id, login, platform\) VALUES \($s, $s, (\d+), $s, $s\) ON DUPLICATE KEY UPDATE/", $sql, $m)){
         $tok = stripslashes($m[1]);
-        $R[$tok] = array("token" => $tok, "db" => stripslashes($m[2]), "user_id" => (int)$m[3]
+        $R[k($tok, stripslashes($m[2]))] = array("token" => $tok, "db" => stripslashes($m[2]), "user_id" => (int)$m[3]
             , "login" => stripslashes($m[4]), "platform" => stripslashes($m[5]), "created" => ++$GLOBALS["CLOCK"]);
         return TRUE;
     }
     if(preg_match("/^DELETE FROM `_push_tokens` WHERE token=$s AND db=$s AND user_id=(\d+)$/", $sql, $m)){
-        $tok = stripslashes($m[1]);
-        if(isset($R[$tok]) && $R[$tok]["db"] === stripslashes($m[2]) && $R[$tok]["user_id"] === (int)$m[3])
-            unset($R[$tok]);
+        $key = k(stripslashes($m[1]), stripslashes($m[2]));
+        if(isset($R[$key]) && $R[$key]["user_id"] === (int)$m[3])
+            unset($R[$key]);
         return TRUE;
     }
     if(preg_match("/^SELECT token FROM `_push_tokens` WHERE db=$s AND user_id=(\d+) ORDER BY token=$s DESC, created DESC, token LIMIT (\d+), 1000$/", $sql, $m)){
@@ -60,9 +62,9 @@ function mysqli_query($c, $sql){
     if(preg_match("/^DELETE FROM `_push_tokens` WHERE db=$s AND user_id=(\d+) AND token IN \((.*)\)$/", $sql, $m)){
         preg_match_all("/$s/", $m[3], $toks);
         foreach($toks[1] as $tok){
-            $tok = stripslashes($tok);
-            if(isset($R[$tok]) && $R[$tok]["db"] === stripslashes($m[1]) && $R[$tok]["user_id"] === (int)$m[2])
-                unset($R[$tok]);
+            $key = k(stripslashes($tok), stripslashes($m[1]));
+            if(isset($R[$key]) && $R[$key]["user_id"] === (int)$m[2])
+                unset($R[$key]);
         }
         return TRUE;
     }
@@ -98,24 +100,32 @@ eq(count($GLOBALS["ROWS"]), 0, "отказы реестр не меняют");
 # ── Регистрация ──
 $r = req($ann, array("token" => $tok, "platform" => "android"));
 eq($r, array("code" => 200, "body" => array("ok" => TRUE)), "регистрация — 200 {ok:true}");
-eq(array_intersect_key($GLOBALS["ROWS"][$tok], array_flip(array("db", "user_id", "login", "platform")))
+eq(array_intersect_key($GLOBALS["ROWS"][k($tok, "shop")], array_flip(array("db", "user_id", "login", "platform")))
     , array("db" => "shop", "user_id" => 7, "login" => "ann", "platform" => "android"), "строка: база, пользователь, логин, платформа");
 eq(req($ann, array("token" => $tok, "platform" => "android"))["code"], 200, "повторная регистрация — 200");
 eq(count($GLOBALS["ROWS"]), 1, "повтор не плодит строк");
 
-# ── Тот же токен — другой пользователь и база: переносится ──
+# ── Тот же токен в другой базе — своя строка: устройство получает пуши обеих баз ──
 req($bob, array("token" => $tok, "platform" => "ios"), "POST", "crm2");
-eq(array_intersect_key($GLOBALS["ROWS"][$tok], array_flip(array("db", "user_id", "login", "platform")))
-    , array("db" => "crm2", "user_id" => 9, "login" => "bob", "platform" => "ios"), "токен перенесён на последнего вошедшего");
-eq(count($GLOBALS["ROWS"]), 1, "у токена одна строка");
+eq(array_intersect_key($GLOBALS["ROWS"][k($tok, "crm2")], array_flip(array("db", "user_id", "login", "platform")))
+    , array("db" => "crm2", "user_id" => 9, "login" => "bob", "platform" => "ios"), "в другой базе — своя строка с её пользователем");
+eq(array_intersect_key($GLOBALS["ROWS"][k($tok, "shop")], array_flip(array("db", "user_id", "login")))
+    , array("db" => "shop", "user_id" => 7, "login" => "ann"), "регистрация первой базы не тронута");
+eq(count($GLOBALS["ROWS"]), 2, "у токена строка на базу");
+# ── В той же базе другой пользователь — токен переносится на последнего вошедшего ──
+req($bob, array("token" => $tok, "platform" => "ios"), "POST", "shop");
+eq($GLOBALS["ROWS"][k($tok, "shop")]["user_id"], 9, "в одной базе токен — у последнего вошедшего");
+eq(count($GLOBALS["ROWS"]), 2, "перенос в базе не плодит строк");
+req($ann, array("token" => $tok, "platform" => "android"), "POST", "shop");    # вернуть ann для блока отзыва
 
 # ── Отзыв: только своя регистрация в этой базе ──
 eq(req($ann, array("token" => $tok, "revoke" => "1"), "POST", "crm2")["code"], 200, "отзыв чужого токена — 200 (ничего не выдаём)");
-expect(isset($GLOBALS["ROWS"][$tok]), "чужая регистрация не удалена");
+expect(isset($GLOBALS["ROWS"][k($tok, "crm2")]), "чужая регистрация не удалена");
 eq(req($bob, array("token" => $tok, "revoke" => "1"), "POST", "shop")["code"], 200, "отзыв в другой базе — 200");
-expect(isset($GLOBALS["ROWS"][$tok]), "регистрация другой базы не удалена");
+expect(isset($GLOBALS["ROWS"][k($tok, "shop")]), "регистрация другой базы не удалена");
 eq(req($bob, array("token" => $tok, "revoke" => "1"), "POST", "crm2"), array("code" => 200, "body" => array("ok" => TRUE)), "свой отзыв — 200 {ok:true}");
-expect(!isset($GLOBALS["ROWS"][$tok]), "свой токен удалён");
+expect(!isset($GLOBALS["ROWS"][k($tok, "crm2")]), "свой токен удалён");
+expect(isset($GLOBALS["ROWS"][k($tok, "shop")]), "отзыв в одной базе не трогает регистрацию в другой");
 
 # ── Предел устройств: остаются PUSH_TOKENS_PER_USER последних ──
 $GLOBALS["ROWS"] = array();
@@ -124,9 +134,9 @@ for($i = 1; $i <= PUSH_TOKENS_PER_USER + 3; $i++)
 req($bob, array("token" => "bob-device-token-xxxxxxxx", "platform" => "ios"));
 $annRows = array_filter($GLOBALS["ROWS"], function($r){ return $r["user_id"] === 7; });
 eq(count($annRows), PUSH_TOKENS_PER_USER, "у пользователя не больше PUSH_TOKENS_PER_USER устройств");
-expect(!isset($GLOBALS["ROWS"]["device-token-0001-xxxxxx"]) && isset($GLOBALS["ROWS"][sprintf("device-token-%04d-xxxxxx", PUSH_TOKENS_PER_USER + 3)])
+expect(!isset($GLOBALS["ROWS"][k("device-token-0001-xxxxxx", "shop")]) && isset($GLOBALS["ROWS"][k(sprintf("device-token-%04d-xxxxxx", PUSH_TOKENS_PER_USER + 3), "shop")])
     , "вытесняются самые старые, свежий остаётся");
-expect(isset($GLOBALS["ROWS"]["bob-device-token-xxxxxxxx"]), "предел одного пользователя не трогает другого");
+expect(isset($GLOBALS["ROWS"][k("bob-device-token-xxxxxxxx", "shop")]), "предел одного пользователя не трогает другого");
 
 # ── Свежая регистрация не вытесняется, даже если created у всех равен ──
 $GLOBALS["ROWS"] = array();
@@ -135,7 +145,7 @@ for($i = 1; $i <= PUSH_TOKENS_PER_USER + 1; $i++){
     req($ann, array("token" => sprintf("same-second-token-%04d", 10 + $i), "platform" => "android"));
 }
 $GLOBALS["CLOCK"] = 0;
-expect(isset($GLOBALS["ROWS"][sprintf("same-second-token-%04d", 10 + PUSH_TOKENS_PER_USER + 1)]), "в одну секунду только что записанный токен остаётся");
+expect(isset($GLOBALS["ROWS"][k(sprintf("same-second-token-%04d", 10 + PUSH_TOKENS_PER_USER + 1), "shop")]), "в одну секунду только что записанный токен остаётся");
 
 # ── Ошибка MySQL — JSON 500, а не необработанное исключение ──
 $GLOBALS["SQL_FAIL"] = TRUE;
