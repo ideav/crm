@@ -716,6 +716,7 @@ require_once __DIR__ . "/include/schema_json.php";	# #5242: схема одни�
 require_once __DIR__ . "/include/mail.php";	# #5494: отправка писем через SMTP ящика клиента
 require_once __DIR__ . "/include/ext_views.php";	# #5373: read-only вьюхи для внешнего SQL-клиента
 require_once __DIR__ . "/include/push_tokens.php";	# #5797: токены пушей мобильного приложения
+require_once __DIR__ . "/include/report_set.php";	# #5889: применение SET запроса — план операций и исполнение
 # Default LIMIT parameter for queries with no filter
 define("DEFAULT_LIMIT", isset($_COOKIE["default_limit"])&&(int)$_COOKIE["default_limit"]>4&&(int)$_COOKIE["default_limit"]<1001?(int)$_COOKIE["default_limit"]:20);
 define("UPLOAD_DIR", "download/$z/");  # Uploaded files folder
@@ -6914,117 +6915,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
                     || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))){
 		if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
 		    check();
-		foreach($set_update as $key => $value){
-    	    trace(" Execute ".count($value["id"]));
-			# materialize every pending Ref for this column ONCE before the per-record
-			# loop, then remap all placeholder ids in t/tList. This guarantees a single Insert per
-			# distinct unknown value across rows (closes the "(новое) черный inserted twice"
-			# question) AND ensures the elseif(!isset($value["val"][$n])) UPDATE branch never
-			# writes a negative placeholder id to $z.t for existing records.
-			if(isset($value["tListPending"])){
-				$pendingIdMap = array();
-				$insertedByValKey = array();
-				foreach($value["tListPending"] as $pendingRec => $pendingEntries){
-					foreach($pendingEntries as $placeholder => $pending){
-						$placeholder = (int)$placeholder;
-						if(isset($pendingIdMap[$placeholder]))
-							continue;
-						# Case-fold so any stray case variants (defensive — prepare already
-						# dedups via _pendingByVal) still collapse to one Insert (issue #2780).
-						$pendingValKey = function_exists('mb_strtolower') ? mb_strtolower($pending["val"], 'UTF-8') : strtolower($pending["val"]);
-						$valKey = $pending["refOrig"]."\0".$pendingValKey;
-						if(isset($insertedByValKey[$valKey])){
-							$pendingIdMap[$placeholder] = $insertedByValKey[$valKey];
-						}
-						else{
-							$newId = Insert(1, 1, $pending["refOrig"], $pending["val"], "Insert new Ref by val");
-							$insertedByValKey[$valKey] = $newId;
-							$pendingIdMap[$placeholder] = $newId;
-						}
-						$mappedId = $pendingIdMap[$placeholder];
-						if(isset($dsRefs[$placeholder]) && !isset($dsRefs[$mappedId]))
-							$dsRefs[$mappedId] = $dsRefs[$placeholder];
-					}
-				}
-				if(!empty($pendingIdMap)){
-					if(isset($value["t"]))
-						foreach($value["t"] as $rec => $tv)
-							if(isset($pendingIdMap[(int)$tv]))
-								$value["t"][$rec] = $pendingIdMap[(int)$tv];
-					if(isset($value["tList"]))
-						foreach($value["tList"] as $rec => $tlist)
-							foreach($tlist as $tk => $tv)
-								if(isset($pendingIdMap[(int)$tv]))
-									$value["tList"][$rec][$tk] = $pendingIdMap[(int)$tv];
-				}
-				unset($value["tListPending"]);
-			}
-			unset($value["_pendingByVal"]);
-			unset($value["_resolvedByVal"]);
-			foreach($value["id"] as $i => $n){
-        	    trace(" i=$i n=$n key=$key ord[n]=".(isset($value["ord"][$n]) ? $value["ord"][$n] : ""));
-                trace("_  The old value for ".$names[$key]." is ".$blocks["_data_col"][$id][$names[$key]][$n]);
-                if($GLOBALS["STORED_REPS"][$id][REP_COL_FUNC]&&$GLOBALS["STORED_REPS"][$id][REP_COL_FUNC][$key]
-                        &&$GLOBALS["STORED_REPS"][$id][REP_COL_FUNC][$key] == 'abn_URL')
-                    $blocks["_data_col"][$id][$names[$key]][$n] = ""; # The old val lost with CURL
-                # Replace the old value in the report with the new one
-				if(isset($value["ord"][$n]))	# A new record
-				{
-                    $blocks["_data_col"][$id][$names[$key]][$n] = $value["val"][$n];
-				    trace("A new record under ".$value["up"][$n]);
-					if(isset($new_id_needed[$value["up"][$n]])) # Fetch the new ID of our parent
-						$value["up"][$n] = $new_id_needed[$value["up"][$n]];
-					# One row with the prepared value as is: text is never split (issue #5463),
-					# a Ref carries its target in t, extra multi-ref targets come from tList
-					$items = [$value["val"][$n]];
-					$ord = $value["ord"][$n] == 0 ? Calc_Order($value["up"][$n], $value["t"][$n]) : $value["ord"][$n];
-					foreach($items as $k => $v){
-						if(($k === 0) && isset($new_id_needed[$key."_".$value["new_id"][$n]]))	# Save the new ID in case some Reqs need to know it
-							$new_id_needed[$key."_".$value["new_id"][$n]] = Insert($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec, get ID");
-						else
-							Insert_batch($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec ($n)");
-						trace("  ref ".$GLOBALS["STORED_REPS"][$id]["ref_typ"][$v]);
-						if(($k === 0) && isset($GLOBALS["STORED_REPS"][$id]["ref_typ"][$v])){
-							trace("  new ref v=".$value["val"][$n]." t=".$value["t"][$n]." rv=".$dsRefs[$value["val"][$n]]." rt=".$dsRefs[$value["t"][$n]]);
-							$blocks["_data_col"][$id][$names[$key]][$n] = $dsRefs[$value["t"][$n]];
-						}
-    					# issue #2767: fan out the rest of the resolved multi-ref ids as sibling rows
-    					if(isset($value["tList"][$n]) && count($value["tList"][$n]) > 1){
-							trace("tList in place");
-							$displayParts = array($dsRefs[$value["t"][$n]]);
-							$extraOrd = Calc_Order($value["up"][$n], $value["val"][$n]);
-							foreach(array_slice($value["tList"][$n], 1) as $extraT){
-								Insert_batch($value["up"][$n], $extraOrd++, $extraT, $value["val"][$n], "INSERT extra Ref for multi");
-								if(isset($dsRefs[$extraT]))
-									$displayParts[] = $dsRefs[$extraT];
-							}
-						}
-					}
-					Insert_batch("", "", "", "", "Flush Insert new Ref by val");
-				}
-				elseif(substr($fields[$key],-4)===".ord")
-					Exec_sql("UPDATE $z SET ord=".(int)$value["val"][$n]." WHERE id=$i", "UPDATE Ord");
-				elseif(isset($value["delete"][$n])){
-                    $blocks["_data_col"][$id][$names[$key]][$n] = "";
-					Delete($i);
-				}
-				elseif(!isset($value["val"][$n])){
-				    if(($blocks["_data_col"][$id][$names[$key]][$n] !== $dsRefs[$value["t"][$n]]) || isset($curLineOld[$key]) || isset($value["tList"][$n])){
-                        $blocks["_data_col"][$id][$names[$key]][$n] = $dsRefs[$value["t"][$n]];
-    					Exec_sql("UPDATE $z SET t=".$value["t"][$n]." WHERE id=$i", "UPDATE Ref");
-				    }
-				}
-				elseif(($blocks["_data_col"][$id][$names[$key]][$n] !== $value["val"][$n]) || isset($curLineOld[$key])){
-				    if(isset($GLOBALS["STORED_REPS"][$id]["params"][REP_HREFS]) && !isset($GLOBALS["STORED_REPS"]["parents"][$value["val"][$n]]))
-                        $blocks["_data_col"][$id][$names[$key]][$n] = "<a target=\"$key\" href=\"/$z/edit_obj/$i\">".$value["val"][$n]."</a>";
-                    else
-                        $blocks["_data_col"][$id][$names[$key]][$n] = $value["val"][$n];
-                    Update_Val($i, Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_out"][$key]], $value["val"][$n]));
-				}
-			    else
-			        trace(" value not changed: ".$dsRefs[$value["val"][$n]]);
-    		}
-		}
+		Report_set_apply($id, $set_update, Report_set_plan($set_update, $fields), $names, isset($curLineOld) ? $curLineOld : NULL, $dsRefs, $new_id_needed);	# #5889: include/report_set.php
 		unset($set_update);
 	}
 	Report_tx_commit($id);
