@@ -1,0 +1,10 @@
+<link rel="stylesheet" href="/download/{_global_.z}/css/svoistil.css?{_global_.version}.5">
+<div class="ss-app" id="ss-root" data-db="{_global_.z}" data-xsrf="{_global_.xsrf}" data-grants="{_global_.grants}" data-user="{_global_.user}" data-uid="{_global_.user_id}" data-role="{_global_.role}">
+<div class="ss-head"><h1><span class="ss-brand">СвойСтиль</span> · Кампании предзаказа</h1><span class="ss-spacer"></span><button class="ss-btn ss-btn-primary" id="ss-add-camp" data-create="485">+ Добавить кампанию</button><div class="ss-sub">Цикл капсулы: образцы → закрытые показы в сообществах → сбор предзаказов → порог достигнут → пошив в ателье города.</div></div>
+<div class="ss-tabs"><button class="ss-tab active" data-pane="ss-p-camps">Кампании</button><button class="ss-tab" data-pane="ss-p-shows">Показы</button></div>
+<div class="ss-pane active" id="ss-p-camps"><div class="ss-toolbar"><select class="ss-select" id="ss-f-city"><option value="">Все города</option></select><select class="ss-select" id="ss-f-status"><option value="">Все кампании</option><option value="open">Активные</option><option value="done">Завершённые</option></select></div><div class="ss-grid ss-grid-cards" id="ss-camp-grid"><div class="ss-empty">Загрузка…</div></div></div>
+<div class="ss-pane" id="ss-p-shows"><div class="ss-toolbar"><button class="ss-btn ss-btn-primary" id="ss-add-show" data-create="484">+ Добавить показ</button><span class="ss-muted ss-small">Закрытые и открытые показы в женских сообществах — главный источник предзаказов.</span></div><div id="ss-shows"></div></div>
+</div>
+<script src="/download/{_global_.z}/js/ss-ids.js?{_global_.version}.5"></script>
+<script src="/download/{_global_.z}/js/ss-core.js?{_global_.version}.5"></script>
+<script src="/download/{_global_.z}/js/ss-campaigns.js?{_global_.version}.5"></script>
