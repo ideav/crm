@@ -28,6 +28,7 @@ if(!isset($argv[1])){
         "A4" => "окно блокировки #1043 при недоступном сервисе — отказ «повторите через N мин»",
         "A5" => "admin при недоступном сервисе — 403 капча",
         "A6" => "присланный неверный токен при доступном сервисе — 403 капча (как было)",
+        "C4" => "запись «недоступен» из будущего (часы ушли назад) не держит fail-open",
         "R1" => "причины недоступности различаются");
     $port = 18000 + getmypid() % 1000;
     $dir = sys_get_temp_dir()."/cfo5909_".getmypid();
@@ -110,7 +111,7 @@ function extract_src($source, $start, $end = NULL){
 }
 $source = file_get_contents($indexPhp);
 foreach(array("Is_local_server", "verifyCaptcha", "Captcha_check", "Captcha_unavailable_reason", "Captcha_fail_open",
-              "Captcha_state_file", "Captcha_state_load", "Captcha_state_save",
+              "Captcha_state_key", "Captcha_state_file", "Captcha_state_load", "Captcha_state_save",
               "Login_lock_left", "Login_locked_die", "incrementRetries", "Login_captcha_passed", "Login_captcha_die",
               "Login_captcha_required", "Admin_token", "Admin_xsrf", "Auth_conf", "Refresh_mode", "Login_json_fields") as $fn){
     $src = extract_src($source, "function $fn(");
@@ -168,6 +169,10 @@ switch($case){
         Captcha_state_save(array("s" => "down", "ts" => time() - CAPTCHA_STATE_TTL - 1, "why" => "dns", "alert" => time() - CAPTCHA_STATE_TTL - 1));
         check(verifyCaptcha("x") === TRUE && fail_open() === "connect", "старый сбой не перепроверен (причина ".fail_open().")");
         check(count($GLOBALS["ALERTS"]) === 1, "после TTL алерт не повторён"); break;
+    case "C4":
+        Captcha_state_save(array("s" => "down", "ts" => time() + 3600, "why" => "dns", "alert" => 0));
+        check(verifyCaptcha("bad") === FALSE, "запись из будущего открыла вход неверному токену");
+        check(hits() === 1, "Яндекс не перепроверен"); break;
     case "A1": check(is_login(auth_try("bob", "right", NULL, "2:$t")), "сбой капчи закрыл вход с верным паролем"); break;
     case "A2": $r = auth_try("bob", "wrong", NULL, "2:$t");
         check(!is_login($r), "неверный пароль впустил");

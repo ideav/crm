@@ -786,7 +786,8 @@ function verifyCaptcha($token) {
 # пустой токен не стоил запроса к Яндексу. Итог: TRUE / FALSE / array("open", причина).
 function Captcha_check($token){
     $st = Captcha_state_load();
-    $fresh = isset($st["ts"]) && (time() - (int)$st["ts"] < CAPTCHA_STATE_TTL);
+    $age = time() - (int)$st["ts"];  # запись из будущего (часы ушли назад) — несвежая, иначе не протухнет
+    $fresh = ($age >= 0) && ($age < CAPTCHA_STATE_TTL);
     if ($fresh && $st["s"] === "down")
         return Captcha_fail_open($st["why"], FALSE);
     if (($token === "") && $fresh && ($st["s"] === "up"))
@@ -852,18 +853,22 @@ function Captcha_fail_open($why, $probed){
     return array("open", $why);
 }
 # Состояние сервиса — общее для запросов этого сервера: APCu, без него — файл во временном каталоге.
+# Ключ — свой у каждой установки на хосте: проверка тестовой копии не открывает вход боевой.
+function Captcha_state_key(){
+    return "integram_captcha_state_".substr(md5(__FILE__), 0, 8);
+}
 function Captcha_state_file(){
-    return rtrim(sys_get_temp_dir(), "/\\")."/integram_captcha_state_".substr(md5(__FILE__), 0, 8).".json";
+    return rtrim(sys_get_temp_dir(), "/\\")."/".Captcha_state_key().".json";
 }
 function Captcha_state_load(){
-    $st = (function_exists("apcu_enabled") && apcu_enabled()) ? apcu_fetch("integram_captcha_state") : @file_get_contents(Captcha_state_file());
+    $st = (function_exists("apcu_enabled") && apcu_enabled()) ? apcu_fetch(Captcha_state_key()) : @file_get_contents(Captcha_state_file());
     $st = is_string($st) ? json_decode($st, true) : NULL;
     return (is_array($st) && isset($st["s"], $st["ts"], $st["why"])) ? $st : array("s" => "", "ts" => 0, "why" => "", "alert" => 0);
 }
 function Captcha_state_save($st){
     $json = json_encode($st);
     if (function_exists("apcu_enabled") && apcu_enabled())
-        apcu_store("integram_captcha_state", $json, 3600);
+        apcu_store(Captcha_state_key(), $json, 3600);
     else
         @file_put_contents(Captcha_state_file(), $json, LOCK_EX);
 }
