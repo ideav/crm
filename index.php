@@ -6822,67 +6822,12 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 				$rec = count($blocks["_data_col"][$id]["update"])-1;	# Save the line number of the report to show the result there
 				foreach($GLOBALS["STORED_REPS"][$id][REP_COL_SET] as $key => $setVal){
 				    trace("REP_COL_SET $key => $setVal / ");
-				    if($setVal === "[THIS]")
-        				$row["u$key"] = end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]);
-				    elseif(isset($curl) && (substr($setVal, 1, 5) === "CURL."))
-        				$row["u$key"] = getJsonVal(substr($setVal, 6, -1), $curl);
-    				elseif(preg_match("/^substring\(\[THIS\],(-*\d+)\)$/mi", $setVal, $substr)){
-        				$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1]);
-    				    trace("row[ukey] ".$row["u$key"]);
-    				}
-    				elseif(preg_match("/^substring\(\[THIS\],(-*\d+),(-*\d+)\)$/mi", $setVal, $substr)){
-        				$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1],$substr[2]);
-    				    trace("row[ukey] ".$row["u$key"]);
-    				}
-					$typ = $GLOBALS["STORED_REPS"][$id]["types"][$key];
-					$parent = isset($GLOBALS["STORED_REPS"]["parents"][$typ]) ? $GLOBALS["STORED_REPS"]["parents"][$typ] : 0;
-					if($new = ($row["i$key"] == 0))	# Is it a new rec?
-					{
-						$o = 1;
-						if($parent == 0)	# We are parent
-						{
-        				    trace("_ We are parent");
-							if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))	# and somebody's array Req
-							{	# Get our parent's ID
-								$u = $row["i".$GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]];
-								$o = 0; # We'll need the Order value
-							}
-							else	# we are no one's Req
-								$u = 1;
-						}
-						else	# We are a Req
-																	 
-							$u = $row["i$parent"];
-	   
-						
-						if($u == 0)	# Our parent doesn't exist yet
-						{
-        				    trace("_ Our parent doesn't exist yet");
-        				    if(isset($set_update))
-                                foreach($set_update as $upd => $col) // Find the column where our parent is being created
-                                    if(isset($col["t"]))
-                                        if(isset($col["t"][$rec]))
-                                            if(($col["t"][$rec] == $parent) && isset($col["new_id"][$rec]))
-                                            {
-                            				    trace("__ Our parent will be");
-                								$u = $upd."_".$col["new_id"][$rec];
-                            				    trace("__ Our parent will be $u");
-                								$new_id_needed[$u] = "";	# Mark the parent ID required to save for it's Up for our Req
-                								break;
-                                            }
-							if($u == 0) // If no parent to be created, though we need a parent ID for this Req
-							{
-            				    trace("__ no parent to be created, though we need a parent ID for this Req");
-								unset($ready);
-								continue;	# skip it and process the next
-							}
-						}
-						$i = $u;
-						if(!isset($set_update[$key]["id"][$i]))
-							$set_update[$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
+					Report_set_value($id, $key, $setVal, $row, isset($curl) ? $curl : NULL);	# #5889: include/report_set.php
+					if(!($target = Report_set_target($id, $key, $row, $rec, $set_update, $new_id_needed))){
+						unset($ready);	# No parent ID yet: prepare this row on the next round
+						continue;
 					}
-					else
-						$i = $row["i$key"];
+					list($i, $new, $typ, $u, $o) = $target;
 
 					if(isset($set_progress[$key]["id"][$i]))	# The UPDATE params were already prepared for this record
 						continue;
@@ -6905,65 +6850,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 						$set_update[$key]["ord"][$rec] = $o;
 					}
 					if(isRef($id, $par, $typ)){
-						$refOrig = $GLOBALS["STORED_REPS"][$id]["ref_typ"][$typ];
-    				    trace("Our type is ".$row["u$key"]." orig is $refOrig");
-    				    if(!isset($dsRefs[$row["u$key"]]))
-    				        if(is_numeric($row["u$key"]))
-                            	if($dsRef = mysqli_fetch_array(Exec_sql("SELECT val FROM $z WHERE t=$refOrig AND up>0 AND id=".$row["u$key"], "Seek Ref by ID")))
-                            	    $dsRefs[$row["u$key"]] = $dsRef["val"];
-    				    # $row["u$key"] may arrive as a free-text list of words for a
-    				    # multi-ref field. Resolve each word to a ref id, creating missing ones,
-    				    # and stash the full set in tList for execution to fan out across rows.
-    				    if(!isset($dsRefs[$row["u$key"]]) && !is_numeric($row["u$key"]) && strlen((string)$row["u$key"]))
-    				        if(preg_match_all('/[а-яА-Яa-zA-Z0-9\s]+/u', (string)$row["u$key"], $refItems)){
-    				            $refIds = $refSeen = $refPending = array();
-    				            foreach($refItems[0] as $refItem){
-    				                $refItem = trim($refItem);
-    				                if($refItem === "")
-    				                    continue;
-    				                # Case-fold the PHP cache key so "LaserJet", "laserJet", "Laserjet"
-    				                # and "laserjet" share a single placeholder within one prepare pass
-    				                # (issue #2780). The original casing is still stored on first sight
-    				                # via $refPending[...]["val"] / $dsRefs[$refResolvedId].
-    				                $refItemKey = function_exists('mb_strtolower') ? mb_strtolower($refItem, 'UTF-8') : strtolower($refItem);
-    				                # Cache "Seek Ref by val" hits column-wide so the same word
-    				                # mentioned across many records (or repeated inside one record)
-    				                # triggers at most one SELECT per prepare pass (issue #2776).
-    				                if(isset($set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey];
-    				                }
-    				                elseif(isset($set_update[$key]["_pendingByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $set_update[$key]["_pendingByVal"][$refOrig][$refItemKey];
-    				                }
-    				                else{
-    				                    $refItemEsc = addslashes($refItem);
-    				                    if($refRow = mysqli_fetch_array(Exec_sql("SELECT id, val FROM $z WHERE t=$refOrig AND up>0 AND val='$refItemEsc' LIMIT 1", "Seek Ref by val"))){
-    				                        $refResolvedId = (int)$refRow["id"];
-    				                        $set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey] = $refResolvedId;
-    				                    }
-    				                    else{
-    				                        if(!isset($GLOBALS["_pendingRefSeq"]))
-    				                            $GLOBALS["_pendingRefSeq"] = 0;
-    				                        $GLOBALS["_pendingRefSeq"]++;
-    				                        $refResolvedId = -$GLOBALS["_pendingRefSeq"];
-    				                        $set_update[$key]["_pendingByVal"][$refOrig][$refItemKey] = $refResolvedId;
-    				                        $refPending[$refResolvedId] = array("val" => $refItem, "refOrig" => $refOrig);
-    				                    }
-    				                }
-    				                if(!isset($refSeen[$refResolvedId])){
-    				                    $refIds[] = $refResolvedId;
-    				                    $refSeen[$refResolvedId] = true;
-    				                    $dsRefs[$refResolvedId] = $refItem;
-    				                }
-    				            }
-    				            if(count($refIds)){
-    				                $row["u$key"] = $refIds[0];
-    				                if(count($refIds) > 1)
-    				                    $set_update[$key]["tList"][$rec] = $refIds;
-    				                if(count($refPending))
-    				                    $set_update[$key]["tListPending"][$rec] = $refPending;
-    				            }
-    				        }
+						Report_set_ref($id, $key, $typ, $rec, $row, $set_update, $dsRefs);	# #5889: include/report_set.php
     				    if(!isset($dsRefs[$row["u$key"]]))
     						$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].": <s>#".$row["u$key"]."</s> (invalid)<br>";
     					else{

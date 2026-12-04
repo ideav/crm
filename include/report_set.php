@@ -162,3 +162,136 @@ function Report_set_apply($id, $set_update, $ops, $names, $curLineOld, &$dsRefs,
 		unset($value);
 	}
 }
+
+# Подготовка SET (Compile_Report, «Prepare the UPDATE list»): для строки выборки $rec и SET-колонки
+# $key — значение, цель записи и разрешение ссылок. Результат копится в $set_update.
+
+# Значение SET из формулы колонки: [THIS] — показанное значение колонки, CURL.путь — поле ответа
+# CURL, substring([THIS],с[,длина]). Иначе $row["u$key"] остаётся вычисленным в SQL.
+function Report_set_value($id, $key, $setVal, &$row, $curl){
+	global $blocks;
+	if($setVal === "[THIS]")
+		$row["u$key"] = end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]);
+	elseif(isset($curl) && (substr($setVal, 1, 5) === "CURL."))
+		$row["u$key"] = getJsonVal(substr($setVal, 6, -1), $curl);
+	elseif(preg_match("/^substring\(\[THIS\],(-*\d+)\)$/mi", $setVal, $substr)){
+		$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1]);
+		trace("row[ukey] ".$row["u$key"]);
+	}
+	elseif(preg_match("/^substring\(\[THIS\],(-*\d+),(-*\d+)\)$/mi", $setVal, $substr)){
+		$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1],$substr[2]);
+		trace("row[ukey] ".$row["u$key"]);
+	}
+}
+
+# Цель записи: существующая запись $row["i$key"] или новая под родителем.
+# Новая: родитель — запись выборки ($row["i<тип родителя>"]), 1 для независимой, либо запись,
+# которую создаёт другая SET-колонка в этой же строке (тогда её id ждут в $new_id_needed).
+# Возвращает array(i, new, typ, u, o): i — id цели (у новой — родитель), u/o — up и порядок новой
+# (o = 0 — порядок вычислить при вставке); NULL — родителя пока нет, строку подготовить позже.
+function Report_set_target($id, $key, $row, $rec, &$set_update, &$new_id_needed){
+	$typ = $GLOBALS["STORED_REPS"][$id]["types"][$key];
+	$parent = isset($GLOBALS["STORED_REPS"]["parents"][$typ]) ? $GLOBALS["STORED_REPS"]["parents"][$typ] : 0;
+	$u = $o = NULL;
+	if($new = ($row["i$key"] == 0))	# Is it a new rec?
+	{
+		$o = 1;
+		if($parent == 0)	# We are parent
+		{
+			trace("_ We are parent");
+			if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))	# and somebody's array Req
+			{	# Get our parent's ID
+				$u = $row["i".$GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]];
+				$o = 0; # We'll need the Order value
+			}
+			else	# we are no one's Req
+				$u = 1;
+		}
+		else	# We are a Req
+			$u = $row["i$parent"];
+		if($u == 0)	# Our parent doesn't exist yet
+		{
+			trace("_ Our parent doesn't exist yet");
+			if(isset($set_update))
+				foreach($set_update as $upd => $col) // Find the column where our parent is being created
+					if(isset($col["t"]))
+						if(isset($col["t"][$rec]))
+							if(($col["t"][$rec] == $parent) && isset($col["new_id"][$rec]))
+							{
+								trace("__ Our parent will be");
+								$u = $upd."_".$col["new_id"][$rec];
+								trace("__ Our parent will be $u");
+								$new_id_needed[$u] = "";	# Mark the parent ID required to save for it's Up for our Req
+								break;
+							}
+			if($u == 0) // If no parent to be created, though we need a parent ID for this Req
+			{
+				trace("__ no parent to be created, though we need a parent ID for this Req");
+				return NULL;
+			}
+		}
+		$i = $u;
+		if(!isset($set_update[$key]["id"][$i]))
+			$set_update[$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
+	}
+	else
+		$i = $row["i$key"];
+	return array($i, $new, $typ, $u, $o);
+}
+
+# Ссылка: $row["u$key"] — id записи справочника или текст. Текст мультиссылки раскладывается на
+# слова; каждое ищется в справочнике (один SELECT на слово за подготовку, #2776, без учёта регистра,
+# #2780), ненайденное получает placeholder < 0 и попадает в tListPending — его создаст применение.
+# В $row["u$key"] остаётся первая цель, все цели — в tList; названия целей — в $dsRefs.
+function Report_set_ref($id, $key, $typ, $rec, &$row, &$set_update, &$dsRefs){
+	global $z;
+	$refOrig = $GLOBALS["STORED_REPS"][$id]["ref_typ"][$typ];
+	trace("Our type is ".$row["u$key"]." orig is $refOrig");
+	if(!isset($dsRefs[$row["u$key"]]))
+		if(is_numeric($row["u$key"]))
+			if($dsRef = mysqli_fetch_array(Exec_sql("SELECT val FROM $z WHERE t=$refOrig AND up>0 AND id=".$row["u$key"], "Seek Ref by ID")))
+				$dsRefs[$row["u$key"]] = $dsRef["val"];
+	if(!isset($dsRefs[$row["u$key"]]) && !is_numeric($row["u$key"]) && strlen((string)$row["u$key"]))
+		if(preg_match_all('/[а-яА-Яa-zA-Z0-9\s]+/u', (string)$row["u$key"], $refItems)){
+			$refIds = $refSeen = $refPending = array();
+			foreach($refItems[0] as $refItem){
+				$refItem = trim($refItem);
+				if($refItem === "")
+					continue;
+				$refItemKey = function_exists('mb_strtolower') ? mb_strtolower($refItem, 'UTF-8') : strtolower($refItem);
+				if(isset($set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey])){
+					$refResolvedId = $set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey];
+				}
+				elseif(isset($set_update[$key]["_pendingByVal"][$refOrig][$refItemKey])){
+					$refResolvedId = $set_update[$key]["_pendingByVal"][$refOrig][$refItemKey];
+				}
+				else{
+					$refItemEsc = addslashes($refItem);
+					if($refRow = mysqli_fetch_array(Exec_sql("SELECT id, val FROM $z WHERE t=$refOrig AND up>0 AND val='$refItemEsc' LIMIT 1", "Seek Ref by val"))){
+						$refResolvedId = (int)$refRow["id"];
+						$set_update[$key]["_resolvedByVal"][$refOrig][$refItemKey] = $refResolvedId;
+					}
+					else{
+						if(!isset($GLOBALS["_pendingRefSeq"]))
+							$GLOBALS["_pendingRefSeq"] = 0;
+						$GLOBALS["_pendingRefSeq"]++;
+						$refResolvedId = -$GLOBALS["_pendingRefSeq"];
+						$set_update[$key]["_pendingByVal"][$refOrig][$refItemKey] = $refResolvedId;
+						$refPending[$refResolvedId] = array("val" => $refItem, "refOrig" => $refOrig);
+					}
+				}
+				if(!isset($refSeen[$refResolvedId])){
+					$refIds[] = $refResolvedId;
+					$refSeen[$refResolvedId] = true;
+					$dsRefs[$refResolvedId] = $refItem;
+				}
+			}
+			if(count($refIds)){
+				$row["u$key"] = $refIds[0];
+				if(count($refIds) > 1)
+					$set_update[$key]["tList"][$rec] = $refIds;
+				if(count($refPending))
+					$set_update[$key]["tListPending"][$rec] = $refPending;
+			}
+		}
+}
