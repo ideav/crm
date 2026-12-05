@@ -7206,6 +7206,27 @@ function Report_tx_commit($id){
 	trace("COMMIT transaction for report $id");
 	return TRUE;
 }
+# crm#5892: транзакция записи — проверка перед записью ($tag "check") и пакет _m_batch?tx=1 ("batch").
+# Признак тот же, что у запроса с InTransaction (REPORT_TX): отказ (my_die) откатывает, вложенный запрос
+# свою транзакцию не открывает, изменения уходят подписчикам после фиксации. Фиксирует
+# Report_tx_commit($tag). Транзакция уже открыта (операция пакета с tx=1) — FALSE, работаем в ней.
+# Выход без my_die (exit в обработчике) — откат при завершении запроса.
+function Write_tx_begin($tag){
+	if(isset($GLOBALS["REPORT_TX"]))
+		return FALSE;
+	if(!mysqli_begin_transaction($GLOBALS["connection"]))
+		die_info("Couldn't start the write transaction ".mysqli_error($GLOBALS["connection"]));
+	$GLOBALS["REPORT_TX"] = $tag;
+	if(empty($GLOBALS["WRITE_TX_GUARD"])){
+		$GLOBALS["WRITE_TX_GUARD"] = TRUE;
+		register_shutdown_function(function(){
+			if(isset($GLOBALS["REPORT_TX"]) && in_array($GLOBALS["REPORT_TX"], array("check", "batch"), TRUE))
+				Report_tx_rollback();
+		});
+	}
+	trace("BEGIN write transaction $tag");
+	return TRUE;
+}
 # Отказ посреди запроса: откатить всё, что запрос успел записать. Обычный выход (die) откатывает и сам —
 # незафиксированная транзакция пропадает с закрытием соединения; явный откат нужен, когда PHP
 # продолжает работу (ошибка операции пакета ловится и пакет идёт дальше).
@@ -15665,9 +15686,10 @@ function BatchRefs($op, $created, $last)
 	return $op;
 }
 # Разобрать и выполнить пакет. Каждая операция идёт через обработчик одиночной команды,
-# поэтому проверки прав, уникальности и ссылок — те же самые. Транзакций в платформе нет,
-# откатывать применённые операции нечем, поэтому пакет доводится до конца, а состояние
-# каждой операции возвращается в ответе.
+# поэтому проверки прав, уникальности и ссылок — те же самые. Без флага tx пакет не атомарен:
+# он доводится до конца, а состояние каждой операции возвращается в ответе. С tx=1 пакет —
+# одна транзакция: первая упавшая операция откатывает весь пакет (rolledBack), остальные
+# не выполняются, у выполненных до неё ok=false с пометкой об откате.
 function ApplyMBatch($payload)
 {
 	$ops = is_array($payload) ? $payload : json_decode((string)$payload, TRUE);	# #5242: тело JSON разбирается ядром в массив
@@ -15682,6 +15704,14 @@ function ApplyMBatch($payload)
 	$last = NULL;		# Номер последней операции new — на неё указывает :id
 	$GLOBALS["BATCH_OP"] = TRUE;
 	$stopped = NULL;	# Номер операции, остановившей пакет
+	# crm#5892: пакет одной транзакцией — флаг tx в адресе или теле запроса (?tx, tx=1; tx=0/false/no/off — нет)
+	$tx = FALSE;
+	foreach(array($_GET, $_POST) as $src)
+		if(is_array($src) && isset($src["tx"]) && is_scalar($src["tx"])
+				&& !in_array(strtolower(trim((string)$src["tx"])), array("0", "false", "no", "off"), TRUE))
+			$tx = TRUE;
+	$tx = $tx && Write_tx_begin("batch");
+	$rolledBack = FALSE;
 	foreach($ops as $n => $op){
 		$res = array("n" => (int)$n);
 		if($stopped !== NULL){
@@ -15753,14 +15783,37 @@ function ApplyMBatch($payload)
 			$failed++;
 			if($e instanceof IntegramBatchStop)
 				$stopped = (int)$n;
+			# crm#5892: отказ без my_die (OpFail) не откатил транзакцию проверки этой операции
+			if(isset($GLOBALS["REPORT_TX"]) && ($GLOBALS["REPORT_TX"] === "check"))
+				Report_tx_rollback();
+			if($tx){	# пакет одной транзакцией: откат всего, дальше не идём
+				unset($GLOBALS["SQLbatch"]);
+				$GLOBALS["SQLbatchLen"] = 0;
+				Report_tx_rollback();
+				$GLOBALS["BT_DEFERRED"] = array();	# триггеры откаченных операций не выполняются
+				$rolledBack = TRUE;
+				$stopped = (int)$n;
+				foreach($results as $k => $r)
+					if(!empty($r["ok"])){
+						$results[$k]["ok"] = FALSE;
+						$results[$k]["error"] = t9n("[RU]Откачена: пакет остановлен на операции[EN]Rolled back: the batch stopped at operation")." $n";
+						unset($results[$k]["warnings"]);
+						$done--;
+						$failed++;
+					}
+			}
 		}
 		$results[] = $res;
 	}
 	unset($GLOBALS["BATCH_OP"]);
 	Insert_batch("", "", "", "", "Flush batch");	# Дослать отложенные вставки, если они появились
+	if($tx && !$rolledBack)
+		Report_tx_commit("batch");
 	$out = array("results" => $results, "ok" => $done, "failed" => $failed);
 	if($stopped !== NULL)
 		$out["stopped"] = $stopped;
+	if($rolledBack)
+		$out["rolledBack"] = TRUE;
 	return $out;
 }
 # Issue #5068: в ссылочное поле _m_set пишется только id записи. Значение ссылки приводится
@@ -16669,7 +16722,7 @@ function ApplyMSave($id, $req, $files)
 # они сделаны на Exec_sql/ApplyOp/ИИ-агенте. Описание — docs/kb/button-columns.md.
 function BtCorePort(){
 	return array("meta" => "BtMeta", "record" => "BtRecord", "write" => "BtCoreWrite"
-		, "query" => "BtQueryLoopback", "prompt" => "BtPromptSubmit", "promptGate" => "BtPromptGate"
+		, "query" => "BtQueryLoopback", "check" => "BtCheckQuery", "prompt" => "BtPromptSubmit", "promptGate" => "BtPromptGate"
 		, "user" => "BtLoadUser", "defer" => "BtDefer", "warn" => "BtWarn", "log" => "BtLog");
 }
 function BtLog($msg){ wlog("[button] ".$msg, "log"); }
@@ -16829,7 +16882,9 @@ function BtCoreWrite($rec, $col, $value, $runAs, $asAi, $chain){
 		$wasBatch = isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL;
 		$GLOBALS["BATCH_OP"] = TRUE;
 		try{
+			$check = BtHookBefore("set", (int)$rec, TRUE);	# crm#5892: запись триггера проходит проверки таблицы
 			$w = ApplyOp("set", (int)$rec, $fields);
+			BtHookAfter($check);
 			BtLog("#$rec t$col ← «".mb_substr((string)$value, 0, 200)."» (цепочка ".implode(",", $chain).")".($w !== "" ? "; $w" : ""));
 		}
 		finally{
@@ -16884,6 +16939,50 @@ function BtQueryLoopback($name, $params, $runAs, $chain){
 	if(isset($data["error"]))
 		throw new Exception("запрос «".$name."»: ".(is_scalar($data["error"]) ? $data["error"] : json_encode($data["error"])));
 	return $data;
+}
+# Запрос проверки (action.check, crm#5892) — в этом же процессе и соединении: проверка видит
+# незафиксированную запись. Параметры — как в адресе report/{имя}?{params}. Отказ движка отчётов
+# (my_die) — исключение (BATCH_OP), его текст становится отказом записи. Ответ — строки,
+# как у BtQueryLoopback; нужен только первый столбец первой строки.
+function BtCheckQuery($name, $params, $runAs){
+	global $z;
+	$name = trim((string)$name);
+	$row = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE t=".REPORT." AND "
+		.(ctype_digit($name) ? "id=".(int)$name : "val='".addslashes($name)."'")." LIMIT 1", "Button check: query id"));
+	if(!$row)
+		throw new Exception("запрос «".$name."» не найден");
+	$id = (int)$row["id"];
+	$req = array();
+	parse_str((string)$params, $req);
+	unset($req["confirmed"], $req["RECORD_COUNT"]);	# проверка только читает
+	return BtAsUser($runAs, function() use ($id, $req){
+		$saved = array("request" => $_REQUEST, "batch" => isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL
+			, "rep" => isset($GLOBALS["STORED_REPS"][$id]) ? $GLOBALS["STORED_REPS"][$id] : NULL
+			, "data" => isset($GLOBALS["blocks"]["_data_col"][$id]) ? $GLOBALS["blocks"]["_data_col"][$id] : NULL);
+		$_REQUEST = $req;
+		$GLOBALS["BATCH_OP"] = TRUE;
+		unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
+		ob_start();
+		try{
+			Compile_Report($id, "btcheck$id", TRUE, TRUE);
+			$cols = isset($GLOBALS["blocks"]["_data_col"][$id]) && is_array($GLOBALS["blocks"]["_data_col"][$id]) ? $GLOBALS["blocks"]["_data_col"][$id] : array();
+		}
+		finally{
+			ob_end_clean();
+			$_REQUEST = $saved["request"];
+			if($saved["batch"] === NULL)
+				unset($GLOBALS["BATCH_OP"]);
+			else
+				$GLOBALS["BATCH_OP"] = $saved["batch"];
+			unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
+			if($saved["rep"] !== NULL)
+				$GLOBALS["STORED_REPS"][$id] = $saved["rep"];
+			if($saved["data"] !== NULL)
+				$GLOBALS["blocks"]["_data_col"][$id] = $saved["data"];
+		}
+		$first = count($cols) ? reset($cols) : array();
+		return (is_array($first) && count($first)) ? array(array("v" => (string)reset($first))) : array();
+	});
 }
 # Хранилище задач ИИ-агента от кнопок — отдельный файл базы (не вытесняет задачи чата)
 function BtJobsStore(){ global $z; return "trg:".$z; }
@@ -17004,36 +17103,101 @@ function BtRunDeferred(){
 }
 # Перед записью: нужна ли работа триггеров, и снимок записи до изменения (UPDATE — для
 # сравнения, DELETE — значения удаляемой записи)
-function BtHookBefore($op, $id){
+# crm#5892: колонки-проверки (action.check) — и для записей ИИ-агента (client=ai). Есть проверки
+# CREATE/UPDATE — открывается транзакция записи ("check"), BtHookAfter проверяет и фиксирует или
+# откатывает. DELETE проверяется здесь же, по записи до удаления: отказ — my_die, удаления нет.
+# $checkOnly — только проверки, без триггеров (запись самого триггера, BtCoreWrite).
+function BtHookBefore($op, $id, $checkOnly=FALSE){
 	global $z;
-	if(BtSkipRequest())
-		return null;
+	$trigOn = !$checkOnly && !BtSkipRequest();
+	$checks = FALSE;
 	try{
 		if($op === "new"){
 			$meta = BtMeta((int)$id);
-			return ($meta && count(BtTriggerColumns($meta, "CREATE"))) ? array("op" => "new", "type" => (int)$id) : null;
+			if(!$meta)
+				return null;
+			$checks = count(BtCheckColumns($meta, "CREATE")) > 0;
+			$trig = $trigOn && count(BtTriggerColumns($meta, "CREATE"));
+			if(!$checks && !$trig)
+				return null;
+			return array("op" => "new", "type" => (int)$id, "trig" => $trig, "check" => $checks, "tx" => $checks && Write_tx_begin("check"));
 		}
 		$row = mysqli_fetch_array(Exec_sql("SELECT t FROM $z WHERE id=".(int)$id." AND up!=0", "Button triggers: record type"));
 		$meta = $row ? BtMeta((int)$row["t"]) : null;
 		if(!$meta)
 			return null;
 		$events = $op === "del" ? array("DELETE") : array("UPDATE", "CREATE");
-		$any = FALSE;
-		foreach($events as $e)
-			$any = $any || count(BtTriggerColumns($meta, $e)) > 0;
-		if(!$any)
+		$trig = FALSE;
+		foreach($events as $e){
+			$trig = $trig || ($trigOn && count(BtTriggerColumns($meta, $e)) > 0);
+			$checks = $checks || count(BtCheckColumns($meta, $e)) > 0;
+		}
+		if(!$trig && !$checks)
 			return null;
-		return array("op" => $op, "rec" => (int)$id, "type" => (int)$row["t"], "before" => BtRecord((int)$id));
+		$h = array("op" => $op, "rec" => (int)$id, "type" => (int)$row["t"], "before" => BtRecord((int)$id), "trig" => $trig, "check" => $checks, "tx" => FALSE);
+		if($checks && $op === "del")
+			$h["denial"] = BtCheck(BtCorePort(), "DELETE", $h["before"]);
+		elseif($checks)
+			$h["tx"] = Write_tx_begin("check");
 	}
 	catch(Throwable $e){
+		if($checks)	# запись, которую не проверить, не делается
+			my_die(t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage());
 		BtLog("before $op #$id: ".$e->getMessage());
 		return null;
 	}
+	if(isset($h["denial"]) && $h["denial"] !== ""){
+		BtLog("отказ в удалении #$id: ".$h["denial"]);
+		my_die($h["denial"]);
+	}
+	return $h;
 }
-# После успешной записи: события CREATE / UPDATE / DELETE. Возвращает предупреждения.
-# $newRec — созданная запись (new, копия при save) или null.
+# crm#5892: проверки записи после изменения, до фиксации. Отказ — my_die: откат транзакции записи
+# (или всего пакета с tx=1) и ошибка запроса / операции пакета. Пройдено — фиксация своей транзакции.
+function BtCheckAfter($h, $newRec){
+	$port = BtCorePort();
+	$msg = "";
+	try{
+		if($h["op"] === "new" || ($newRec && (int)$newRec !== $h["rec"])){
+			if($newRec)
+				$msg = BtCheck($port, "CREATE", BtRecord((int)$newRec));
+		}
+		elseif($h["op"] !== "del"){
+			$after = BtRecord($h["rec"]);
+			$changed = BtDiff($h["before"], $after);
+			if(count($changed))
+				$msg = BtCheck($port, "UPDATE", $after, $changed);
+		}
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg !== ""){
+		BtLog("отказ в записи ".($newRec ? "#$newRec" : (isset($h["rec"]) ? "#".$h["rec"] : "")).": ".$msg);
+		my_die($msg);
+	}
+	if(!empty($h["tx"]))
+		Report_tx_commit("check");
+}
+# Отказ проверки DELETE (crm#5892) для _m_del_batch: "" — удалять можно
+function BtDeleteDenial($id){
+	$rec = BtRecord((int)$id);
+	$meta = $rec ? BtMeta($rec["type"]) : null;
+	if(!$meta || !count(BtCheckColumns($meta, "DELETE")))
+		return "";
+	$msg = BtCheck(BtCorePort(), "DELETE", $rec);
+	if($msg !== "")
+		BtLog("отказ в удалении #$id: ".$msg);
+	return $msg;
+}
+# После успешной записи: проверки (crm#5892), затем события CREATE / UPDATE / DELETE.
+# Возвращает предупреждения. $newRec — созданная запись (new, копия при save) или null.
 function BtHookAfter($h, $newRec=null){
 	if(!$h)
+		return "";
+	if(!empty($h["check"]))
+		BtCheckAfter($h, $newRec);
+	if(isset($h["trig"]) && !$h["trig"])
 		return "";
 	try{
 		$port = BtCorePort();
@@ -17926,7 +18090,7 @@ if(Validate_Token())
 		#   ,{"op":"new", "id":1081,"up":1,"fields":{"t1083":":id2"}}		# ссылка на запись операции 2
 		#   ,{"op":"del", "id":824687}]
 		# ":id" — запись последней new, ":idN" — запись new с номером N (BatchRefs). Не больше
-		# BATCH_OPS_LIMIT операций, пакет не атомарен: у каждой операции свой ok/error.
+		# BATCH_OPS_LIMIT операций, без tx пакет не атомарен (у каждой операции свой ok/error); ?tx=1 — одна транзакция, первый отказ откатывает всё (crm#5892).
 		# Ответ: {"results":[{"n":0,"op":"save","id":831921,"ok":true}
 		#   ,{"n":2,"op":"new","type":1078,"id":<новая запись>,"ok":true} ...],"ok":N,"failed":M}
 		case "_m_batch":
@@ -18087,6 +18251,10 @@ if(Validate_Token())
 						Exec_sql("UPDATE $z SET ord=ord-1 WHERE up=".$row["up"]." AND t=".$row["t"]." AND ord>".$row["ord"], "Move peers");
 					elseif(is_numeric($row["val"]))
 						Exec_sql("UPDATE $z SET ord=ord-1 WHERE up=".$row["up"]." AND val='".$row["val"]."' AND ord>".$row["ord"], "Move peers");
+				}
+				if(($checkDenial = BtDeleteDenial($rid)) !== ""){	# crm#5892: проверка перед удалением
+					$errors[(string)$rid] = $checkDenial;
+					continue;
 				}
 				BatchDelete($rid);
 				$deleted[] = $rid;
