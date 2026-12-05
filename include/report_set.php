@@ -576,8 +576,10 @@ function Report_set_empty_create($id, $master, $exe, $limit){
 		elseif(isset($GLOBALS["STORED_REPS"]["parents"][$typ]) && ($GLOBALS["STORED_REPS"]["parents"][$typ] == $master))
 			$reqs[$key] = Report_set_empty_value($id, $key, $setVal);
 	}
-	if(($main === NULL) && !count(array_filter($reqs, "strlen")))
+	if(($main === NULL) && !count(array_filter($reqs, function($v){ return ($v !== NULL) && ($v !== ""); })))
 		return FALSE;	# SET главной таблицы пуст — создавать нечего
+	if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
+		check();	# confirmed — XSRF до записи, как у применения SET
 	if(!isset($GLOBALS["REPORT_TX"]))
 		Write_tx_begin("setempty$id");
 	$newId = Insert(1, 1, $master, $main === NULL ? "" : $main, "INSERT the record for the empty report");
