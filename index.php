@@ -6509,6 +6509,15 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 	        //trace("mbstrlen ".$value." ".strlen($value)." ".mb_strlen($value)." (".str_replace("\\'", "'", substr($value, 1, strlen($value)-2)).") (".str_replace("\\'", "'", substr($value, 1, mb_strlen($value)-2)).")");
 	        $names[$key] = $GLOBALS["STORED_REPS"][$id]["names"][$key] = str_replace("\\'", "'", substr($value, 1, strlen($value)-2));
 	    }
+	if((gettype($data_set) !== "string") && (mysqli_num_rows($data_set) == 0)
+			&& Report_set_empty_create($id, $master, $exe, $limit)){	# #5889: пустая выборка с флагом CreateIfEmpty — include/report_set.php
+		$data_set = Exec_sql($sql, "Request report data after creating the record", TRUE, FALSE);
+		if((gettype($data_set) === "string") || (mysqli_num_rows($data_set) == 0)){
+			Report_tx_rollback();
+			my_die(t9n("[RU]Созданная запись не проходит фильтры запроса, изменения отменены[EN]The created record does not pass the report filters, the changes are rolled back"));
+		}
+		$GLOBALS["STORED_REPS"][$id]["rownum"] = mysqli_num_rows($data_set);
+	}
 	if(gettype($data_set)==="string"){
 		foreach($GLOBALS["STORED_REPS"][$id]["head"] as $key => $value) # Create error report col
 			if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_HIDE][$key])) # Not hidden column
@@ -6844,6 +6853,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 		unset($set_update);
 	}
 	Report_tx_commit($id);
+	Report_tx_commit("setempty$id");	# #5889: запись пустой выборки и всё, что вызов записал после неё
 # Format the Totals values according to their type
 	if(isset($blocks["col_totals"][$id]))
 		foreach($blocks["col_totals"][$id] as $key => $value)
@@ -7037,7 +7047,7 @@ function Write_tx_begin($tag){
 		$GLOBALS["WRITE_TX_GUARD"] = TRUE;
 		register_shutdown_function(function(){
 			if(isset($GLOBALS["REPORT_TX"]) && (in_array($GLOBALS["REPORT_TX"], array("check", "batch", "import"), TRUE)
-						|| (strpos((string)$GLOBALS["REPORT_TX"], "setlink") === 0)))	# #5889: запись связанной таблицы и её ссылка
+						|| preg_match("/^set(link|empty)\d/", (string)$GLOBALS["REPORT_TX"])))	# #5889: записи связанной таблицы и пустой выборки
 				Report_tx_rollback();
 		});
 	}
