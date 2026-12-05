@@ -716,6 +716,7 @@ require_once __DIR__ . "/include/json_archive.php";
 require_once __DIR__ . "/include/import_reconcile.php";
 require_once __DIR__ . "/include/schema_json.php";	# #5242: схема одним JSON, поля по именам
 require_once __DIR__ . "/include/mail.php";	# #5494: отправка писем через SMTP ящика клиента
+require_once __DIR__ . "/include/queue.php";	# #5850: очередь отправок (mail/http/telegram), воркер queue-worker.php
 require_once __DIR__ . "/include/ext_views.php";	# #5373: read-only вьюхи для внешнего SQL-клиента
 require_once __DIR__ . "/include/push_tokens.php";	# #5797: токены пушей мобильного приложения
 require_once __DIR__ . "/include/report_set.php";	# #5889: применение SET запроса — план операций и исполнение
@@ -1181,6 +1182,8 @@ function Api_always_json_mark($a){
     if($a === "_m_batch")
         $GLOBALS["dumpAPI"] = 1;
     if($a === "_mail")	# #5494: ответ всегда JSON, 401 без токена тоже JSON
+        $GLOBALS["dumpAPI"] = 1;
+    if($a === "_queue")	# #5850: очередь отправок — ответ всегда JSON
         $GLOBALS["dumpAPI"] = 1;
     if($a === "snapshot")	# #5798: offline-снапшот — ответ всегда JSON, 401 без токена тоже JSON
         $GLOBALS["dumpAPI"] = 1;
@@ -13205,7 +13208,7 @@ function aiAgentRequireUser(){
 # серверное действие кнопки от имени action.user, отправка почты, выпуск и отзыв MCP-токенов.
 # Отвечает true, если действие $a (с сегментами адреса $com) гостю запрещено.
 function Guest_forbidden_action($a, $com){
-    if(!in_array($a, array("_m_fetchurl", "_m_action", "_mail", "_mcp_token", "_mcp_revoke"), true)
+    if(!in_array($a, array("_m_fetchurl", "_m_action", "_mail", "_queue", "_mcp_token", "_mcp_revoke"), true)
         && !($a === "ai" && !(isset($com[3]) && $com[3] === "agent")))	# /ai/agent отсекает aiAgentRequireUser
         return FALSE;
     $user = aiAgentCurrentUser();
@@ -17703,6 +17706,8 @@ if(isset($GLOBALS["BT_CALLBACK"]))
 $GLOBALS["GLOBAL_VARS"]["uri"] = htmlentities($_SERVER["REQUEST_URI"]);
 $GLOBALS["GLOBAL_VARS"]["ws"] = defined("WS_PUBLIC_URL") ? htmlspecialchars(WS_PUBLIC_URL, ENT_QUOTES) : "";	# #5269: адрес web-socket для main.html
 Api_always_json_mark($a);
+if($a === "_queue" && isset($com[3]) && $com[3] === "run")	# #5850: вызов воркера очереди — подпись HMAC, не токен
+	Queue_run_endpoint();
 if(Validate_Token())
 {
 	if((isset($_GET["TRACE_IT"]) || isset($_COOKIE["TRACE_IT"])) && Trace_allowed($z))
@@ -17899,6 +17904,11 @@ if(Validate_Token())
 		# Issue #5494: отправка письма с вложением через SMTP ящика клиента.
 		case "_mail":
 			Mail_endpoint($com);
+			break;
+
+		# Issue #5850: очередь отправок — постановка, список, отмена (docs/kb/queue.md).
+		case "_queue":
+			Queue_endpoint($com);
 			break;
 
 		case "_m_up":
