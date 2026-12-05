@@ -76,7 +76,7 @@ foreach(array("ApplyMNew", "ApplyMSave") as $name){
 }
 # Помощники проверки есть только после правки; на старом ядре мерка обязана краснеть по
 # поведению (запись создаётся), а не по отсутствию функции.
-foreach(array("Required_strict", "Required_missing", "Required_check") as $name)
+foreach(array("Required_strict", "Required_missing", "Required_check", "Req_default_value") as $name)
 	$code .= (string)core_function($coreSrc, $name);
 if(strpos($code, "function Required_check") === FALSE)
 	$code .= "function Required_check(){}\n";

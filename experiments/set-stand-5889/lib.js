@@ -27,7 +27,7 @@ const q = (v) => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 // report({id, name, params: {EXECUTE: 1, LIMIT: '2', …}, cols: [{f, name, set, from, to, hide,
 //   func, formula, alias, sort, ord}]}) → SQL. Колонка № i получает ord = i (или cols[i].ord):
 // ord колонки — это и есть «номер колонки», которым ядро ключует состояние SET.
-const PARAM = { HREFS: 95, IF_NULL: 113, URL: 97, WHERE: 262, LIMIT: 134, EXECUTE: 228, InTransaction: 291 };
+const PARAM = { HREFS: 95, IF_NULL: 113, URL: 97, WHERE: 262, LIMIT: 134, EXECUTE: 228, InTransaction: 291, CreateIfEmpty: 293, LinkCreated: 295 };
 const FUNC = { abn_ID: 85, SUM: 86, COUNT: 87, abn_ORD: 88 };
 const COL_REQ = { name: 100, formula: 101, from: 102, to: 103, hide: 107, sort: 109, set: 132, alias: 58 };
 function report(def) {

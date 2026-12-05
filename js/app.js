@@ -1340,7 +1340,9 @@ class App {
                 const captchaToken = getCaptchaToken('register-captcha-container');
                 // Issue #2947: resolve the captcha bypass lazily, right before the check.
                 await this._ensureCaptchaBypass();
-                if (!this._captchaBypass && captchaToken === null) {
+                // #5909: как у входа (#564) — неотрисованная капча не запирает регистрацию,
+                // запрос уходит без токена, решает сервер (при сбое сервиса капчи — пропуск).
+                if (!this._captchaBypass && captchaToken === null && isCaptchaRendered('register-captcha-container')) {
                     showToast('Пожалуйста, пройдите проверку капчи', 'error');
                     return;
                 }

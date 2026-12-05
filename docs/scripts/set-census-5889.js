@@ -9,6 +9,10 @@
 //   node docs/scripts/set-census-5889.js --ssh root@92.242.60.37 --label ideav.ru --json out-ideav.json
 //   node docs/scripts/set-census-5889.js --ssh root@83.166.245.173 --label integram.io --json out-io.json
 //   node docs/scripts/set-census-5889.js --md docs/set-census-5889.md out-ideav.json out-io.json
+// Корпус регрессионного прогона (issue #5902) — базы, id запросов и признаки классов, без текстов:
+//   node docs/scripts/set-census-5889.js --ssh root@92.242.60.37 --label ideav.ru --emit-corpus corpus-ideav.json
+//   node docs/scripts/set-census-5889.js --emit-corpus corpus.json out-ideav.json out-io.json
+// Корпус клиентский (имена баз и id запросов) — держать вне репозитория.
 // Для сервера с входом по паролю — SSH_ASKPASS в окружении (ssh наследует окружение).
 // mysql на сервере вызывается без пароля (root через сокет); иначе --mysql "mysql -u … ".
 //
@@ -461,6 +465,21 @@ function renderMd(datasets) {
     return L.join('\n');
 }
 
+// Корпус регрессионного прогона SET (issue #5902): по наборам переписи — список баз
+// (сервер, схема, таблица) и запросов с признаками классов. Текстов определений в наборах нет.
+function buildCorpus(datasets) {
+    const bases = [], seen = {}, queries = [];
+    for (const d of datasets)
+        for (const r of d.results) {
+            const k = r.server + '|' + r.schema + '|' + r.base;
+            if (!seen[k]) { seen[k] = 1; bases.push({ server: r.server, schema: r.schema, base: r.base }); }
+            const cls = {};
+            for (const [c] of CLASSES) if (r[c]) cls[c] = true;
+            queries.push({ server: r.server, schema: r.schema, base: r.base, report: r.report, classes: Object.keys(cls) });
+        }
+    return { kind: 'set-corpus-5902', built: new Date().toISOString(), servers: datasets.map(d => d.server), bases, queries };
+}
+
 function main(argv) {
     const fs = require('fs');
     const opts = { mysql: 'mysql', loadMax: 4, label: '', files: [] };
@@ -473,23 +492,27 @@ function main(argv) {
         else if (a === '--json') opts.json = argv[++i];
         else if (a === '--md') opts.md = argv[++i];
         else if (a === '--guest-list') opts.guestList = true;
+        else if (a === '--emit-corpus') opts.corpus = argv[++i];
         else opts.files.push(a);
     }
     if (opts.ssh) {
         const data = collect(Object.assign({ label: opts.label || opts.ssh }, opts));
         const out = JSON.stringify(data, null, 1);
-        if (opts.json) fs.writeFileSync(opts.json, out); else process.stdout.write(out + '\n');
+        if (opts.json) fs.writeFileSync(opts.json, out); else if (!opts.corpus) process.stdout.write(out + '\n');
+        if (opts.corpus) fs.writeFileSync(opts.corpus, JSON.stringify(buildCorpus([data]), null, 1));
+    } else if (opts.corpus) {
+        fs.writeFileSync(opts.corpus, JSON.stringify(buildCorpus(opts.files.map(f => JSON.parse(fs.readFileSync(f, 'utf8')))), null, 1));
     } else if (opts.guestList) {
         for (const f of opts.files) for (const r of JSON.parse(fs.readFileSync(f, 'utf8')).results)
             if (r.guest && r.has_set) process.stdout.write([r.server, r.schema + '.' + r.base, r.report, r.execute ? 'EXECUTE' : '', r.affected ? 'affected' : ''].join('\t') + '\n');
     } else if (opts.md) {
         fs.writeFileSync(opts.md, renderMd(opts.files.map(f => JSON.parse(fs.readFileSync(f, 'utf8')))) + '\n');
     } else {
-        process.stderr.write('usage: --ssh host [--label L] [--json out.json] | --md out.md in1.json …\n');
+        process.stderr.write('usage: --ssh host [--label L] [--json out.json] [--emit-corpus corpus.json] | --md out.md in1.json … | --emit-corpus corpus.json in1.json …\n');
         process.exitCode = 2;
     }
 }
 
-module.exports = { classifyReport, buildSchema, colInfo, relation, setValueKind, exprColumnRefs, exprNullLiteral, triggerQueryRefs, detailSql, renderMd };
+module.exports = { classifyReport, buildSchema, colInfo, relation, setValueKind, exprColumnRefs, exprNullLiteral, triggerQueryRefs, detailSql, renderMd, buildCorpus };
 
 if (require.main === module) main(process.argv.slice(2));

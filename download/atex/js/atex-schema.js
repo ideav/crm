@@ -109,7 +109,7 @@
         shiftEvents: 5000,
         shiftEventsPage: 1000,         // шаг постраничного чтения журнала смены на пульте слиттера
         materialBatches: 5000,
-        positionsList: 2000,
+        // positions_list — без LIMIT: отчёт отдаёт только позиции незакрытых заказов (#5917).
         packers: 5000,
         packState: 5000,
         packSizes: 1000,

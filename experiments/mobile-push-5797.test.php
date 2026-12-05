@@ -6,7 +6,7 @@
 #   1) пустой конфиг — модуль молчит: ни буферизации, ни отправки;
 #   2) Ws_notify отдаёт уведомление и в пуши, даже когда web-socket выключен;
 #   3) после ответа Push_flush строит FCM HTTP v1 сообщение на каждый токен адресата:
-#      notification {title = отправитель, body = текст}, android priority HIGH, link — в data;
+#      notification {title = «база: отправитель», body = текст}, android priority HIGH, link — в data;
 #   4) логин без зарегистрированного токена пропускается, повторный flush не шлёт дважды;
 #   5) ответ FCM UNREGISTERED — токен удаляется из реестра;
 #   6) OAuth2: RS256-JWT со scope firebase.messaging (Push_jwt).
@@ -134,7 +134,7 @@ $tokens = array($sent[0]["body"]["message"]["token"], $sent[1]["body"]["message"
 sort($tokens);
 eq($tokens, array("tok-ann-0000000001", "tok-bob-0000000002"), "сообщение на каждый токен адресата");
 $m = $sent[0]["body"]["message"];
-eq($m["notification"], array("title" => "Carl", "body" => "Готово"), "notification: отправитель и текст");
+eq($m["notification"], array("title" => "shop: Carl", "body" => "Готово"), "notification: «база: отправитель» и текст");
 eq($m["android"]["priority"], "HIGH", "android priority HIGH");
 eq($m["data"], array("link" => "/shop/1"), "link — в data-поле");
 eq($sent[0]["bearer"], "ya29.test-access-token", "Bearer — токен OAuth2");

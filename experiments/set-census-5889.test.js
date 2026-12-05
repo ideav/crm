@@ -144,4 +144,14 @@ check('главная таблица — по первой колонке в п�
     assert.ok(run(d).set_main_master);
 });
 
+check('корпус #5902: базы без повторов, запрос — база, id и признаки классов', () => {
+    const r1 = Object.assign({ server: 'S', schema: 'x', base: 'b1', report: 7 }, run(rep([1000], ["'x'"], { execute: true })));
+    const r2 = Object.assign({ server: 'S', schema: 'x', base: 'b1', report: 8 }, run(rep([1000, 1001], [undefined, "'y'"])));
+    const c = C.buildCorpus([{ server: 'S', results: [r1, r2] }]);
+    assert.deepStrictEqual(c.bases, [{ server: 'S', schema: 'x', base: 'b1' }]);
+    assert.deepStrictEqual(c.queries.map(q => q.report), [7, 8]);
+    assert.ok(c.queries[0].classes.includes('execute') && c.queries[0].classes.includes('set_main_master'));
+    assert.ok(c.queries[1].classes.includes('set_req_master_only') && !c.queries[1].classes.includes('execute'));
+});
+
 console.log('PASS — set-census-5889: ' + cases.length + ' проверок');
