@@ -333,11 +333,11 @@ function Queue_sql_set($id, $field, $val){
 }
 # Сравнение-с-обменом: значение меняется, только если в базе всё ещё $old.
 function Queue_sql_cas($id, $field, $old, $new){
-    global $z, $connection;
+    global $z;
     $r = Queue_reqs();
     Exec_sql("UPDATE $z SET val='".Sql_escape($new)."' WHERE up=".(int)$id." AND t=".(int)$r[$field]
         ." AND val='".Sql_escape($old)."'", "Queue: claim $field");
-    return mysqli_affected_rows($connection) === 1;
+    return (int)$GLOBALS["affected_rows"] === 1;	# число строк UPDATE, снятое Exec_sql до журнала
 }
 function Queue_sql_add($channel, $fields){
     global $z;

@@ -2659,6 +2659,9 @@ function Exec_sql($sql, $err_msg, $log=TRUE, $fatal=TRUE){
 	$time = microtime(TRUE) - $time_start;
 	# id вставки снимается до журнала: его SELECT сбрасывает mysqli_insert_id() в 0
 	$GLOBALS["insert_id"] = mysqli_insert_id($connection);
+	# и число строк — тоже: после UPDATE журнал читает строки по id, и mysqli_affected_rows()
+	# отдаёт число строк этого SELECT (сравнение-с-обменом по нему видело чужой захват своим, #5850)
+	$GLOBALS["affected_rows"] = mysqli_affected_rows($connection);
 	if($change)
 	    logChangeAfter($change, $time);
 	trace("[".round($time, 4)."] $sql; [$err_msg]");
