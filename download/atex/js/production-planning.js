@@ -291,6 +291,9 @@
     // `sleeve_tasks` — строка на «Задачу на втулки» позиции; обе выборки растут вместе с архивом
     // заданий, поэтому ответ РОВНО в лимит считаем усечением и говорим об этом (#4371).
     var PACK_STATE_LIMIT = S.LIMITS.packState;
+    // #5917: сколько строк справочника позиций (`positions_list`) запрашиваем. Ответ РОВНО такой
+    // длины — усечение: позиции самых старых заказов до планировщика не доехали.
+    var POSITIONS_LIMIT = S.LIMITS.positionsList;
     var SLEEVE_TASKS_LIMIT = S.LIMITS.sleeveTasks;
     // #3898: отпуск станка длиной НЕ БОЛЕЕ этого числа КАЛЕНДАРНЫХ дней НЕ сбрасывает заправку
     // (сырьё/ножи) — первая резка после такого короткого простоя наследует прежнюю настройку,
@@ -15536,6 +15539,7 @@
         this.materialBatches = []; // справочник [{ id, label }]
         this.batchMaterialById = {}; // карта batch_id → вид_сырья_id (для стоп-листа)
         this.positions = [];       // позиции заказа [{ id, label }]
+        this.positionsError = '';  // #5917: причина усечения справочника позиций
         this.refOptions = {};      // кеш опций searchable reference inputs по reqId
         this.cuts = [];            // очередь резок [mapCutRecord]
         this.supplies = [];        // все записи «Обеспечения» (для подсчёта привязок)
@@ -16680,7 +16684,19 @@
     AtexProductionPlanning.prototype.loadPositions = function() {
         var self = this;
         console.log('[pp] 📋 loadPositions: запрос positions_list...');
+        this.positionsError = '';
         return this.getJson(S.report('positionsList')).then(function(rows) {
+            // #5917: ответ РОВНО в лимит — выборка усечена. Считаем по сырым строкам отчёта:
+            // отбор рулонных позиций ниже уменьшает их число и спрятал бы усечение.
+            var rawCount = (rows || []).length;
+            if (rawCount >= POSITIONS_LIMIT) {
+                console.error('[pp] 📋 loadPositions: отчёт positions_list отдал ровно лимит строк ('
+                    + rawCount + ') — список позиций усечён, позиции старых заказов не загружены (#5917)');
+                self.positionsError = 'список позиций заказов усечён (' + rawCount
+                    + ' строк = лимит запроса): позиции самых старых заказов не загружены. '
+                    + 'Проставьте закрытым заказам статус «Выполнен» или «Отменён»';
+                self.notify(self.positionsError, 'error');
+            }
             rows = rollPositionRows(rows || []);   // #5301: позиции этикетки планирует высечка
             if (rollPositionRows.missingModule) self.notify(rollPositionRows.missingModule, 'error');   // #5306
             self.positions = rowsToPositions(rows || []);
