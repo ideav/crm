@@ -3049,70 +3049,70 @@
     var ORDER_CLOSED_STATUSES = ['Выполнен', 'Отменён'];
     function ordersToClose(input) {
         var src = input || {};
-        function s(v) { return String(v == null ? '' : v).trim(); }
-        function num(v) {
-            var n = parseFloat(s(v).replace(',', '.'));
+        function closeStr(v) { return String(v == null ? '' : v).trim(); }
+        function closeNum(v) {
+            var n = parseFloat(closeStr(v).replace(',', '.'));
             return isFinite(n) ? n : 0;
         }
         var orders = {}, orderIds = [], posOrder = {};
         (src.orders || []).forEach(function(r) {
-            var oid = s(r && r.order_id);
+            var oid = closeStr(r && r.order_id);
             if (!oid) return;
             var o = orders[oid];
             if (!o) {
-                o = orders[oid] = { no: s(r.order_no), status: s(r.order_status), positions: {} };
+                o = orders[oid] = { no: closeStr(r.order_no), status: closeStr(r.order_status), positions: {} };
                 orderIds.push(oid);
             }
-            var pid = s(r.position_id);
+            var pid = closeStr(r.position_id);
             if (pid) { o.positions[pid] = true; posOrder[pid] = oid; }
         });
         var cutEnd = {}, orderCuts = {}, posWithCut = {};
         (src.cuts || []).forEach(function(r) {
-            var cid = s(r && r.cut_id);
+            var cid = closeStr(r && r.cut_id);
             if (!cid) return;
-            var pid = s(r.supply_position_id);
+            var pid = closeStr(r.supply_position_id);
             if (pid) posWithCut[pid] = true;
             // строка на обеспечение: резка закончена, только если «Закончено» есть во всех её строках
-            var done = s(r.cut_end_date) !== '';
+            var done = closeStr(r.cut_end_date) !== '';
             cutEnd[cid] = hasOwn(cutEnd, cid) ? (cutEnd[cid] && done) : done;
-            var oid = s(r.order_id) || posOrder[pid] || '';
+            var oid = closeStr(r.order_id) || posOrder[pid] || '';
             if (oid) (orderCuts[oid] || (orderCuts[oid] = {}))[cid] = true;
         });
         var orderSleeves = {};
         (src.checkSleeves ? (src.sleeves || []) : []).forEach(function(r) {
-            var ready = s(r && r.sleeve_ready);
+            var ready = closeStr(r && r.sleeve_ready);
             if (ready !== '' && ready !== '0') return;   // готовые втулки не режут (#3340)
-            var oid = posOrder[s(r && r.position_id)];
-            if (oid) (orderSleeves[oid] || (orderSleeves[oid] = [])).push(s(r.finished) !== '');
+            var oid = posOrder[closeStr(r && r.position_id)];
+            if (oid) (orderSleeves[oid] || (orderSleeves[oid] = [])).push(closeStr(r.finished) !== '');
         });
         var gpById = {}, cutGps = {};
-        function link(cid, gid) { if (cid && gid) (cutGps[cid] || (cutGps[cid] = {}))[gid] = true; }
+        function linkCutGp(cid, gid) { if (cid && gid) (cutGps[cid] || (cutGps[cid] = {}))[gid] = true; }
         (src.gp || []).forEach(function(r) {
-            var gid = s(r && r.gp_id);
+            var gid = closeStr(r && r.gp_id);
             if (!gid) return;
             gpById[gid] = r;
-            link(s(r.task_id), gid);
+            linkCutGp(closeStr(r.task_id), gid);
         });
-        (src.strips || []).forEach(function(r) { link(s(r && r.cut_id), s(r && r.gp_id)); });
+        (src.strips || []).forEach(function(r) { linkCutGp(closeStr(r && r.cut_id), closeStr(r && r.gp_id)); });
 
         var close = [], kept = {};
-        function keep(reason) { kept[reason] = (kept[reason] || 0) + 1; }
+        function keepOpen(reason) { kept[reason] = (kept[reason] || 0) + 1; }
         orderIds.sort(function(a, b) { return (Number(a) - Number(b)) || (a < b ? -1 : a > b ? 1 : 0); });
         orderIds.forEach(function(oid) {
             var o = orders[oid];
             if (ORDER_CLOSED_STATUSES.indexOf(o.status) >= 0) return;
             var cuts = Object.keys(orderCuts[oid] || {});
-            if (!cuts.length) { keep('нет резок'); return; }
+            if (!cuts.length) { keepOpen('нет резок'); return; }
             if (!Object.keys(o.positions).every(function(p) { return posWithCut[p]; })) {
-                keep('есть позиция без резок'); return;
+                keepOpen('есть позиция без резок'); return;
             }
-            if (!cuts.every(function(c) { return cutEnd[c]; })) { keep('резки не закончены'); return; }
+            if (!cuts.every(function(c) { return cutEnd[c]; })) { keepOpen('резки не закончены'); return; }
             var sleeves = orderSleeves[oid] || [];
-            if (src.checkSleeves && !sleeves.every(Boolean)) { keep('втулки не закончены'); return; }
+            if (src.checkSleeves && !sleeves.every(Boolean)) { keepOpen('втулки не закончены'); return; }
             var gps = {};
             cuts.forEach(function(c) {
                 Object.keys(cutGps[c] || {}).forEach(function(g) {
-                    var go = s(gpById[g] && gpById[g].gp_order_id);
+                    var go = closeStr(gpById[g] && gpById[g].gp_order_id);
                     if (go && go !== oid) return;   // партия ГП другого заказа той же резки
                     gps[g] = true;
                 });
@@ -3120,9 +3120,9 @@
             var gpIds = Object.keys(gps);
             var unpacked = gpIds.some(function(g) {
                 var row = gpById[g];
-                return row && num(row.gp_packed) < num(row.gp_fact);
+                return row && closeNum(row.gp_packed) < closeNum(row.gp_fact);
             });
-            if (unpacked) { keep('упаковка не закончена'); return; }
+            if (unpacked) { keepOpen('упаковка не закончена'); return; }
             close.push({ id: oid, no: o.no, cuts: cuts.length, sleeves: sleeves.length, gps: gpIds.length });
         });
         return { close: close, kept: kept };
