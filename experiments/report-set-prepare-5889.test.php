@@ -44,6 +44,7 @@ function mysqli_fetch_array($sql){
 	return NULL;
 }
 function getJsonVal($k, $json){ $a = json_decode($json, TRUE); return $a[$k]; }
+function Boolean_Store_Val($v){ $b = strtolower(trim((string)$v)); return $b === "" ? "" : (in_array($b, array("-1", "0", "false"), TRUE) ? "-1" : "1"); }
 
 eval("namespace SetPrepare5889; ?>".file_get_contents(__DIR__."/../include/report_set.php"));
 
@@ -119,6 +120,23 @@ eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4101"), 0, $su, $need), "
 $link($out);
 eq(Report_set_target(5, "a", array("ia" => 9, "sa" => "4101"), 0, $su, $need), array(9, FALSE, 30, NULL, NULL, NULL), "связанная: запись есть — обычное обновление");
 $su = NULL; $need = NULL;
+
+# 2б. Автоссылка — по флагу запроса LinkCreated (решение владельца 05.12: «флаг»). Без флага сборка
+# JOIN связь не запоминает: SET создаёт запись связанной таблицы как раньше, up=1 без ссылки.
+$joinFor = function($flag){
+	reps();
+	if($flag !== NULL)
+		$GLOBALS["STORED_REPS"][5]["rep_params"]["LinkCreated"] = $flag;
+	Report_set_link_join(5, "a1130", "out", 1132, "a1100.id", 1);
+	return isset($GLOBALS["STORED_REPS"][5]["LINK"]["a1130"]);
+};
+eq($joinFor(NULL), FALSE, "автоссылка: флага нет — связь не запоминается");
+eq($joinFor("-1"), FALSE, "автоссылка: флаг снят (-1) — связь не запоминается");
+eq($joinFor(""), FALSE, "автоссылка: флаг пустой — связь не запоминается");
+eq($joinFor("1"), TRUE, "автоссылка: флаг стоит — связь запомнена");
+reps();
+Report_set_link_join(5, "a1130", "manual", 0, "", 0);
+eq(isset($GLOBALS["STORED_REPS"][5]["LINK"]["a1130"]), FALSE, "автоссылка: без флага и JOIN ON — причины в превью нет");
 
 # 3. Ссылка
 reps();

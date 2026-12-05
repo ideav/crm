@@ -43,8 +43,8 @@ stand('главная таблица подчинённая (Позиция): р
   assert.deepEqual(diff, NOTHING);
 });
 
-stand('флаг и SET связанной таблицы: заказ, затем Клиент со ссылкой — уже для найденной строки', async () => {
-  const { diff } = await run([orderQ(FLAG, "'З-9'", [{ f: 1130, name: 'client', set: "'Новый'" }])]);
+stand('флаги CreateIfEmpty и LinkCreated, SET связанной таблицы: заказ, затем Клиент со ссылкой — уже для найденной строки', async () => {
+  const { diff } = await run([orderQ({ ...FLAG, LinkCreated: 1 }, "'З-9'", [{ f: 1130, name: 'client', set: "'Новый'" }])]);
   assert.deepEqual(diff, byCore({
     main: only({ added: ['#1: up=1 ord=1 t=1100 val=З-9', '#2: up=#1 ord=1 t=1111 val=новый',
       '#3: up=1 ord=1 t=1130 val=Новый', '#4: up=#1 ord=1 t=#3 val=1132'] }),
