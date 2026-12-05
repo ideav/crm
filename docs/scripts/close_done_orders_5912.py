@@ -4,7 +4,7 @@
 # Заказ закрывается (Статус заказа 16316 = «Выполнен»), если одновременно:
 #   1. у каждой позиции заказа есть резка, и у каждой резки заказа заполнено «Закончено»
 #      (`cut_end_date` отчёта cut_planning);
-#   2. у каждой «Задачи на втулки» позиций заказа заполнено «Закончено» (`finished` отчёта
+#   2. [выключено, CHECK_SLEEVES=1 — включить] у каждой «Задачи на втулки» позиций заказа заполнено «Закончено» (`finished` отчёта
 #      sleeve_tasks); задачи на готовые втулки (`sleeve_ready`) не считаются — их не режут (#3340);
 #   3. у каждой «Партии ГП» резок заказа «Упаковано шт» не меньше «Кол-во факт»
 #      (отчёт gp_pack, колонки gp_fact / gp_packed — их добавляет режим --report);
@@ -30,6 +30,9 @@ APPLY = '--apply' in sys.argv
 REPORT_MODE = '--report' in sys.argv
 MIN_AGE_DAYS = int(os.environ.get('MIN_AGE_DAYS', '30'))
 ONLY = set(x for x in os.environ.get('ONLY', '').split(',') if x)
+# Условие по втулкам выключено по решению владельца (чат 05.12.2026): резку не закончить без
+# готовых втулок — их не на что мотать. Вернуть: CHECK_SLEEVES=1.
+CHECK_SLEEVES = os.environ.get('CHECK_SLEEVES', '0') == '1'
 REQ_ORDER_STATUS = '16316'
 STATUS_DONE = 'Выполнен'
 CLOSED = ('Выполнен', 'Отменён')
@@ -220,7 +223,7 @@ def main():
             kept['резки не закончены'] += 1
             continue
         sleeves = order_sleeves.get(oid, [])
-        if not all(done for _, done in sleeves):
+        if CHECK_SLEEVES and not all(done for _, done in sleeves):
             kept['втулки не закончены'] += 1
             continue
         gps = set()
@@ -238,7 +241,8 @@ def main():
             continue
         to_close.append((oid, o['no'], max(o['dates']), len(cuts), len(sleeves), len(gps)))
 
-    print('=== #5912: заказы к закрытию в %s (старше %d дней, граница %s) ===' % (DB, MIN_AGE_DAYS, border))
+    print('=== #5912: заказы к закрытию в %s (старше %d дней, граница %s; втулки %s) ===' % (
+        DB, MIN_AGE_DAYS, border, 'проверяются' if CHECK_SLEEVES else 'не проверяются'))
     for oid, no, last, nc, ns, ng in to_close:
         print('  заказ %-8s № %-7s последняя дата %s · резок %d, задач на втулки %d, партий ГП %d'
               % (oid, no, last.strftime('%d.%m.%Y'), nc, ns, ng))
