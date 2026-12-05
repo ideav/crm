@@ -683,6 +683,8 @@ function Queue_accept($list, $batch){
             Mail_parse_recipients($v["job"]["to"]);	# неверный адрес — 400 сейчас, а не шесть попыток потом
         if(!Queue_channel_allowed($v["job"]["channel"]))
             my_die(($batch ? "jobs[$i]: " : "").t9n("[RU]Нет права на канал ".$v["job"]["channel"]."[EN]no right to the channel ".$v["job"]["channel"]), "403 Forbidden");
+        if($v["job"]["channel"] === "mail" && (isset($v["job"]["rec"]) || isset($v["job"]["req"])))
+            Mail_attach_record(isset($v["job"]["rec"]) ? $v["job"]["rec"] : 0, isset($v["job"]["req"]) ? $v["job"]["req"] : 0);	# нет файла или права — 400/403 сейчас, как у _mail
         $valid[] = $v;
     }
     $uid = isset($GLOBALS["GLOBAL_VARS"]["user_id"]) ? (int)$GLOBALS["GLOBAL_VARS"]["user_id"] : 0;
