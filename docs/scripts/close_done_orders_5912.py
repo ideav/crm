@@ -8,10 +8,10 @@
 #      sleeve_tasks); задачи на готовые втулки (`sleeve_ready`) не считаются — их не режут (#3340);
 #   3. у каждой «Партии ГП» резок заказа «Упаковано шт» не меньше «Кол-во факт»
 #      (отчёт gp_pack, колонки gp_fact / gp_packed — их добавляет режим --report);
-# и заказ старше MIN_AGE_DAYS дней: самая поздняя из дат «Дата согласования» заказа и его позиций
-# раньше сегодняшнего дня минус MIN_AGE_DAYS. Нет ни одной даты согласования — берётся «Дата
-# создания» заказа (на стенде ateh1 она равна дате копирования базы и для возраста не годится).
-# Заказ без единой даты не закрываем (возраст неизвестен).
+# и последняя резка заказа закончена больше MIN_AGE_DAYS дней назад: самое позднее «Закончено» его
+# резок раньше сегодняшнего дня минус MIN_AGE_DAYS. Закрытый заказ уходит из positions_list (#5917),
+# а планировщик показывает прошлое за месяц: заказ, законченный в этом месяце, должен остаться
+# видимым (решение владельца 06.12.2026). Дата «Закончено» не читается — заказ не закрываем.
 # Резка, обслуживающая несколько заказов, держит открытыми их все, пока не закончена.
 #
 # Запуск:
@@ -19,6 +19,9 @@
 #   ... --report --apply      — добавить колонки в gp_pack
 #   ...                       — dry-run: список заказов к закрытию и причины, почему остальные открыты
 #   ... --apply               — записать статус «Выполнен»
+#   ... --reopen [--apply]    — снять «Выполнен» с заказов, чья последняя резка закончена менее
+#                               MIN_AGE_DAYS дней назад (откат закрытий по старому правилу; до
+#                               фильтра orders_list по статусу — иначе закрытых в отчёте нет)
 # Переменные: MIN_AGE_DAYS (по умолчанию 30), ONLY=<id заказа,…> — ограничить список.
 
 import os, sys, json, time, datetime, urllib.request, urllib.parse
@@ -28,6 +31,7 @@ DB = os.environ.get('DB', 'https://ideav.ru/ateh').rstrip('/')
 TOKEN = os.environ.get('TOKEN', '')
 APPLY = '--apply' in sys.argv
 REPORT_MODE = '--report' in sys.argv
+REOPEN = '--reopen' in sys.argv
 MIN_AGE_DAYS = int(os.environ.get('MIN_AGE_DAYS', '30'))
 ONLY = set(x for x in os.environ.get('ONLY', '').split(',') if x)
 # Условие по втулкам выключено по решению владельца (чат 05.12.2026): резку не закончить без
@@ -156,19 +160,13 @@ def main():
     for r in orders_rows:
         oid = r.get('order_id')
         o = orders.setdefault(oid, {'no': r.get('order_no'), 'status': r.get('order_status') or '',
-                                    'dates': [], 'positions': set()})
-        for k in ('order_approved', 'position_approved'):
-            d = parse_date(r.get(k))
-            if d:
-                o['dates'].append(d)
-        d = parse_date(r.get('order_created'))
-        if d:
-            o.setdefault('created', []).append(d)
+                                    'positions': set()})
         if r.get('position_id'):
             o['positions'].add(r['position_id'])
             pos_order[r['position_id']] = oid
 
     cut_end = {}
+    cut_end_day = {}
     order_cuts = defaultdict(set)
     pos_with_cut = set()
     for r in cuts_rows:
@@ -176,6 +174,7 @@ def main():
         if r.get('supply_position_id'):
             pos_with_cut.add(r['supply_position_id'])
         cut_end[cid] = bool((r.get('cut_end_date') or '').strip())
+        cut_end_day[cid] = parse_date(r.get('cut_end_date'))
         oid = r.get('order_id') or pos_order.get(r.get('supply_position_id'))
         if oid:
             order_cuts[oid].add(cid)
@@ -198,21 +197,18 @@ def main():
     today = datetime.date.today()
     border = today - datetime.timedelta(days=MIN_AGE_DAYS)
     to_close, kept = [], defaultdict(int)
-    for o in orders.values():
-        if not o['dates']:
-            o['dates'] = o.get('created', [])     # «Дата создания» — только без дат согласования
     for oid, o in sorted(orders.items(), key=lambda x: int(x[0])):
         if ONLY and oid not in ONLY:
             continue
+        cuts = order_cuts.get(oid, set())
+        ends = [cut_end_day.get(c) for c in cuts]
+        last = max(ends) if cuts and all(ends) else None
+        if REOPEN:
+            if o['status'] == STATUS_DONE and last is not None and last >= border:
+                to_close.append((oid, o['no'], last, len(cuts), 0, 0))
+            continue
         if o['status'] in CLOSED:
             continue
-        if not o['dates']:
-            kept['нет дат заказа'] += 1
-            continue
-        if max(o['dates']) >= border:
-            kept['моложе %d дней' % MIN_AGE_DAYS] += 1
-            continue
-        cuts = order_cuts.get(oid, set())
         if not cuts:
             kept['нет резок'] += 1
             continue
@@ -221,6 +217,12 @@ def main():
             continue
         if not all(cut_end.get(c) for c in cuts):
             kept['резки не закончены'] += 1
+            continue
+        if last is None:
+            kept['дата «Закончено» не читается'] += 1
+            continue
+        if last >= border:
+            kept['закончен менее %d дней назад' % MIN_AGE_DAYS] += 1
             continue
         sleeves = order_sleeves.get(oid, [])
         if CHECK_SLEEVES and not all(done for _, done in sleeves):
@@ -239,25 +241,28 @@ def main():
         if unpacked:
             kept['упаковка не закончена'] += 1
             continue
-        to_close.append((oid, o['no'], max(o['dates']), len(cuts), len(sleeves), len(gps)))
+        to_close.append((oid, o['no'], last, len(cuts), len(sleeves), len(gps)))
 
-    print('=== #5912: заказы к закрытию в %s (старше %d дней, граница %s; втулки %s) ===' % (
-        DB, MIN_AGE_DAYS, border, 'проверяются' if CHECK_SLEEVES else 'не проверяются'))
+    if REOPEN:
+        print('=== #5912: «%s» снять (последняя резка закончена после %s) в %s ===' % (STATUS_DONE, border, DB))
+    else:
+        print('=== #5912: заказы к закрытию в %s (последняя резка закончена раньше %s; втулки %s) ===' % (
+            DB, border, 'проверяются' if CHECK_SLEEVES else 'не проверяются'))
     for oid, no, last, nc, ns, ng in to_close:
-        print('  заказ %-8s № %-7s последняя дата %s · резок %d, задач на втулки %d, партий ГП %d'
-              % (oid, no, last.strftime('%d.%m.%Y'), nc, ns, ng))
-    print('  ИТОГО к закрытию: %d' % len(to_close))
+        print('  заказ %-8s № %-7s последняя резка закончена %s · резок %d, задач на втулки %d, партий ГП %d'
+              % (oid, no, last.strftime('%d.%m.%Y') if last else '?', nc, ns, ng))
+    print('  ИТОГО %s: %d' % ('снять статус' if REOPEN else 'к закрытию', len(to_close)))
     print('  остаются открытыми:', dict(kept))
     if not APPLY or not to_close:
         if to_close:
-            print('\nDRY-RUN. Записать статус «%s»: добавьте --apply' % STATUS_DONE)
+            print('\nDRY-RUN. Записать: добавьте --apply')
         return
 
-    status_id = None
+    status_id = '' if REOPEN else None
     for r in _req('GET', 'object/16314?JSON_DATA=1&LIMIT=0,100'):
-        if (r.get('r') or [''])[0] == STATUS_DONE:
+        if not REOPEN and (r.get('r') or [''])[0] == STATUS_DONE:
             status_id = str(r['i'])
-    if not status_id:
+    if status_id is None:
         raise SystemExit('в справочнике статусов заказа нет «%s»' % STATUS_DONE)
     ensure_xsrf()
     done = 0
@@ -267,7 +272,7 @@ def main():
         if done % 50 == 0:
             print('  записано', done)
         time.sleep(0.05)
-    print('  записано статусов «%s»: %d' % (STATUS_DONE, done))
+    print('  записано %s: %d' % ('снятий статуса' if REOPEN else 'статусов «%s»' % STATUS_DONE, done))
 
 
 if __name__ == '__main__':

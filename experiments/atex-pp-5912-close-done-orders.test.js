@@ -10,6 +10,10 @@
 // Чистая часть — `ordersToClose` (00-core-data.js): по строкам отчётов orders_list, cut_planning,
 // sleeve_tasks, gp_pack и cut_strips решает, какие заказы закрыть. Таблица «входы × ожидание».
 //
+// Возраст: закрывается заказ, чья последняя резка закончена больше месяца назад — решение
+// владельца (чат 06.12.2026): «закрывать заказы надо только те, что старше месяца - иначе их не
+// видно в истории планировщика. Историю ограничить одним месяцем».
+//
 // Run with: node experiments/atex-pp-5912-close-done-orders.test.js
 //
 // rules: ORDER-auto-close
@@ -247,6 +251,76 @@ function loud() { console.warn = origWarn; console.error = origErr; }
     await c.closeDoneOrders();
     loud();
     assertEqual(c.writes.length, 1, 'контроллер по умолчанию: sleeve_tasks не прочитан — закрытию не мешает');
+
+    // ── возраст (#5912, 06.12.2026): последняя резка закончена больше 30 дней назад ──
+    var DAY = 86400;
+    var NOW = 1764000000 * 1000;   // «сейчас» = день окончания резок базового мира
+    function aged(days1, days2) {
+        var x = world();
+        x.cuts[0].cut_end_date = String(1764000000 - days1 * DAY);
+        x.cuts[1].cut_end_date = String(1764000000 - days2 * DAY);
+        x.now = NOW;
+        return x;
+    }
+    assertEqual(closedIds(aged(40, 31)), ['10'], 'возраст: обе резки закончены больше 30 дней назад — закрыть');
+    var r = planning.ordersToClose(aged(40, 10));
+    assertEqual([r.close.length, r.kept], [0, { 'закончен менее 30 дней назад': 1 }],
+        'возраст: последняя резка закончена 10 дней назад — заказ открыт (виден в истории)');
+    assertEqual(closedIds(aged(40, 30)), [], 'возраст: ровно 30 дней — ещё в истории, не закрываем');
+    w = aged(40, 40); w.cuts[1].cut_end_date = 'вчера';
+    r = planning.ordersToClose(w);
+    assertEqual(r.kept, { 'день «Закончено» не читается': 1 }, 'возраст: «Закончено» не читается — не закрываем');
+    w = aged(40, 10); w.minAgeDays = 5;
+    assertEqual(closedIds(w), ['10'], 'возраст: minAgeDays меняет порог');
+    w = aged(1, 1); delete w.now;
+    assertEqual(closedIds(w), ['10'], 'возраст: без now условие не проверяется');
+
+    // контроллер: orders_list только открытых заказов, возраст считается от «сейчас»
+    quiet();
+    w = world();
+    c = makeCtl(w);
+    await c.closeDoneOrders();
+    loud();
+    assertEqual(c.gets.filter(function(g) { return g.indexOf('report/orders_list') === 0; })
+        .map(function(g) { return /[?&]FR_order_open=1(&|$)/.test(g); }), [true],
+        'контроллер: orders_list читается с FR_order_open=1');
+    quiet();
+    w = world(); w.cuts.forEach(function(x) { x.cut_end_date = String(Math.floor(Date.now() / 1000) - 3 * DAY); });
+    c = makeCtl(w);
+    await c.closeDoneOrders();
+    loud();
+    assertEqual(c.writes.length, 0, 'контроллер: заказ, законченный 3 дня назад, не закрывается');
+
+    // права: диспетчер ateh1 — «Заказ» READ, «Статус заказа» WRITE
+    function meta(tableGrant, reqGrant) {
+        var m = JSON.parse(JSON.stringify(ORDER_META));
+        m.granted = tableGrant;
+        if (reqGrant) m.reqs[0].granted = reqGrant;
+        return [m];
+    }
+    quiet();
+    c = makeCtl(world(), { meta: meta('READ', 'WRITE') });
+    await c.closeDoneOrders();
+    loud();
+    assertEqual(c.writes.length, 1, 'права: «Заказ» READ + «Статус заказа» WRITE — закрывает');
+    quiet();
+    c = makeCtl(world(), { meta: meta('WRITE', 'READ') });
+    await c.closeDoneOrders();
+    loud();
+    assertEqual(c.writes.length, 0, 'права: «Статус заказа» READ — пропуск, даже при WRITE на «Заказ»');
+    quiet();
+    c = makeCtl(world(), { meta: meta('READ') });
+    await c.closeDoneOrders();
+    loud();
+    assertEqual(c.writes.length, 0, 'права: «Заказ» READ без гранта на статус — пропуск');
+
+    // история — месяц
+    assertEqual(planning.HISTORY_DAYS, 30, 'история: HISTORY_DAYS = 30');
+    var minIso = planning.historyMinISO();
+    assertEqual(planning.clampHistoryISO('2001-01-01'), minIso, 'история: дата раньше месяца → начало истории');
+    assertEqual(planning.clampHistoryISO('2999-01-01'), '2999-01-01', 'история: будущее не трогаем');
+    assertEqual(planning.clampHistoryISO(minIso), minIso, 'история: граница остаётся');
+    assertEqual(planning.clampHistoryISO(''), '', 'история: пустая дата остаётся пустой');
 
     console.log('\n' + passed + '/' + total + ' проверок');
 })();

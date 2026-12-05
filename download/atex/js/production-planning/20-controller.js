@@ -114,6 +114,10 @@
         // #5912: какие заказы закрыть («Выполнен») при загрузке — резки, втулки и упаковка готовы.
         // Проверяется `experiments/atex-pp-5912-close-done-orders.test.js`.
         ordersToClose: ordersToClose,
+        // #5912: история планировщика — HISTORY_DAYS дней назад (фильтр «С — По», стрелки).
+        HISTORY_DAYS: HISTORY_DAYS,
+        historyMinISO: historyMinISO,
+        clampHistoryISO: clampHistoryISO,
         // #5293: закрыто не полностью («Пропуск»/«Прекратить» до последнего прохода).
         // Проверяется `experiments/atex-pp-5293-short-closed.test.js`.
         shortClosedRuns: shortClosedRuns,       // { done, planned, rest } либо null
@@ -14346,16 +14350,18 @@
         statusFilter.options[0].textContent = 'Все статусы';
         // #3599 п.2: дата плана ДИАПАЗОНОМ «С — По» (два поля, между ними дефис). Диапазон
         // фильтрует отображение очереди; «С» (filter.date) остаётся базой генерации/планирования.
-        var dateFrom = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.date || '', title: 'С (дата плана, от)' });
-        var dateTo = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.dateTo || '', title: 'По (дата плана, до)' });
+        // #5912: история — месяц: раньше historyMinISO() выбрать нельзя (min у полей + зажим в change).
+        var historyMin = historyMinISO();
+        var dateFrom = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.date || '', min: historyMin, title: 'С (дата плана, от; история — ' + HISTORY_DAYS + ' дней)' });
+        var dateTo = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.dateTo || '', min: historyMin, title: 'По (дата плана, до)' });
         function applyDateRange() {
             self.selectedCutId = null;   // #3349: очищать панель «Связанные позиции»
             self.renderQueue();
             self.renderLink();
         }
-        dateFrom.addEventListener('change', function() { self.filter.date = dateFrom.value; applyDateRange(); });
+        dateFrom.addEventListener('change', function() { self.filter.date = clampHistoryISO(dateFrom.value); applyDateRange(); });
         dateTo.addEventListener('change', function() {
-            self.filter.dateTo = dateTo.value;
+            self.filter.dateTo = clampHistoryISO(dateTo.value);
             // При смене «По»: если «С» оказалась ПОЗЖЕ «По» — подтягиваем «С» к «По» (не
             // оставляем перевёрнутый диапазон). renderQueue перерисует поле «С» новым значением.
             var to = String(self.filter.dateTo || '').trim();
@@ -14367,7 +14373,9 @@
         });
         // #3508 п.1 / #3599: стрелки ‹/› двигают ВЕСЬ диапазон на ±1 день (ширина окна сохраняется).
         function shiftFilterDate(delta) {
-            self.filter.date = shiftPlanDate(self.filter.date || todayISO(), delta);
+            var from = shiftPlanDate(self.filter.date || todayISO(), delta);
+            if (delta < 0 && from < historyMinISO()) return;   // #5912: раньше месяца истории не листаем
+            self.filter.date = from;
             self.filter.dateTo = shiftPlanDate(self.filter.dateTo || self.filter.date || todayISO(), delta);
             applyDateRange();
         }
@@ -15926,6 +15934,10 @@
     // (но потом вернем!), нельзя отметить резку без готовых втулок - не на что мотать». Вернуть —
     // поставить true: проверка sleeve_tasks в ordersToClose и её тесты на месте.
     var CLOSE_ORDERS_CHECK_SLEEVES = false;
+    // Закрываются только заказы, чья последняя резка закончена больше месяца назад — решение
+    // владельца 06.12.2026: «закрывать заказы надо только те, что старше месяца - иначе их не видно
+    // в истории планировщика. Историю ограничить одним месяцем» (HISTORY_DAYS, 00-core-data.js).
+    var CLOSE_ORDERS_MIN_AGE_DAYS = HISTORY_DAYS;
     AtexProductionPlanning.prototype.closeDoneOrders = function() {
         var self = this;
         var checkSleeves = (typeof this.closeOrdersCheckSleeves === 'boolean')
@@ -15937,8 +15949,11 @@
             console.log(tag, 'нет таблицы «Заказ» с реквизитом «Статус заказа» в метаданных роли — пропуск');
             return Promise.resolve([]);
         }
-        if (orderMeta.granted && orderMeta.granted !== 'WRITE') {
-            console.log(tag, 'у роли нет права записи в «Заказ» — пропуск');
+        // Право — на реквизит «Статус заказа», если он выдан отдельно (диспетчер на ateh1: «Заказ» READ,
+        // «Статус заказа» WRITE — docs/scripts/apply_dispatcher_status_grants_5912.py), иначе на таблицу.
+        var granted = statusReq.granted || orderMeta.granted;
+        if (granted && granted !== 'WRITE') {
+            console.log(tag, 'у роли нет права записи «Статуса заказа» — пропуск');
             return Promise.resolve([]);
         }
         var cuts = this.cutPlanningRows, sleeves = this.sleeveTaskRows, strips = this.cutStripRows;
@@ -15953,7 +15968,9 @@
             return Promise.resolve([]);
         }
         return Promise.all([
-            this.getJson(S.report('ordersList')),
+            // только открытые заказы: колонка order_open (docs/scripts/orders_list_open_flag_5912.py);
+            // без фильтра отчёт отдаёт и закрытые — их читает экран «Заказы»
+            this.getJson(S.report('ordersList', { FR_order_open: 1 })),
             this.getJson(S.report('gpPack'))
         ]).then(function(res) {
             var orders = res[0], gp = res[1];
@@ -15972,7 +15989,7 @@
                 return [];
             }
             var verdict = ordersToClose({ orders: orders, cuts: cuts, sleeves: sleeves || [], gp: gp, strips: strips,
-                checkSleeves: checkSleeves });
+                checkSleeves: checkSleeves, now: controllerNowMs(self), minAgeDays: CLOSE_ORDERS_MIN_AGE_DAYS });
             console.log(tag, 'к закрытию:', verdict.close.length, ', остаются открытыми:', verdict.kept);
             if (!verdict.close.length) return [];
             return self.getJson('object/' + statusReq.ref + '/?JSON_OBJ&LIMIT=0,100').then(function(rows) {
