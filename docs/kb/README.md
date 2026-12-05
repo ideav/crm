@@ -36,6 +36,7 @@
 | Web-socket: живые таблицы, уведомления, события для внешних систем | [realtime.md](realtime.md) | ws-server, /ws, ws_auth, _m_notify, Ws_notify, IntegramWS, subscribe, onNotify, live, liveAttach, rows, shown, feed, fp, masked, плашка «Добавлено N», маски подписчика, INTEGRAM_WS_* , WS_CORE_URL, push, HMAC, 4401, nginx Upgrade |
 | Пуши мобильного приложения (gram-mobile, FCM) | [push.md](push.md) | push, FCM, gram-mobile, _push_token, _push_tokens, INTEGRAM_FCM_CREDENTIALS_JSON, INTEGRAM_FCM_PROJECT_ID, Push_notify, Push_flush, UNREGISTERED, platform android ios, revoke |
 | Почта приложения (SMTP клиента) | [mail.md](mail.md) | _mail, Почта для отправки, пароль приложения, AES-GCM шифрование, грант на таблицу, лимит в час, вложение, rec+req, STARTTLS |
+| Очередь отправок (mail/http/telegram в фоне) | [queue.md](queue.md) | _queue, 202, key, «Очередь», queue-worker.php, _queue/run, HMAC, повторы, обратный вызов, async=1 у _mail |
 | Иерархический OLTP (разрезы) | [hierarchical-oltp.md](hierarchical-oltp.md) | разрез, частотность групп, накопитель меры, агрегаты, up-уровни |
 
 **Соседние справочники (не дублируем — ссылаемся):**
@@ -50,6 +51,7 @@
 
 | Симптом / ключ | Тема | Файл |
 |---|---|---|
+| задания `/_queue` стоят «Ожидает», воркер молчит | нет строки крона воркера, `--base` не тот сайт или разные секреты подписи (`logs/_queue/.secret`); проверка — `queue-worker.php --once` | [queue.md](queue.md) |
 | откат импорта пишет «удалено N, осталось 0», а таблицы остались в базе | отказ `_d_del` приходит текстом при HTTP 200 даже с JSON=1 — не-JSON ответ не успех; перед таблицей снимать её ref-тип (`referenced`) | [schema.md](schema.md) |
 | `object/{подчинённая}?JSON_OBJ` отдаёт 0 записей | без `F_U` листинг = дети корня; `F_U=0` — все записи типа | [crud.md](crud.md) |
 | ссылка, перенесённая по `reqs[i].ref_id`, ведёт не туда | `ref` = таблица-цель, `ref_id` = строка-определение ссылки | [schema.md](schema.md) |
