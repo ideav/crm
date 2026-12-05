@@ -52,6 +52,8 @@ foreach(array("Boolean_Store_Val", "Report_tx_begin", "Report_tx_commit", "Repor
     try{ $code .= extract_function_source($source, $fn)."\n"; }
     catch(\Exception $e){ fwrite(STDERR, "FAIL: ".$e->getMessage()." — в index.php нет функции\n"); exit(1); }
 }
+# #5889: Report_tx_begin спрашивает Report_set_commits из include/report_set.php
+$code .= extract_function_source(file_get_contents(__DIR__."/../include/report_set.php"), "Report_set_commits")."\n";
 eval($code);
 
 # ---- проверки ---------------------------------------------------------------------------
