@@ -445,10 +445,17 @@ function Report_set_on($id, $key, $typ, $p, $par_alias, $master, $moveFilter,
 #   out — исходная ссылается на связанную: up = исходная, t = новая;
 #   in  — связанная ссылается на исходную: up = новая, t = исходная.
 
+# Включается флагом запроса LinkCreated (BOOLEAN, ищется по имени, как InTransaction). Без флага
+# сборка JOIN связь не запоминает: SET создаёт запись связанной таблицы up=1 без ссылки.
+# На это рассчитаны запросы, которые каждый раз создают новую запись
+# (cron_regular базы solutions, #5850): прошлая запись без ссылки в выборку не попадает.
+
 # Сборка JOIN: таблица $par_alias присоединена к исходной. $src — выражение id исходной записи во
 # внешнем SELECT, $refs — сколько реквизитов-ссылок между таблицами (больше одного и реквизит не
 # выбран колонкой — связь неоднозначна). $dir = manual — JOIN задан в запросе вручную.
 function Report_set_link_join($id, $par_alias, $dir, $req, $src, $refs){
+	if(!Report_flag($id, "LinkCreated"))
+		return;
 	$link = array("dir" => $dir, "req" => (int)$req, "src" => $src);
 	if($dir === "manual")
 		$link["skip"] = "таблица присоединена условием JOIN ON, ссылку не поставить";
@@ -548,9 +555,14 @@ function Report_set_link_lock($id){
 
 # Стоит ли у запроса флаг CreateIfEmpty
 function Report_set_empty_flag($id){
-	if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["CreateIfEmpty"]))
+	return Report_flag($id, "CreateIfEmpty");
+}
+
+# Стоит ли у запроса флаг-реквизит $name (BOOLEAN)
+function Report_flag($id, $name){
+	if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"][$name]))
 		return FALSE;
-	return Boolean_Store_Val(trim((string)$GLOBALS["STORED_REPS"][$id]["rep_params"]["CreateIfEmpty"])) === "1";
+	return Boolean_Store_Val(trim((string)$GLOBALS["STORED_REPS"][$id]["rep_params"][$name])) === "1";
 }
 
 # Создать запись на пустой выборке. $master — главная таблица запроса, $exe — верхнее исполнение
