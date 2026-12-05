@@ -1,5 +1,5 @@
 # Очередь отправок (/_queue): письма, вебхуки, Telegram в фоне
-> Часть базы знаний Integram. Индекс: [docs/kb/README.md](README.md). ТЗ: [docs/api-queue-tz.md](../api-queue-tz.md) §4.
+> Часть базы знаний Integram. Индекс: [docs/kb/README.md](README.md). ТЗ: [docs/api-queue-tz.md](../api-queue-tz.md) §4. Тест-план — [api-queue-test-plan.md](../api-queue-test-plan.md).
 
 ## На пальцах (для человека)
 Приложение ставит задание «отправить письмо / дёрнуть вебхук / написать в Telegram» и
