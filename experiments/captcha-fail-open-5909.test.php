@@ -23,7 +23,8 @@ if(!isset($argv[1])){
         "C2" => "доступность запомнена: пустой токен не стоит запроса",
         "C3" => "через CAPTCHA_STATE_TTL недоступность перепроверяется",
         "A1" => "2 неудачи, без капчи, сервис недоступен, верный пароль — вход",
-        "A2" => "2 неудачи, без капчи, сервис недоступен, неверный пароль — неудача засчитана",
+        "A2" => "2 неудачи, без капчи, сервис недоступен, неверный пароль — неудача засчитана, ответ «нужна капча» как без сбоя",
+        "A7" => "1 неудача, сервис недоступен, неверный пароль — обычный отказ (капча ещё не обязательна)",
         "A3" => "2 неудачи, без капчи, сервис доступен — 403 капча (как было)",
         "A4" => "окно блокировки #1043 при недоступном сервисе — отказ «повторите через N мин»",
         "A5" => "admin при недоступном сервисе — 403 капча",
@@ -74,7 +75,7 @@ foreach(array("USER"=>18, "PASSWORD"=>20, "XSRF"=>40, "TOKEN"=>125, "ACTIVITY"=>
 define("SALT", "salt-5909");
 define("ADMINHASH", sha1($_SERVER["SERVER_NAME"].$z."master-5909"));
 define("SMARTCAPTCHA_SERVER_KEY", "ysc2_real");
-$down = in_array($case, array("V6", "V8", "C1", "C3", "A1", "A2", "A4", "A5"), TRUE);
+$down = in_array($case, array("V6", "V8", "C1", "C3", "A1", "A2", "A4", "A5", "A7"), TRUE);
 define("SMARTCAPTCHA_VALIDATE_URL", $down ? "http://127.0.0.1:1/validate" : "http://127.0.0.1:$port/validate");
 
 class Died extends Exception { public $payload; function __construct($p){ parent::__construct(is_string($p) ? $p : ""); $this->payload = $p; } }
@@ -176,7 +177,10 @@ switch($case){
     case "A1": check(is_login(auth_try("bob", "right", NULL, "2:$t")), "сбой капчи закрыл вход с верным паролем"); break;
     case "A2": $r = auth_try("bob", "wrong", NULL, "2:$t");
         check(!is_login($r), "неверный пароль впустил");
-        check(isset($GLOBALS["UPDATED"][10]) || !empty($GLOBALS["INSERTED"]), "неудача не засчитана — подбор без счётчика"); break;
+        check(isset($GLOBALS["UPDATED"][10]) || !empty($GLOBALS["INSERTED"]), "неудача не засчитана — подбор без счётчика");
+        check(is_captcha_403($r), "ответ отличается от «нужна капча» — сбой капчи виден снаружи: ".json_encode($r, JSON_UNESCAPED_UNICODE)); break;
+    case "A7": $r = auth_try("bob", "wrong", NULL, "1:$t");
+        check(!is_login($r) && !is_captcha_403($r), "до обязательной капчи ответ сменился на «нужна капча»"); break;
     case "A3": check(is_captcha_403(auth_try("bob", "right", NULL, "2:$t")), "при доступном сервисе вошёл без капчи"); break;
     case "A4": $r = auth_try("bob", "right", NULL, "5:$t");
         check(!is_login($r) && !is_captcha_403($r), "окно блокировки не сработало"); break;

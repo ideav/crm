@@ -17410,6 +17410,7 @@ switch($a)  # Check actions, which don't require authentication
 		if(isset($_POST["smart-token"]) && !hasValidTokenCookie() && !Login_captcha_passed())
 			Login_captcha_die();
 		$msg = "";
+		$captchaMasked = FALSE;  # #5909: капчу пропустил сбой сервиса там, где она обязательна
 		$p = isset($_POST["pwd"]) && is_string($_POST["pwd"]) ? $_POST["pwd"] : "";
 		$sql = "SELECT u.id uid, u.val, pwd.id pwd_id, pwd.val pwd, tok.id tok, tok.val token, act.id act, xsrf.id xsrf, retries.id retries_id, retries.val retries
 								FROM $z pwd, $z u LEFT JOIN $z act ON act.up=u.id AND act.t=".ACTIVITY
@@ -17438,6 +17439,7 @@ switch($a)  # Check actions, which don't require authentication
 				Login_locked_die($u, $lockLeft);
 			if(Login_captcha_required($row["retries"]) && !Login_captcha_passed())
 				Login_captcha_die();  # #1139: пароль не сверяем — перебор без капчи не узнаёт ответа
+			$captchaMasked = Login_captcha_required($row["retries"]) && !empty($GLOBALS["CAPTCHA_FAIL_OPEN"]);
 			if(!Pwd_verify($p, $row["pwd"])){
 				incrementRetries($row["uid"], $row["retries_id"], $row["retries"]);
 				$row = false;
@@ -17516,6 +17518,10 @@ switch($a)  # Check actions, which don't require authentication
 			$GLOBALS["GLOBAL_VARS"]["token"] = Admin_token($z);
 			setcookie("idb_$z", Admin_token($z), Auth_cookie_opts(0));
 		}
+		# #5909: при сбое сервиса неверный пароль там, где капча обязательна, получает тот же отказ
+		# «нужна капча», что и без сбоя, — по ответу не видно, что капча не применяется (неудача засчитана)
+		elseif($captchaMasked)
+			Login_captcha_die();
 		elseif(isApi()){
 			header("HTTP/1.0 401 Unauthorized");
 		    api_dump(json_encode(["error" => t9n("[RU]Неверный логин или пароль $u @ $z [EN]Wrong credentials for user $u in $z")
