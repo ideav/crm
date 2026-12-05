@@ -22,6 +22,48 @@
 # Решение «значение не изменилось — не писать» принимается при исполнении: оно сравнивает с
 # отображаемым значением, которое меняют предыдущие операции.
 
+# Применяет ли вызов запроса $id свои изменения: подтверждённый вызов (confirmed) или запрос с
+# EXECUTE, и вызов идёт не в режиме «только выборка». Одно условие на заголовок колонки
+# «Выполнено», применение SET и транзакцию InTransaction.
+function Report_set_commits($id){
+	if(!empty($GLOBALS["REPORT_SELECT_ONLY"]))
+		return FALSE;
+	return isset($_REQUEST["confirmed"]) || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]);
+}
+
+# Режим «только выборка» (#5889, шаг 5): запрос $id исполняется с параметрами $req и только
+# читает. SET не применяется даже у запроса с EXECUTE, InTransaction не открывает транзакцию,
+# запросы, вызванные изнутри, тоже только читают. Состояние запроса $id (план, кеш last_res,
+# данные) на время вызова откладывается и потом возвращается: выборка читает базу заново и
+# не оставляет кеша вызвавшему. Вывод вызова отбрасывается. Ответ — строки выборки
+# ($blocks["_data_col"][$id]: колонка => значения).
+function Report_select_only($id, $req, $block){
+	unset($req["confirmed"], $req["RECORD_COUNT"]);	# RECORD_COUNT завершает запрос ответом-числом
+	$saved = array("request" => $_REQUEST
+		, "rep" => isset($GLOBALS["STORED_REPS"][$id]) ? $GLOBALS["STORED_REPS"][$id] : NULL
+		, "data" => isset($GLOBALS["blocks"]["_data_col"][$id]) ? $GLOBALS["blocks"]["_data_col"][$id] : NULL);
+	$_REQUEST = $req;
+	$GLOBALS["REPORT_SELECT_ONLY"] = (isset($GLOBALS["REPORT_SELECT_ONLY"]) ? $GLOBALS["REPORT_SELECT_ONLY"] : 0) + 1;
+	unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
+	ob_start();
+	try{
+		Compile_Report($id, $block, TRUE, TRUE);
+		return isset($GLOBALS["blocks"]["_data_col"][$id]) && is_array($GLOBALS["blocks"]["_data_col"][$id])
+			? $GLOBALS["blocks"]["_data_col"][$id] : array();
+	}
+	finally{
+		ob_end_clean();
+		if(--$GLOBALS["REPORT_SELECT_ONLY"] <= 0)
+			unset($GLOBALS["REPORT_SELECT_ONLY"]);
+		$_REQUEST = $saved["request"];
+		unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
+		if($saved["rep"] !== NULL)
+			$GLOBALS["STORED_REPS"][$id] = $saved["rep"];
+		if($saved["data"] !== NULL)
+			$GLOBALS["blocks"]["_data_col"][$id] = $saved["data"];
+	}
+}
+
 # План: порядок операций совпадает с порядком записи в базу.
 function Report_set_plan($set_update, $fields){
 	$ops = array();

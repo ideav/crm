@@ -5159,7 +5159,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 #print_r($GLOBALS["STORED_REPS"][$id]);die();
 # If we have an UPDATE, reserve a column for its results report
 		if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])){
-			if(isset($_REQUEST["confirmed"]) || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
+			if(Report_set_commits($id))	# #5889: include/report_set.php
 				$GLOBALS["STORED_REPS"][$id]["head"][] = t9n("[RU]Выполнено[EN]Done");
 			else
 				$GLOBALS["STORED_REPS"][$id]["head"][] = "<a href=\"#\" onclick=\"byId('report').action+='?confirmed';byId('report').submit();event.stopPropagation();\">".t9n("[RU]Выполнить[EN]Commit changes")."</a>";
@@ -6812,8 +6812,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 # Execute UPDATEs
     trace("UPDATEs ".(isset($set_update) ? count($set_update) : 0));
     trace("parents ".print_r($GLOBALS["STORED_REPS"]["parents"], TRUE));
-	if(isset($set_update) && (isset($_REQUEST["confirmed"])	# We have a confirmation to UPDATE
-                    || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))){
+	if(isset($set_update) && Report_set_commits($id)){	# We have a confirmation to UPDATE (#5889: include/report_set.php)
 		if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
 		    check();
 		Report_set_apply($id, $set_update, Report_set_plan($set_update, $fields), $names, isset($curLineOld) ? $curLineOld : NULL, $dsRefs, $new_id_needed);	# #5889: include/report_set.php
@@ -6976,8 +6975,7 @@ function Report_tx_begin($id){
 		return FALSE;
 	# #5265: галка действует только на запрос на изменение — есть «Присвоить» и вызов применяет изменения
 	# (то же условие, что у блока Execute UPDATEs); чистая выборка и превью без confirmed идут без транзакции
-	if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])
-			|| !(isset($_REQUEST["confirmed"]) || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"])))
+	if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_commits($id))
 		return FALSE;
 	$flag = trim((string)$GLOBALS["STORED_REPS"][$id]["rep_params"]["InTransaction"]);
 	if(Boolean_Store_Val($flag) !== "1")	# issue #5442: "-1" (нет), "0" и пусто — без транзакции
@@ -16761,31 +16759,17 @@ function BtCheckQuery($name, $params, $runAs){
 	$id = (int)$row["id"];
 	$req = array();
 	parse_str((string)$params, $req);
-	unset($req["confirmed"], $req["RECORD_COUNT"]);	# проверка только читает
 	return BtAsUser($runAs, function() use ($id, $req){
-		$saved = array("request" => $_REQUEST, "batch" => isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL
-			, "rep" => isset($GLOBALS["STORED_REPS"][$id]) ? $GLOBALS["STORED_REPS"][$id] : NULL
-			, "data" => isset($GLOBALS["blocks"]["_data_col"][$id]) ? $GLOBALS["blocks"]["_data_col"][$id] : NULL);
-		$_REQUEST = $req;
+		$saved = isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL;
 		$GLOBALS["BATCH_OP"] = TRUE;
-		unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
-		ob_start();
 		try{
-			Compile_Report($id, "btcheck$id", TRUE, TRUE);
-			$cols = isset($GLOBALS["blocks"]["_data_col"][$id]) && is_array($GLOBALS["blocks"]["_data_col"][$id]) ? $GLOBALS["blocks"]["_data_col"][$id] : array();
+			$cols = Report_select_only($id, $req, "btcheck$id");	# #5889: проверка только читает
 		}
 		finally{
-			ob_end_clean();
-			$_REQUEST = $saved["request"];
-			if($saved["batch"] === NULL)
+			if($saved === NULL)
 				unset($GLOBALS["BATCH_OP"]);
 			else
-				$GLOBALS["BATCH_OP"] = $saved["batch"];
-			unset($GLOBALS["STORED_REPS"][$id], $GLOBALS["blocks"]["_data_col"][$id]);
-			if($saved["rep"] !== NULL)
-				$GLOBALS["STORED_REPS"][$id] = $saved["rep"];
-			if($saved["data"] !== NULL)
-				$GLOBALS["blocks"]["_data_col"][$id] = $saved["data"];
+				$GLOBALS["BATCH_OP"] = $saved;
 		}
 		$first = count($cols) ? reset($cols) : array();
 		return (is_array($first) && count($first)) ? array(array("v" => (string)reset($first))) : array();
