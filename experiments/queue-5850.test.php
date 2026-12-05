@@ -216,6 +216,20 @@ $out = "";
 try{ Queue_run_endpoint(); }catch(Died $e){ $out = $e->getMessage(); }	# дальше подписи вызов не идёт: Sj_find_table не определена
 ok($out === '{"error":"bad signature"}', "_queue/run with a forged signature is refused before any job is touched");
 
+# --- постановка из запроса по крону: строка JSON_KV → задание (scripts/cron/report-to-queue.php)
+define("RQ_LIB_ONLY", 1);
+require __DIR__."/../scripts/cron/report-to-queue.php";
+$row = array("callback_obj" => "1724", "to" => "no-reply@ideav.ru", "channel" => "mail", "subject" => "Срок задачи: X",
+    "body" => "B", "key" => "remind:1724:20261204", "rec" => "",
+    "callback_fields" => '{"Напомнено":"{finished}","Статус отправки":"{status}: {result}"}');
+$j = Rq_job($row);
+$v = Queue_validate($j);
+ok(!isset($v["error"]) && $v["key"] === "remind:1724:20261204" && $v["callback"]["obj"] === 1724
+    && $v["callback"]["fields"]["Статус отправки"] === "{status}: {result}" && !isset($j["rec"]), "a report row becomes a valid job with callback; empty columns are dropped");
+ok(Rq_job(array("to" => "a@b.ru")) === NULL, "a row without channel is skipped");
+$j = Rq_job(array("channel" => "http", "url" => "https://x.ru/h", "headers" => '{"X-Token":"1"}'));
+ok($j["headers"] === array("X-Token" => "1") && !isset(Queue_validate($j)["error"]), "http headers column is JSON");
+
 # --- метки баз воркера -----------------------------------------------------------
 $dir = LOGS_DIR."_queue/";
 Queue_mark("solutions");
