@@ -523,11 +523,12 @@ function Report_set_links($set_update){
 	return FALSE;
 }
 
-# Запрос, который создаёт записи связанных таблиц, исполняется по одному: «записи нет» проверяет
+# Запрос, который создаёт записи связанных таблиц или запись на пустой выборке, исполняется по одному: «записи нет» проверяет
 # выборка, а создаёт применение, и второй вызов между ними создал бы дубль. Блокировка берётся до
 # выборки и держится до конца HTTP-запроса — в реестре UniqueKeyLock (снимает UniqueKeyUnlock).
 function Report_set_link_lock($id){
-	if(empty($GLOBALS["STORED_REPS"][$id]["LINK_KEY"]) || !isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_commits($id))
+	if((empty($GLOBALS["STORED_REPS"][$id]["LINK_KEY"]) && !Report_set_empty_flag($id))
+			|| !isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_commits($id))
 		return;
 	$name = "rs_".md5($GLOBALS["z"]."|".(int)$id);
 	if(isset($GLOBALS["UNIQUE_LOCKS"][$name]))
@@ -536,4 +537,80 @@ function Report_set_link_lock($id){
 	if(!$row || (string)$row[0] !== "1")
 		my_die(t9n("[RU]Этот запрос сейчас выполняется другим вызовом, повторите позже[EN]This report is being executed by another call, try again later"), "409 Conflict");
 	$GLOBALS["UNIQUE_LOCKS"][$name] = TRUE;
+}
+
+# Пустая выборка (#5889, шаг 7). Запрос с флагом CreateIfEmpty (признак ищется по имени, как
+# InTransaction), который применяет изменения, на пустой выборке создаёт одну запись главной
+# таблицы с реквизитами из SET. Строки нет, поэтому значения SET без ссылок на колонки: константы,
+# встроенные значения, выражения без таблиц; остальное считается пустым и не пишется. Ссылка
+# пишется только по id. Затем Compile_Report перечитывает выборку в той же транзакции: найденная
+# строка идёт обычным путём (связанные и подчинённые записи — для неё), пустая — откат и ошибка.
+
+# Стоит ли у запроса флаг CreateIfEmpty
+function Report_set_empty_flag($id){
+	if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["CreateIfEmpty"]))
+		return FALSE;
+	return Boolean_Store_Val(trim((string)$GLOBALS["STORED_REPS"][$id]["rep_params"]["CreateIfEmpty"])) === "1";
+}
+
+# Создать запись на пустой выборке. $master — главная таблица запроса, $exe — верхнее исполнение
+# (не подзапрос), $limit — LIMIT выборки: со смещением пустая страница — не пустая выборка.
+# TRUE — запись создана, транзакция открыта (фиксирует Report_tx_commit("setempty$id")).
+function Report_set_empty_create($id, $master, $exe, $limit){
+	global $z;
+	if(!$exe || !isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_empty_flag($id) || !Report_set_commits($id))
+		return FALSE;
+	if(preg_match("/LIMIT\s+(\d+)\s*,/i", (string)$limit, $m) && ((int)$m[1] > 0))
+		return FALSE;
+	if(!is_numeric($master) || ((int)$master <= 0))	# главная таблица под псевдонимом
+		return FALSE;
+	$master = (int)$master;
+	if(mysqli_fetch_array(Exec_sql("SELECT d.id FROM $z d JOIN $z p ON p.id=d.up AND p.up=0 WHERE d.t=$master LIMIT 1", "Is the master table subordinate")))
+		return FALSE;	# подчинённая: родитель неизвестен
+	$main = NULL;
+	$reqs = array();
+	foreach($GLOBALS["STORED_REPS"][$id][REP_COL_SET] as $key => $setVal){
+		$typ = isset($GLOBALS["STORED_REPS"][$id]["types"][$key]) ? $GLOBALS["STORED_REPS"][$id]["types"][$key] : NULL;
+		if($typ == $master)
+			$main = Report_set_empty_value($id, $key, $setVal);
+		elseif(isset($GLOBALS["STORED_REPS"]["parents"][$typ]) && ($GLOBALS["STORED_REPS"]["parents"][$typ] == $master))
+			$reqs[$key] = Report_set_empty_value($id, $key, $setVal);
+	}
+	if(($main === NULL) && !count(array_filter($reqs, function($v){ return ($v !== NULL) && ($v !== ""); })))
+		return FALSE;	# SET главной таблицы пуст — создавать нечего
+	if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
+		check();	# confirmed — XSRF до записи, как у применения SET
+	if(!isset($GLOBALS["REPORT_TX"]))
+		Write_tx_begin("setempty$id");
+	$newId = Insert(1, 1, $master, $main === NULL ? "" : $main, "INSERT the record for the empty report");
+	foreach($reqs as $key => $v){
+		if($v === NULL || $v === "")
+			continue;
+		$typ = $GLOBALS["STORED_REPS"][$id]["types"][$key];
+		if(isset($GLOBALS["STORED_REPS"][$id]["ref_typ"][$typ])){	# ссылка — только по id
+			if(ctype_digit((string)$v) && ((int)$v > 0))
+				Insert($newId, 1, (int)$v, $typ, "INSERT a Ref of the record for the empty report");
+		}
+		else
+			Insert($newId, 1, $typ, $v, "INSERT a Req of the record for the empty report");
+	}
+	trace("Empty report: created #$newId");
+	return TRUE;
+}
+
+# Значение SET-колонки $key без строки выборки: NULL — не вычислить или пусто.
+function Report_set_empty_value($id, $key, $setVal){
+	$v = BuiltIn($setVal);
+	if($v == $setVal){	# не встроенное — выражение SQL без таблиц
+		if(mb_strpos($setVal, "[THIS]") !== FALSE)
+			return NULL;
+		$res = Exec_sql("SELECT ".$setVal, "Evaluate SET for the empty report", TRUE, FALSE);
+		if(gettype($res) === "string" || !($row = mysqli_fetch_array($res)))
+			return NULL;
+		$v = $row[0];
+	}
+	if($v === NULL || $v === "")
+		return NULL;
+	$base = isset($GLOBALS["STORED_REPS"][$id]["base_in"][$key]) ? $GLOBALS["STORED_REPS"][$id]["base_in"][$key] : NULL;
+	return Format_Val(isset($GLOBALS["BT"][$base]) ? $GLOBALS["BT"][$base] : NULL, $v);
 }
