@@ -158,8 +158,15 @@ function Report_set_apply($id, $set_update, $ops, $names, $curLineOld, &$dsRefs,
 			# a Ref carries its target in t, extra multi-ref targets come from tList
 			$v = $value["val"][$n];
 			$ord = $value["ord"][$n] == 0 ? Calc_Order($value["up"][$n], $value["t"][$n]) : $value["ord"][$n];
-			if(isset($new_id_needed[$key."_".$value["new_id"][$n]]))	# Save the new ID in case some Reqs need to know it
-				$new_id_needed[$key."_".$value["new_id"][$n]] = Insert($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec, get ID");
+			$idKey = $key."_".(isset($value["new_id"][$n]) ? $value["new_id"][$n] : "");
+			$link = isset($value["link"][$n]) ? $value["link"][$n] : NULL;
+			if(isset($new_id_needed[$idKey]) || $link){	# Save the new ID in case some Reqs or the link need to know it
+				$newId = Insert($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec, get ID");
+				if(isset($new_id_needed[$idKey]))
+					$new_id_needed[$idKey] = $newId;
+				if($link)
+					Report_set_link_apply($link, $newId);
+			}
 			else
 				Insert_batch($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec ($n)");
 			trace("  ref ".$GLOBALS["STORED_REPS"][$id]["ref_typ"][$v]);
@@ -229,12 +236,14 @@ function Report_set_value($id, $key, $setVal, &$row, $curl){
 # Цель записи: существующая запись $row["i$key"] или новая под родителем.
 # Новая: родитель — запись выборки ($row["i<тип родителя>"]), 1 для независимой, либо запись,
 # которую создаёт другая SET-колонка в этой же строке (тогда её id ждут в $new_id_needed).
-# Возвращает array(i, new, typ, u, o): i — id цели (у новой — родитель), u/o — up и порядок новой
-# (o = 0 — порядок вычислить при вставке); NULL — родителя пока нет, строку подготовить позже.
+# Возвращает array(i, new, typ, u, o, link): i — id цели (у новой — родитель; у новой записи
+# связанной таблицы — "L<id исходной>"), u/o — up и порядок новой (o = 0 — порядок вычислить при
+# вставке), link — ссылка, которую поставить новой записи связанной таблицы (Report_set_link);
+# NULL — родителя пока нет, строку подготовить позже; строка — запись не создавать, это причина.
 function Report_set_target($id, $key, $row, $rec, &$set_update, &$new_id_needed){
 	$typ = $GLOBALS["STORED_REPS"][$id]["types"][$key];
 	$parent = isset($GLOBALS["STORED_REPS"]["parents"][$typ]) ? $GLOBALS["STORED_REPS"]["parents"][$typ] : 0;
-	$u = $o = NULL;
+	$u = $o = $link = NULL;
 	if($new = ($row["i$key"] == 0))	# Is it a new rec?
 	{
 		$o = 1;
@@ -246,8 +255,12 @@ function Report_set_target($id, $key, $row, $rec, &$set_update, &$new_id_needed)
 				$u = $row["i".$GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]];
 				$o = 0; # We'll need the Order value
 			}
-			else	# we are no one's Req
+			else{	# we are no one's Req
 				$u = 1;
+				$link = Report_set_link($id, $key, $row);	# связанная таблица: своя запись на исходную
+				if(is_string($link))
+					return $link;
+			}
 		}
 		else	# We are a Req
 			$u = $row["i$parent"];
@@ -272,13 +285,13 @@ function Report_set_target($id, $key, $row, $rec, &$set_update, &$new_id_needed)
 				return NULL;
 			}
 		}
-		$i = $u;
+		$i = is_array($link) ? "L".$link["src"] : $u;	# новая связанная запись — одна на исходную
 		if(!isset($set_update[$key]["id"][$i]))
 			$set_update[$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
 	}
 	else
 		$i = $row["i$key"];
-	return array($i, $new, $typ, $u, $o);
+	return array($i, $new, $typ, $u, $o, $link);
 }
 
 # Ссылка: $row["u$key"] — id записи справочника или текст. Текст мультиссылки раскладывается на
@@ -422,4 +435,105 @@ function Report_set_on($id, $key, $typ, $p, $par_alias, $master, $moveFilter,
 		$displayVal["i$par_id"] = "a$par_id.id";
 		$joined["a$par_id"]["a$par_id.id"] = "a$par_id.id";
 	}
+}
+
+# Связанная таблица (#5889, шаг 6): таблица запроса, присоединённая к исходной ссылкой, а не как
+# подчинённая. SET на её главной колонке, когда связанной записи нет (JOIN и фильтры колонок
+# связанной таблицы ничего не нашли), создаёт запись для каждой исходной записи выборки и ставит
+# ссылку по реквизиту, по которому построен JOIN. Ссылка — строка таблицы: up — владелец
+# реквизита, t — цель, val — id реквизита.
+#   out — исходная ссылается на связанную: up = исходная, t = новая;
+#   in  — связанная ссылается на исходную: up = новая, t = исходная.
+
+# Сборка JOIN: таблица $par_alias присоединена к исходной. $src — выражение id исходной записи во
+# внешнем SELECT, $refs — сколько реквизитов-ссылок между таблицами (больше одного и реквизит не
+# выбран колонкой — связь неоднозначна). $dir = manual — JOIN задан в запросе вручную.
+function Report_set_link_join($id, $par_alias, $dir, $req, $src, $refs){
+	$link = array("dir" => $dir, "req" => (int)$req, "src" => $src);
+	if($dir === "manual")
+		$link["skip"] = "таблица присоединена условием JOIN ON, ссылку не поставить";
+	elseif($refs > 1)
+		$link["skip"] = "между таблицами несколько ссылок, связь неоднозначна";
+	$GLOBALS["STORED_REPS"][$id]["LINK"][$par_alias] = $link;
+}
+
+# SET на главной колонке связанной таблицы: s{кол} — id исходной записи строки выборки. Колонка
+# различает строки выборки по исходной записи и под DISTINCT: у каждой исходной своя новая запись.
+function Report_set_link_select($id, $key, $typ, $par, $par_alias, &$field_names, &$displayName, &$displayVal, &$fields, &$names){
+	if(($typ != $par) || !isset($GLOBALS["STORED_REPS"][$id]["LINK"][$par_alias])
+			|| isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]) || isset($GLOBALS["STORED_REPS"]["parents"][$typ]))
+		return;
+	$link = $GLOBALS["STORED_REPS"][$id]["LINK"][$par_alias];
+	$GLOBALS["STORED_REPS"][$id]["LINK_KEY"][$key] = $link;
+	if(isset($link["skip"]))
+		return;
+	$field_names["s$key"] = $link["src"]." s$key";
+	$displayVal["s$key"] = $link["src"];
+	$displayName["s$key"] = "s$key";
+	$fields["s$key"] = $link["src"];	# как i{кол}: в GROUP BY агрегатного запроса
+	$names["s$key"] = "s$key";
+}
+
+# Сколько реквизитов-ссылок таблицы $from на таблицу $to среди таблиц запроса
+function Report_set_link_refs($id, $from, $to){
+	return isset($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$from][$to]) ? count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$from][$to]) : 1;
+}
+
+# Подготовка: новая запись связанной таблицы в строке $row. NULL — колонка не из связанной таблицы
+# (запись создаётся как раньше, up=1 без ссылки); строка — причина не создавать; иначе
+# array(dir, req, src, auto): auto = FALSE — ссылку ставит явная SET-колонка этого реквизита.
+function Report_set_link($id, $key, $row){
+	global $z;
+	if(!isset($GLOBALS["STORED_REPS"][$id]["LINK_KEY"][$key]))
+		return NULL;
+	$link = $GLOBALS["STORED_REPS"][$id]["LINK_KEY"][$key];
+	if(isset($link["skip"]))
+		return $link["skip"];
+	$src = isset($row["s$key"]) ? (int)$row["s$key"] : 0;
+	if($src <= 0)
+		return "нет исходной записи";
+	$explicit = array_search($link["req"], $GLOBALS["STORED_REPS"][$id]["types"]);
+	if(($explicit !== FALSE) && !isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$explicit]))
+		$explicit = FALSE;
+	if($link["dir"] === "out"){
+		if($explicit !== FALSE)
+			return "ссылку задаёт колонка «".$GLOBALS["STORED_REPS"][$id]["head"][$explicit]."»";
+		if(!isset($GLOBALS["MULTI"][$link["req"]])
+				&& mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE up=$src AND val='".$link["req"]."' LIMIT 1", "Seek the source link")))
+			return "у записи #$src уже есть ссылка, связанная запись не проходит фильтры запроса";
+	}
+	return array("dir" => $link["dir"], "req" => $link["req"], "src" => $src, "auto" => $explicit === FALSE);
+}
+
+# Применение: ссылка между новой записью $newId и исходной.
+function Report_set_link_apply($link, $newId){
+	if(!$link["auto"])
+		return;
+	if($link["dir"] === "out")
+		Insert($link["src"], 1, $newId, $link["req"], "Link the source to the new linked record");
+	else
+		Insert($newId, 1, $link["src"], $link["req"], "Link the new linked record to the source");
+}
+
+# Есть ли в плане новые записи связанных таблиц
+function Report_set_links($set_update){
+	foreach($set_update as $value)
+		if(!empty($value["link"]))
+			return TRUE;
+	return FALSE;
+}
+
+# Запрос, который создаёт записи связанных таблиц, исполняется по одному: «записи нет» проверяет
+# выборка, а создаёт применение, и второй вызов между ними создал бы дубль. Блокировка берётся до
+# выборки и держится до конца HTTP-запроса — в реестре UniqueKeyLock (снимает UniqueKeyUnlock).
+function Report_set_link_lock($id){
+	if(empty($GLOBALS["STORED_REPS"][$id]["LINK_KEY"]) || !isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_commits($id))
+		return;
+	$name = "rs_".md5($GLOBALS["z"]."|".(int)$id);
+	if(isset($GLOBALS["UNIQUE_LOCKS"][$name]))
+		return;
+	$row = mysqli_fetch_array(Exec_sql("SELECT GET_LOCK('$name', ".UNIQUE_LOCK_WAIT.")", "Lock the linked records of the report"));
+	if(!$row || (string)$row[0] !== "1")
+		my_die(t9n("[RU]Этот запрос сейчас выполняется другим вызовом, повторите позже[EN]This report is being executed by another call, try again later"), "409 Conflict");
+	$GLOBALS["UNIQUE_LOCKS"][$name] = TRUE;
 }
