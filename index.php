@@ -5364,7 +5364,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										$refReq = isset($refVia[$orig]) ? $refVia[$orig] : $GLOBALS["STORED_REPS"][$id]["references"][$orig][$par];
 										$refVal = isset($refVia[$orig]) ? " AND $pr$par_alias.val='$refReq'" : "";
 										Report_set_link_join($id, $par_alias, "out", $refReq, $ptid,	# #5889: include/report_set.php
-											isset($refVia[$orig]) ? 1 : count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$orig][$par]));
+											isset($refVia[$orig]) ? 1 : Report_set_link_refs($id, $orig, $par));
 										if(HintNeeded($key, $id)){
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$t.id AND $p$par_alias.id=$pr$par_alias.t$refVal $on";
     										$joined["$p$par_alias"][$par_alias] = "$pr$par_alias.up";
@@ -5401,7 +5401,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										    $joined["$p$t"][$ptid] = "$p$t.id $ptid";
                 			    		trace("___ We have a Reference [$par]->[$orig]");  // multiple refs to fix
 										Report_set_link_join($id, $par_alias, "in", $GLOBALS["STORED_REPS"][$id]["references"][$par][$orig], $ptid,	# #5889
-											count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$par][$orig]));
+											Report_set_link_refs($id, $par, $orig));
 										if(HintNeeded($key, $id))
 										{
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$par_alias.id AND $p$t.id=$pr$par_alias.t AND $pr$par_alias.val='"
@@ -5628,11 +5628,11 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     								    $joined["$p$par_alias"]["$pi$key"] = "$p$alias.id $p$alias"."_id";
     						    }
     						}
-							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]))	# We have a value to set: #5889, include/report_set.php
+							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key])){	# We have a value to set: #5889, include/report_set.php
 								Report_set_select($id, $key, $par, $typ, $alias, $par_alias, $master, $field, array($p, $pi, $pr, $pu),
 									$field_names, $displayName, $displayVal, $joined, $fields, $names);
-								if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]))	# #5889: id исходной записи для связанной таблицы
-									Report_set_link_select($id, $key, $typ, $par, $par_alias, $field_names, $displayName, $displayVal);
+								Report_set_link_select($id, $key, $typ, $par, $par_alias, $field_names, $displayName, $displayVal, $fields, $names);	# id исходной записи для связанной таблицы
+							}
 						}
 						else
 						{
@@ -7036,7 +7036,8 @@ function Write_tx_begin($tag){
 	if(empty($GLOBALS["WRITE_TX_GUARD"])){
 		$GLOBALS["WRITE_TX_GUARD"] = TRUE;
 		register_shutdown_function(function(){
-			if(isset($GLOBALS["REPORT_TX"]) && in_array($GLOBALS["REPORT_TX"], array("check", "batch", "import"), TRUE))
+			if(isset($GLOBALS["REPORT_TX"]) && (in_array($GLOBALS["REPORT_TX"], array("check", "batch", "import"), TRUE)
+						|| (strpos((string)$GLOBALS["REPORT_TX"], "setlink") === 0)))	# #5889: запись связанной таблицы и её ссылка
 				Report_tx_rollback();
 		});
 	}

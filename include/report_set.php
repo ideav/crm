@@ -457,8 +457,9 @@ function Report_set_link_join($id, $par_alias, $dir, $req, $src, $refs){
 	$GLOBALS["STORED_REPS"][$id]["LINK"][$par_alias] = $link;
 }
 
-# SET на главной колонке связанной таблицы: s{кол} — id исходной записи строки выборки.
-function Report_set_link_select($id, $key, $typ, $par, $par_alias, &$field_names, &$displayName, &$displayVal){
+# SET на главной колонке связанной таблицы: s{кол} — id исходной записи строки выборки. Колонка
+# различает строки выборки по исходной записи и под DISTINCT: у каждой исходной своя новая запись.
+function Report_set_link_select($id, $key, $typ, $par, $par_alias, &$field_names, &$displayName, &$displayVal, &$fields, &$names){
 	if(($typ != $par) || !isset($GLOBALS["STORED_REPS"][$id]["LINK"][$par_alias])
 			|| isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]) || isset($GLOBALS["STORED_REPS"]["parents"][$typ]))
 		return;
@@ -469,6 +470,13 @@ function Report_set_link_select($id, $key, $typ, $par, $par_alias, &$field_names
 	$field_names["s$key"] = $link["src"]." s$key";
 	$displayVal["s$key"] = $link["src"];
 	$displayName["s$key"] = "s$key";
+	$fields["s$key"] = $link["src"];	# как i{кол}: в GROUP BY агрегатного запроса
+	$names["s$key"] = "s$key";
+}
+
+# Сколько реквизитов-ссылок таблицы $from на таблицу $to среди таблиц запроса
+function Report_set_link_refs($id, $from, $to){
+	return isset($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$from][$to]) ? count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$from][$to]) : 1;
 }
 
 # Подготовка: новая запись связанной таблицы в строке $row. NULL — колонка не из связанной таблицы

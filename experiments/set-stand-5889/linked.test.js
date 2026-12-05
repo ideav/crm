@@ -70,8 +70,8 @@ stand('связанная → исходная с колонкой-ссылко�
 // Второй реквизит Заказа со ссылкой на Клиента: по какому из двух ставить ссылку — неизвестно.
 const PAYER = "INSERT INTO setlab (id, up, ord, t, val) VALUES (1135, 1100, 9, 1131, '');";
 
-stand('несколько ссылок между таблицами: запись не создаётся, причина в превью', async () => {
-  const { res, diff } = await run([PAYER, clientQ('Нет такого')]);
+// Причину (текст превью) проверяет experiments/report-set-prepare-5889.test.php.
+stand('несколько ссылок между таблицами: запись не создаётся', async () => {
+  const { diff } = await run([PAYER, clientQ('Нет такого')]);
   assert.deepEqual(diff, byCore({ main: NOTHING, io: only({ added: ['#1: up=1 ord=1 t=1130 val=Новый'] }) }));
-  assert.equal(/не создано: между таблицами несколько ссылок/.test(res.text), byCore({ main: true, io: false }), res.text.slice(0, 400));
 });
