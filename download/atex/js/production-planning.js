@@ -1002,6 +1002,22 @@
         return C.localIsoDateFromMs(mskWallToMs(p.y, p.mo, p.d + deltaDays));
     }
 
+    // #5912: ИСТОРИЯ ПЛАНИРОВЩИКА — МЕСЯЦ. Решение владельца 06.12.2026: «Историю ограничить одним
+    // месяцем». Фильтр дат «С — По» и стрелки ‹ не уходят раньше сегодня минус HISTORY_DAYS; заказы
+    // закрываются только после этого срока (CLOSE_ORDERS_MIN_AGE_DAYS) — всё, что видно в месяце
+    // истории, ещё не закрыто и есть в positions_list.
+    var HISTORY_DAYS = 30;
+    function historyMinISO() {
+        return shiftPlanDate(todayISO(), -HISTORY_DAYS);
+    }
+    // Дата фильтра раньше начала истории → начало истории; пустую и чужую не трогаем.
+    function clampHistoryISO(dateStr) {
+        var s = String(dateStr == null ? '' : dateStr).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        var min = historyMinISO();
+        return s < min ? min : s;
+    }
+
     // #3475: «ГГГГ-ММ-ДД» → «ДД.ММ.ГГГГ» для подписей (подтверждение/тост удаления дня).
     // Чужой формат не трогаем — возвращаем как есть.
     function formatPlanDayLabel(dateStr) {
@@ -3023,6 +3039,130 @@
         };
     }
 
+    // #5912: КАКИЕ ЗАКАЗЫ ЗАКРЫТЬ («Выполнен») — решение владельца 05.12.2026: «все задания» заказа
+    // — резки, втулки и упаковка; закрывать при загрузке планировщика, когда готовы все три.
+    // Заказ закрывается, если одновременно:
+    //   1. у КАЖДОЙ позиции есть резка, и у КАЖДОЙ резки заказа заполнено «Закончено»
+    //      (`cut_end_date` отчёта cut_planning). Резка, обслуживающая несколько заказов, держит
+    //      открытыми их все, пока не закончена;
+    //   2. у каждой «Задачи на втулки» позиций заказа заполнено «Закончено» (`finished` отчёта
+    //      sleeve_tasks); задачи на готовые втулки (`sleeve_ready`) не считаются — их не режут (#3340).
+    //      УСЛОВИЕ ВЫКЛЮЧЕНО по умолчанию (`input.checkSleeves`, в планировщике —
+    //      CLOSE_ORDERS_CHECK_SLEEVES): решение владельца 05.12.2026 «давай на втулки пока не
+    //      смотрим (но потом вернем!), нельзя отметить резку без готовых втулок - не на что мотать».
+    //      Закончена резка — втулки к ней были. Включается флагом, код проверки не убран;
+    //   3. у каждой «Партии ГП» резок заказа «Упаковано шт» ≥ «Кол-во факт» (отчёт gp_pack,
+    //      `gp_packed` / `gp_fact`). Партия с `gp_order_id` ДРУГОГО заказа не учитывается. Связь
+    //      резка → партия — `gp_pack.task_id` и `cut_strips` (`cut_id` → `gp_id`).
+    // и 4. последняя резка заказа закончена больше `minAgeDays` (по умолчанию 30) дней назад: самый
+    //      поздний день «Закончено» его резок раньше дня `now` минус minAgeDays. Закрытый заказ уходит
+    //      из positions_list (#5917), а прошлое в планировщике смотрят за месяц — решение владельца
+    //      06.12.2026: «закрывать заказы надо только те, что старше месяца - иначе их не видно в
+    //      истории планировщика». День «Закончено» не читается — заказ не закрываем. Без `now`
+    //      условие не проверяется (чистые тесты правил 1–3).
+    // Заказы «Выполнен»/«Отменён» не трогаем. Эталон правила — docs/scripts/close_done_orders_5912.py.
+    //   input: { orders: строки orders_list (строка на позицию), cuts: cut_planning (строка на
+    //            обеспечение), sleeves: sleeve_tasks, gp: gp_pack, strips: cut_strips,
+    //            checkSleeves: проверять ли условие 2 (по умолчанию нет),
+    //            now: «сейчас» в мс, minAgeDays: возраст для условия 4 }
+    // → { close: [{ id, no, cuts, sleeves, gps }] по возрастанию id, kept: { причина: число } }
+    var ORDER_CLOSED_STATUSES = ['Выполнен', 'Отменён'];
+    function ordersToClose(input) {
+        var src = input || {};
+        function closeStr(v) { return String(v == null ? '' : v).trim(); }
+        function closeNum(v) {
+            var n = parseFloat(closeStr(v).replace(',', '.'));
+            return isFinite(n) ? n : 0;
+        }
+        var orders = {}, orderIds = [], posOrder = {};
+        (src.orders || []).forEach(function(r) {
+            var oid = closeStr(r && r.order_id);
+            if (!oid) return;
+            var o = orders[oid];
+            if (!o) {
+                o = orders[oid] = { no: closeStr(r.order_no), status: closeStr(r.order_status), positions: {} };
+                orderIds.push(oid);
+            }
+            var pid = closeStr(r.position_id);
+            if (pid) { o.positions[pid] = true; posOrder[pid] = oid; }
+        });
+        var cutEnd = {}, cutEndDay = {}, orderCuts = {}, posWithCut = {};
+        (src.cuts || []).forEach(function(r) {
+            var cid = closeStr(r && r.cut_id);
+            if (!cid) return;
+            var pid = closeStr(r.supply_position_id);
+            if (pid) posWithCut[pid] = true;
+            // строка на обеспечение: резка закончена, только если «Закончено» есть во всех её строках
+            var done = closeStr(r.cut_end_date) !== '';
+            cutEnd[cid] = hasOwn(cutEnd, cid) ? (cutEnd[cid] && done) : done;
+            var dk = planDateDayKey(r.cut_end_date);
+            if (done && isFinite(dk) && !(cutEndDay[cid] >= dk)) cutEndDay[cid] = dk;
+            var oid = closeStr(r.order_id) || posOrder[pid] || '';
+            if (oid) (orderCuts[oid] || (orderCuts[oid] = {}))[cid] = true;
+        });
+        var orderSleeves = {};
+        (src.checkSleeves ? (src.sleeves || []) : []).forEach(function(r) {
+            var ready = closeStr(r && r.sleeve_ready);
+            if (ready !== '' && ready !== '0') return;   // готовые втулки не режут (#3340)
+            var oid = posOrder[closeStr(r && r.position_id)];
+            if (oid) (orderSleeves[oid] || (orderSleeves[oid] = [])).push(closeStr(r.finished) !== '');
+        });
+        var gpById = {}, cutGps = {};
+        function linkCutGp(cid, gid) { if (cid && gid) (cutGps[cid] || (cutGps[cid] = {}))[gid] = true; }
+        (src.gp || []).forEach(function(r) {
+            var gid = closeStr(r && r.gp_id);
+            if (!gid) return;
+            gpById[gid] = r;
+            linkCutGp(closeStr(r.task_id), gid);
+        });
+        (src.strips || []).forEach(function(r) { linkCutGp(closeStr(r && r.cut_id), closeStr(r && r.gp_id)); });
+
+        var nowMs = Number(src.now);
+        var minAge = src.minAgeDays == null ? 30 : Number(src.minAgeDays);
+        var borderDay = isFinite(nowMs) && src.now != null
+            ? planDateDayKey(String(Math.floor((nowMs - minAge * 86400000) / 1000))) : null;
+        var close = [], kept = {};
+        function keepOpen(reason) { kept[reason] = (kept[reason] || 0) + 1; }
+        orderIds.sort(function(a, b) { return (Number(a) - Number(b)) || (a < b ? -1 : a > b ? 1 : 0); });
+        orderIds.forEach(function(oid) {
+            var o = orders[oid];
+            if (ORDER_CLOSED_STATUSES.indexOf(o.status) >= 0) return;
+            var cuts = Object.keys(orderCuts[oid] || {});
+            if (!cuts.length) { keepOpen('нет резок'); return; }
+            if (!Object.keys(o.positions).every(function(p) { return posWithCut[p]; })) {
+                keepOpen('есть позиция без резок'); return;
+            }
+            if (!cuts.every(function(c) { return cutEnd[c]; })) { keepOpen('резки не закончены'); return; }
+            if (borderDay != null) {
+                var lastDay = 0, unreadable = false;
+                cuts.forEach(function(c) {
+                    if (!hasOwn(cutEndDay, c)) unreadable = true;
+                    else if (cutEndDay[c] > lastDay) lastDay = cutEndDay[c];
+                });
+                if (unreadable) { keepOpen('день «Закончено» не читается'); return; }
+                if (lastDay >= borderDay) { keepOpen('закончен менее ' + minAge + ' дней назад'); return; }
+            }
+            var sleeves = orderSleeves[oid] || [];
+            if (src.checkSleeves && !sleeves.every(Boolean)) { keepOpen('втулки не закончены'); return; }
+            var gps = {};
+            cuts.forEach(function(c) {
+                Object.keys(cutGps[c] || {}).forEach(function(g) {
+                    var go = closeStr(gpById[g] && gpById[g].gp_order_id);
+                    if (go && go !== oid) return;   // партия ГП другого заказа той же резки
+                    gps[g] = true;
+                });
+            });
+            var gpIds = Object.keys(gps);
+            var unpacked = gpIds.some(function(g) {
+                var row = gpById[g];
+                return row && closeNum(row.gp_packed) < closeNum(row.gp_fact);
+            });
+            if (unpacked) { keepOpen('упаковка не закончена'); return; }
+            close.push({ id: oid, no: o.no, cuts: cuts.length, sleeves: sleeves.length, gps: gpIds.length });
+        });
+        return { close: close, kept: kept };
+    }
+
     // #4774: ДЭШБОРД — вход одноимённой кнопки. «Отклонения N/M/K» говорят о расхождении ФАКТА С
     // ПЛАНОМ РАСПИСАНИЯ (сделали не в свой день); «Дэшборд» — о двух расхождениях, которые видно
     // только по соседним рабочим местам и которые расписание не двигают:
@@ -3488,6 +3628,7 @@
     //   CHAIN_BALANCE — Σ проходов цепочки ДО и ПОСЛЕ операций; расхождение = потеря
     //   SETTLE_SPLIT  — «Урегулировать» делит частично выполненное: сделано + остаток
     //   DAY_OVER      — станко-день выше потолка смены по ХРАНИМЫМ минутам
+    //   ORDER_CLOSED  — заказ закрыт при загрузке («Выполнен»): резки, втулки и упаковка готовы (#5912)
     //
     // Правила поведения (нарушение любого хуже, чем отсутствие журнала):
     //   • нет таблицы «Журнал» в базе — журнал молчит и НИЧЕГО не ломает (в ateh1 её нет);
@@ -15224,6 +15365,13 @@
         rowsToSleeveTasks: rowsToSleeveTasks,   // строки отчёта sleeve_tasks → задачи на втулки по позициям
         sleeveReadiness: sleeveReadiness,       // готовы ли втулки позиции (null = готовы / не знаем)
         dashboardGroups: dashboardGroups,       // группы дэшборда по одному окну [С; По] ≤ сегодня
+        // #5912: какие заказы закрыть («Выполнен») при загрузке — резки, втулки и упаковка готовы.
+        // Проверяется `experiments/atex-pp-5912-close-done-orders.test.js`.
+        ordersToClose: ordersToClose,
+        // #5912: история планировщика — HISTORY_DAYS дней назад (фильтр «С — По», стрелки).
+        HISTORY_DAYS: HISTORY_DAYS,
+        historyMinISO: historyMinISO,
+        clampHistoryISO: clampHistoryISO,
         // #5293: закрыто не полностью («Пропуск»/«Прекратить» до последнего прохода).
         // Проверяется `experiments/atex-pp-5293-short-closed.test.js`.
         shortClosedRuns: shortClosedRuns,       // { done, planned, rest } либо null
@@ -16744,6 +16892,7 @@
         this.sleeveTasks = { byPosition: {}, linked: false, rows: 0 };
         this.sleeveTasksError = '';
         return this.getJson(S.report('sleeveTasks')).then(function(rows) {
+            self.sleeveTaskRows = rows || [];   // #5912: сырые строки — для закрытия заказов при загрузке
             self.sleeveTasks = rowsToSleeveTasks(rows || []);
             if (self.sleeveTasks.rows >= SLEEVE_TASKS_LIMIT) {
                 // #4371: ответ РОВНО в лимит — выборка усечена, и часть задач до нас не доехала.
@@ -16763,6 +16912,7 @@
             console.error('[pp] 🧵 loadSleeveTasks: не удалось прочитать «report/sleeve_tasks» — '
                 + 'готовность втулок в «Дэшборде» проверяться НЕ БУДЕТ:', msg);
             self.sleeveTasks = { byPosition: {}, linked: false, rows: 0 };
+            self.sleeveTaskRows = null;
             self.sleeveTasksError = msg;
         });
     };
@@ -17134,6 +17284,7 @@
     AtexProductionPlanning.prototype.loadCutStrips = function() {
         var self = this;
         return this.getJson(S.report('cutStrips')).then(function(rows) {
+            self.cutStripRows = rows || [];   // #5912: связь резка → Партия ГП для закрытия заказов
             self.stripAgg = aggregateStrips(rows || []);
             // #4536: полос за проход по «Партии ГП» — мерка выпуска для правила SUPPLY_CONSERVED
             // (сколько штук позиции даёт один проход задания).
@@ -17661,6 +17812,7 @@
             this.loadCutSequences()
         ]).then(function(results) {
             var rows = results[0];
+            self.cutPlanningRows = rows || [];   // #5912: сырые строки — для закрытия заказов при загрузке
             var seqResult = results[1] || {};
             var fixedByCut = seqResult.fixed || {};   // #3508
             var windingByCut = seqResult.winding || {};   // #4128
@@ -29452,16 +29604,18 @@
         statusFilter.options[0].textContent = 'Все статусы';
         // #3599 п.2: дата плана ДИАПАЗОНОМ «С — По» (два поля, между ними дефис). Диапазон
         // фильтрует отображение очереди; «С» (filter.date) остаётся базой генерации/планирования.
-        var dateFrom = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.date || '', title: 'С (дата плана, от)' });
-        var dateTo = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.dateTo || '', title: 'По (дата плана, до)' });
+        // #5912: история — месяц: раньше historyMinISO() выбрать нельзя (min у полей + зажим в change).
+        var historyMin = historyMinISO();
+        var dateFrom = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.date || '', min: historyMin, title: 'С (дата плана, от; история — ' + HISTORY_DAYS + ' дней)' });
+        var dateTo = el('input', { class: 'atex-pp-input atex-pp-date-input', type: 'date', value: this.filter.dateTo || '', min: historyMin, title: 'По (дата плана, до)' });
         function applyDateRange() {
             self.selectedCutId = null;   // #3349: очищать панель «Связанные позиции»
             self.renderQueue();
             self.renderLink();
         }
-        dateFrom.addEventListener('change', function() { self.filter.date = dateFrom.value; applyDateRange(); });
+        dateFrom.addEventListener('change', function() { self.filter.date = clampHistoryISO(dateFrom.value); applyDateRange(); });
         dateTo.addEventListener('change', function() {
-            self.filter.dateTo = dateTo.value;
+            self.filter.dateTo = clampHistoryISO(dateTo.value);
             // При смене «По»: если «С» оказалась ПОЗЖЕ «По» — подтягиваем «С» к «По» (не
             // оставляем перевёрнутый диапазон). renderQueue перерисует поле «С» новым значением.
             var to = String(self.filter.dateTo || '').trim();
@@ -29473,7 +29627,9 @@
         });
         // #3508 п.1 / #3599: стрелки ‹/› двигают ВЕСЬ диапазон на ±1 день (ширина окна сохраняется).
         function shiftFilterDate(delta) {
-            self.filter.date = shiftPlanDate(self.filter.date || todayISO(), delta);
+            var from = shiftPlanDate(self.filter.date || todayISO(), delta);
+            if (delta < 0 && from < historyMinISO()) return;   // #5912: раньше месяца истории не листаем
+            self.filter.date = from;
             self.filter.dateTo = shiftPlanDate(self.filter.dateTo || self.filter.date || todayISO(), delta);
             applyDateRange();
         }
@@ -31002,8 +31158,156 @@
                 ]);
             })
             // #3372: фактическая ширина резки — после загрузки позиций/ширин джамбо/справочников.
-            .then(function() { self.annotatePositionsCutWidth(); self.resolveCutMaterials(); self.render(); })
+            .then(function() {
+                self.annotatePositionsCutWidth(); self.resolveCutMaterials(); self.render();
+                // #5912: закрытие выполненных заказов — ПОСЛЕ отрисовки и без ожидания: очередь
+                // показана сразу, а проверка стоит два отчёта. Промис — для тестов.
+                self.closeOrdersDone = self.closeDoneOrders();
+            })
             .catch(function(err) { self.fatal('Ошибка инициализации: ' + err.message); });
+    };
+
+    // #5912: ЗАКРЫТИЕ ВЫПОЛНЕННЫХ ЗАКАЗОВ ПРИ ЗАГРУЗКЕ — решение владельца 05.12.2026: «входит в
+    // «все задания»: резки, втулки, упаковка. закрывать автоматически при загрузке в планировщик,
+    // когда все три готовы». Правило — чистая `ordersToClose` (00-core-data.js).
+    //
+    // Условие по втулкам сейчас выключено (CLOSE_ORDERS_CHECK_SLEEVES ниже).
+    // Когда: один раз при загрузке рабочего места (start), не на каждом reload — проверка стоит
+    // двух лишних отчётов. Источники: cut_planning, sleeve_tasks и cut_strips уже прочитаны загрузкой
+    // (сырые строки на контроллере); дочитываются orders_list (позиции ВСЕХ заказов: positions_list
+    // закрытые не отдаёт, #5917) и gp_pack (факт/упаковано Партий ГП; `packer` берёт только задания
+    // со вчерашнего дня и для правила не годится).
+    //
+    // Неполные данные — не закрываем ничего: усечённая выборка (ответ ровно в лимит) потеряла бы
+    // резку или позицию, и заказ закрылся бы по половине заданий. Нет таблицы «Заказ» с правом
+    // записи (роль) — молча пропускаем с записью в консоль. Закрытие тихое: лог в консоль и строки
+    // ORDER_CLOSED в Журнал планирования; ошибки записи — console.error и сообщение в форме.
+    // После закрытия перечитываются позиции (закрытые заказы выпадают из positions_list).
+    // Промис НИКОГДА не реджектится: загрузка рабочего места от него не зависит.
+    // Условие по втулкам ВЫКЛЮЧЕНО — решение владельца 05.12.2026: «давай на втулки пока не смотрим
+    // (но потом вернем!), нельзя отметить резку без готовых втулок - не на что мотать». Вернуть —
+    // поставить true: проверка sleeve_tasks в ordersToClose и её тесты на месте.
+    var CLOSE_ORDERS_CHECK_SLEEVES = false;
+    // Закрываются только заказы, чья последняя резка закончена больше месяца назад — решение
+    // владельца 06.12.2026: «закрывать заказы надо только те, что старше месяца - иначе их не видно
+    // в истории планировщика. Историю ограничить одним месяцем» (HISTORY_DAYS, 00-core-data.js).
+    var CLOSE_ORDERS_MIN_AGE_DAYS = HISTORY_DAYS;
+    AtexProductionPlanning.prototype.closeDoneOrders = function() {
+        var self = this;
+        var checkSleeves = (typeof this.closeOrdersCheckSleeves === 'boolean')
+            ? this.closeOrdersCheckSleeves : CLOSE_ORDERS_CHECK_SLEEVES;
+        var tag = '[pp] ✅ closeDoneOrders (#5912):';
+        var orderMeta = tableByName(this._metaAll || [], S.tableNames('order'));
+        var statusReq = orderMeta ? reqByName(orderMeta, 'Статус заказа') : null;
+        if (!orderMeta || !statusReq || !statusReq.ref) {
+            console.log(tag, 'нет таблицы «Заказ» с реквизитом «Статус заказа» в метаданных роли — пропуск');
+            return Promise.resolve([]);
+        }
+        // Право — на реквизит «Статус заказа», если он выдан отдельно (диспетчер на ateh1: «Заказ» READ,
+        // «Статус заказа» WRITE — docs/scripts/apply_dispatcher_status_grants_5912.py), иначе на таблицу.
+        var granted = statusReq.granted || orderMeta.granted;
+        if (granted && granted !== 'WRITE') {
+            console.log(tag, 'у роли нет права записи «Статуса заказа» — пропуск');
+            return Promise.resolve([]);
+        }
+        var cuts = this.cutPlanningRows, sleeves = this.sleeveTaskRows, strips = this.cutStripRows;
+        var partial = [];
+        if (!cuts) partial.push('cut_planning не прочитан');
+        else if (cuts.length >= S.LIMITS.cutPlanning) partial.push('cut_planning усечён');
+        if (checkSleeves && (!sleeves || this.sleeveTasksError)) partial.push('sleeve_tasks: ' + (this.sleeveTasksError || 'не прочитан'));
+        if (!strips) partial.push('cut_strips не прочитан');
+        else if (strips.length >= S.LIMITS.cutStrips) partial.push('cut_strips усечён');
+        if (partial.length) {
+            console.warn(tag, 'данные неполные, заказы не закрываю —', partial.join('; '));
+            return Promise.resolve([]);
+        }
+        return Promise.all([
+            // только открытые заказы: колонка order_open (docs/scripts/orders_list_open_flag_5912.py);
+            // без фильтра отчёт отдаёт и закрытые — их читает экран «Заказы»
+            this.getJson(S.report('ordersList', { FR_order_open: 1 })),
+            this.getJson(S.report('gpPack'))
+        ]).then(function(res) {
+            var orders = res[0], gp = res[1];
+            if (!Array.isArray(orders) || !Array.isArray(gp)) {
+                console.error(tag, 'отчёт orders_list или gp_pack вернул не список — заказы не закрываю');
+                return [];
+            }
+            if (orders.length >= S.LIMITS.ordersList || gp.length >= S.LIMITS.gpPack) {
+                console.error(tag, 'orders_list (' + orders.length + ') или gp_pack (' + gp.length
+                    + ') отдал ровно лимит строк — выборка усечена, заказы не закрываю');
+                return [];
+            }
+            if (gp.length && !(hasOwn(gp[0], 'gp_fact') && hasOwn(gp[0], 'gp_packed') && hasOwn(gp[0], 'gp_order_id'))) {
+                console.error(tag, 'в отчёте gp_pack нет колонок gp_fact/gp_packed/gp_order_id — '
+                    + 'упаковку не проверить, заказы не закрываю (колонки добавляет docs/scripts/close_done_orders_5912.py --report)');
+                return [];
+            }
+            var verdict = ordersToClose({ orders: orders, cuts: cuts, sleeves: sleeves || [], gp: gp, strips: strips,
+                checkSleeves: checkSleeves, now: controllerNowMs(self), minAgeDays: CLOSE_ORDERS_MIN_AGE_DAYS });
+            console.log(tag, 'к закрытию:', verdict.close.length, ', остаются открытыми:', verdict.kept);
+            if (!verdict.close.length) return [];
+            return self.getJson('object/' + statusReq.ref + '/?JSON_OBJ&LIMIT=0,100').then(function(rows) {
+                var done = (rows || []).filter(function(r) { return String((r.r && r.r[0]) || '').trim() === 'Выполнен'; })[0];
+                if (!done) throw new Error('в справочнике статусов заказа нет «Выполнен»');
+                return self.writeOrdersClosed(verdict.close, statusReq.id, String(done.i));
+            });
+        }).catch(function(err) {
+            var msg = (err && err.message) || String(err);
+            console.error(tag, 'проверка не выполнена:', msg);
+            if (typeof self.notify === 'function') self.notify('Не удалось закрыть выполненные заказы: ' + msg, 'error');
+            return [];
+        });
+    };
+
+    // #5912: запись «Статус заказа» = «Выполнен» по одному заказу (последовательно — обычно их
+    // единицы, а пул записи нужен плану). Отказ одного заказа не останавливает остальные: в конце
+    // console.error и сообщение в форме со списком незакрытых. Журнал — строка ORDER_CLOSED на заказ.
+    AtexProductionPlanning.prototype.writeOrdersClosed = function(list, statusReqId, statusId) {
+        var self = this;
+        var tag = '[pp] ✅ closeDoneOrders (#5912):';
+        var closed = [], failed = [];
+        journalBegin(self, 'closeDoneOrders');
+        return list.reduce(function(p, o) {
+            return p.then(function() {
+                var f = {};
+                f['t' + statusReqId] = statusId;
+                return self.post('_m_set/' + o.id + '?JSON', f).then(function() {
+                    closed.push(o);
+                    planJournal(self, { event: 'ORDER_CLOSED', order: o.no || o.id, cut: null,
+                        details: 'заказ ' + o.id + ' → «Выполнен»: резок ' + o.cuts + ', задач на втулки '
+                            + o.sleeves + ', партий ГП ' + o.gps + ' — всё готово (#5912)' });
+                }, function(err) {
+                    failed.push({ order: o, msg: (err && err.message) || String(err) });
+                });
+            });
+        }, Promise.resolve()).then(function() {
+            journalFlush(self);
+            if (closed.length) {
+                console.log(tag, 'закрыто заказов «Выполнен»:', closed.length, '—',
+                    closed.map(function(o) { return '№ ' + (o.no || '?') + ' (id ' + o.id + ')'; }).join(', '));
+            }
+            if (failed.length) {
+                var names = failed.map(function(x) { return '№ ' + (x.order.no || x.order.id); }).join(', ');
+                console.error(tag, 'не записан статус «Выполнен» у', failed.length, 'заказов:', failed.map(function(x) {
+                    return (x.order.no || x.order.id) + ': ' + x.msg;
+                }).join('; '));
+                if (typeof self.notify === 'function') {
+                    self.notify('Не удалось закрыть выполненные заказы ' + names + ': ' + failed[0].msg, 'error');
+                }
+            }
+            if (!closed.length) return closed;
+            // Закрытые заказы выпадают из positions_list (#5917) — справочник позиций перечитываем,
+            // чтобы генерация и выпадающие списки сессии не держали их позиции.
+            return self.loadPositions().then(function() {
+                self.annotatePositionsCutWidth();
+                self.resolveCutMaterials();
+                self.render();
+                return closed;
+            }, function(err) {
+                console.error(tag, 'позиции после закрытия не перечитаны:', (err && err.message) || err);
+                return closed;
+            });
+        });
     };
 
     // crm#5113: дополнение к снимку экрана для ИИ-чата (js/ai-agent-chat.js снимает станок и

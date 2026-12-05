@@ -84,6 +84,7 @@
         preferableWidths: 'preferable_widths',
         packers: 'packers',            // задания упаковщика, фильтр по упаковочному месту
         packState: 'packer',           // состояние упаковки «Партий ГП» для планирования
+        gpPack: 'gp_pack',             // «Партии ГП» заданий: факт/упаковано/заказ — закрытие заказов (#5912)
         packSizes: 'pack_sizes',
         sleeveTasks: 'sleeve_tasks',
         sleeveBatchesActive: 'sleeve_batches_active',
@@ -112,6 +113,7 @@
         // positions_list — без LIMIT: отчёт отдаёт только позиции незакрытых заказов (#5917).
         packers: 5000,
         packState: 5000,
+        gpPack: 10000,
         packSizes: 1000,
         sleeveTasks: 5000,
         sleeveBatchesActive: 5000,
