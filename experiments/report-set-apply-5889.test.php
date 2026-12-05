@@ -9,6 +9,8 @@
 #   - мультиссылка раскладывается на записи-сиблинги.
 #
 # Запуск: php experiments/report-set-apply-5889.test.php
+# Модуль исполняется в пространстве имён теста: заглушки (mysqli_fetch_array и др.) не спорят с расширениями PHP.
+namespace SetApply5889;
 
 # Предупреждения о неопределённых ключах — те же, что у ядра на боевом пути; в тесте они шум.
 error_reporting(E_ERROR | E_PARSE);
@@ -44,7 +46,7 @@ function Required_missing($typ, $req, $files, $isNew){ return array(); }
 function BtHookBefore($op, $typ){ return NULL; }
 function BtHookAfterWarn($h, $rec){ J("CREATE hooks $rec"); return ""; }
 
-require __DIR__."/../include/report_set.php";
+eval("namespace SetApply5889; ?>".file_get_contents(__DIR__."/../include/report_set.php"));
 
 function run($set_update, $fields, $names, $data, $curLineOld = NULL, $dsRefs = array(), $new_id_needed = array()){
 	global $blocks;
