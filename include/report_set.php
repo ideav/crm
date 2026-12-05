@@ -295,3 +295,89 @@ function Report_set_ref($id, $key, $typ, $rec, &$row, &$set_update, &$dsRefs){
 			}
 		}
 }
+
+# Сборка SQL (Compile_Report, шаг 4 #5889): что SET-колонка $key добавляет в запрос.
+# $pfx — префиксы полей этого исполнения: array(p, pi, pr, pu) — "a","i","r","u" для запроса и
+# "a$id_", "i$id_"… для вложенного. Части запроса ($field_names, $displayName, $displayVal,
+# $joined, $fields, $names) меняются по ссылке так же, как раньше в теле Compile_Report.
+
+# SET-колонка в SELECT: i{кол} — id записи, которую меняем (у ссылки — id реквизита-ссылки r…),
+# u{кол} — новое значение, вычисленное в SQL, i{родитель} — id записи родителя $par, если
+# колонка не из главной таблицы своего родителя.
+function Report_set_select($id, $key, $par, $typ, $alias, $par_alias, $master, $field, $pfx,
+		&$field_names, &$displayName, &$displayVal, &$joined, &$fields, &$names){
+	list($p, $pi, $pr, $pu) = $pfx;
+	trace("REP_COL_SET for $key - ".$GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
+	# Fetch the ID to update the value
+	$displayName["$pi$key"] = "$pi$key";
+	$target = isRef($id, $par, $typ) ? "$pr$alias.id" : "$p$alias.id";
+	$field_names["$pi$key"] = "$target $pi$key";
+	if($master == $par_alias)
+	{
+		$joined["$p$par_alias"]["$pi$key"] = "";
+		$displayVal["$pi$key"] = $target;
+	}
+	else
+	{
+		$joined["$p$par_alias"]["$pi$key"] = "$target $pi$key";
+		$displayVal["$pi$key"] = "";
+	}
+	$fields["$pi$key"] = "$p$alias.id";
+	$names["$pi$key"] = "$pi$key";
+
+	$update_val = BuiltIn($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
+	if($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key] != $update_val)
+		$update_val = "'$update_val'";	# BuiltIn gave something, freeze the result
+	elseif(mb_strpos($update_val,"[THIS]") !== FALSE)
+		$update_val = str_replace("[THIS]", $field, $update_val);
+	$field_names["$pu$key"] = "$update_val $pu$key";
+	$displayVal["$pu$key"] = $update_val;
+	$displayName["$pu$key"] = "$pu$key";
+	$fields["$pu$key"] = "$pu$alias.id";
+	$names["$pu$key"] = "$pu$key";
+
+	if(!isset($field_names["$pi$par"]) && ($par != $typ))
+	{
+		$field_names["$pi$par"] = "$p$par.id $pi$par";
+		$displayName["$pi$par"] = "$pi$par";
+		$displayVal["$pi$par"] = "$p$par".($par == $master ? "." : "_")."id";
+		if($master == $par_alias)
+			$joined["$p$par_alias"]["$pi$par"] = "";
+		elseif(strpos(implode(" ", $joined["$p$par_alias"]), "$p$par".($par == $master ? "." : "_")."id") === false)
+			$joined["$p$par_alias"]["$pi$par"] = "$p$par.id $p$par".($par == $master ? "." : "_")."id";
+		$fields["$pi$par"] = "$p$par.id";
+		$names["$pi$par"] = "$pi$par";
+	}
+}
+
+# SET-колонка не главной таблицы: строка выборки нужна, даже если подходящей записи нет — тогда
+# SET её создаст. $moveFilter — у колонки есть фильтр: он уходит из WHERE в ON таблицы $typ
+# ($tables) и её соединения с главной ($joinedOn). Для подчинённой таблицы в SELECT добавляется
+# id родителя i{PARENT}: под ним создаётся новая запись.
+function Report_set_on($id, $key, $typ, $p, $par_alias, $master, $moveFilter,
+		&$tables, &$joinedOn, &$filters, &$masterFilters, &$field_names, &$displayName, &$displayVal, &$joined){
+	if($moveFilter)
+	{
+		$tables[$typ] .= $filters[$key];	# Move the condition from WHERE to JOIN
+		$joinedOn["$p$par_alias"] .= $masterFilters[$key];
+		unset($filters[$key]);
+		unset($masterFilters[$key]);
+	}
+	if(!isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))
+		return;
+	$par_id = $GLOBALS["STORED_REPS"][$id]["PARENT"][$typ];
+	if(strpos($field_names[$key], "a$par_id.id i$par_id")) # Already fetching the parent ID
+		return;
+	$field_names[$key] .= ", a$par_id.id i$par_id";	# Fetch parent ID to create a req
+	if($moveFilter)
+	{
+		$displayVal["i$par_id"] = $par_id == $master ? "a$par_id.id, a$par_id.id i$par_id" : "i$par_id";
+		$joined["a$par_id"]["a$par_id.id"] = "a$par_id.id i$par_id ";
+	}
+	else
+	{
+		$displayName["i$par_id"] = "i$par_id";
+		$displayVal["i$par_id"] = "a$par_id.id";
+		$joined["a$par_id"]["a$par_id.id"] = "a$par_id.id";
+	}
+}

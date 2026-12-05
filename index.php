@@ -5619,69 +5619,9 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     								    $joined["$p$par_alias"]["$pi$key"] = "$p$alias.id $p$alias"."_id";
     						    }
     						}
-							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key])){ # We have a value to set
-								# Fetch the value for UPDATE stmt
-							    trace("REP_COL_SET for $key - ".$GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
-								# Fetch the ID to update the value
-								$displayName["$pi$key"] = "$pi$key";
-								if(isRef($id, $par, $typ))
-								{
-									$field_names["$pi$key"] = "$pr$alias.id $pi$key";   # Fetch the ID to update the value
-    								if($master == $par_alias)
-    								{
-        								$joined["$p$par_alias"]["$pi$key"] = "";
-        								$displayVal["$pi$key"] = "$pr$alias.id";
-    								}
-        							else
-        							{
-        								$joined["$p$par_alias"]["$pi$key"] = "$pr$alias.id $pi$key";
-        								$displayVal["$pi$key"] = "";
-        							}
-								}
-								else
-								{
-									$field_names["$pi$key"] = "$p$alias.id $pi$key";
-    								if($master == $par_alias)
-    								{
-        								$joined["$p$par_alias"]["$pi$key"] = "";
-        								$displayVal["$pi$key"] = "$p$alias.id";
-    								}
-        							else
-        							{
-        								$joined["$p$par_alias"]["$pi$key"] = "$p$alias.id $pi$key";
-        								$displayVal["$pi$key"] = "";
-        							}
-								}
-								$fields["$pi$key"] = "$p$alias.id";
-								$names["$pi$key"] = "$pi$key";
-
-								$update_val = BuiltIn($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
-								if($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key] != $update_val)
-									$update_val = "'$update_val'";	# BuiltIn gave something, freeze the result
-        					    elseif(mb_strpos($update_val,"[THIS]") !== FALSE)
-        	    				    $update_val = str_replace("[THIS]", $field, $update_val);
-								$field_names["$pu$key"] = "$update_val $pu$key";
-								
-								$displayVal["$pu$key"] = $update_val;
-								$displayName["$pu$key"] = "$pu$key";
-
-								$fields["$pu$key"] = "$pu$alias.id";
-								$names["$pu$key"] = "$pu$key";
-								if(!isset($field_names["$pi$par"]) && ($par != $typ))
-								{
-									$field_names["$pi$par"] = "$p$par.id $pi$par";
-    								$displayName["$pi$par"] = "$pi$par";
-    								$displayVal["$pi$par"] = "$p$par".($par == $master ? "." : "_")."id";
-    								
-    								if($master == $par_alias)
-        								$joined["$p$par_alias"]["$pi$par"] = "";
-        							elseif(strpos(implode(" ", $joined["$p$par_alias"]), "$p$par".($par == $master ? "." : "_")."id") === false)
-        								$joined["$p$par_alias"]["$pi$par"] = "$p$par.id $p$par".($par == $master ? "." : "_")."id";
-        							
-									$fields["$pi$par"] = "$p$par.id";
-									$names["$pi$par"] = "$pi$par";
-								}
-							}
+							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]))	# We have a value to set: #5889, include/report_set.php
+								Report_set_select($id, $key, $par, $typ, $alias, $par_alias, $master, $field, array($p, $pi, $pr, $pu),
+									$field_names, $displayName, $displayVal, $joined, $fields, $names);
 						}
 						else
 						{
@@ -5785,39 +5725,13 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
         						$joined["$p$par_alias"]["f$key"] = $field . " ".$fieldsOrig[$key];
     						$masterFilters[$key] = str_replace($field, $fieldsOrig[$key], $filters[$key]);
     					}
-                        if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master)){
-                            # We have a value to set, so return an empty line even in case the condition fails
-							$tables[$typ] .= $filters[$key];	# Move the condition from WHERE to JOIN
-							$joinedOn["$p$par_alias"] .= $masterFilters[$key];
-							unset($filters[$key]);
-							unset($masterFilters[$key]);
-							if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ])){
-								$par_id = $GLOBALS["STORED_REPS"][$id]["PARENT"][$typ];
-								if(!strpos($field_names[$key], "a$par_id.id i$par_id")) # Fetch parent ID to create a req
-								{
-									$field_names[$key] .= ", a$par_id.id i$par_id";
-																   
-    								$displayVal["i$par_id"] = $par_id == $master ? "a$par_id.id, a$par_id.id i$par_id" : "i$par_id";
-                        		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id i$par_id ";
-								}
-							}
-						}
+                        if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master))
+							Report_set_on($id, $key, $typ, $p, $par_alias, $master, TRUE,	# #5889: include/report_set.php
+								$tables, $joinedOn, $filters, $masterFilters, $field_names, $displayName, $displayVal, $joined);
 					}
 					elseif(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master))
-						# We have a value to set, so fetch the parent's ID just in case there's no Value
-						if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))
-						{
-																	  
-							$par_id = $GLOBALS["STORED_REPS"][$id]["PARENT"][$typ];
-							if(!strpos($field_names[$key], "a$par_id.id i$par_id")) # Fetch parent ID to create a req
-							{
-								$field_names[$key] .= ", a$par_id.id i$par_id";
-								$displayName["i$par_id"] = "i$par_id";
-								$displayVal["i$par_id"] = "a$par_id.id";
-//#[AS] 20220925         		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id i$par_id";
-                    		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id";
-							}
-						}
+						Report_set_on($id, $key, $typ, $p, $par_alias, $master, FALSE,	# #5889: include/report_set.php
+							$tables, $joinedOn, $filters, $masterFilters, $field_names, $displayName, $displayVal, $joined);
 				}
 				if($not_all_joined && $no_progress)
 				{
