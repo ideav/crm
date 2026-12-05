@@ -109,7 +109,7 @@
         shiftEvents: 5000,
         shiftEventsPage: 1000,         // шаг постраничного чтения журнала смены на пульте слиттера
         materialBatches: 5000,
-        positionsList: 2000,
+        // positionsList — без LIMIT (#5916): 2000 уже резали позиции; выборку сужает #5917.
         packers: 5000,
         packState: 5000,
         packSizes: 1000,

@@ -164,8 +164,10 @@ HTML/JS-шаблон в `templates/atex/`, который сервер встр�
 - `REPORTS` — ключ → имя отчёта; `LIMITS` — ключ → сколько строк запрашивать (отчёта нет в
   списке — запрос без LIMIT). Лимиты: `cut_strips` 20000; `cut_planning`, `material_batches`,
   `slitter_shift_events`, `packers`, `packer`, `sleeve_tasks`, `sleeve_batches_active` 5000;
-  `slitter_cuts`, `next_cut_setup`, `positions_list` 2000; `slitters_list`, `pack_sizes` 1000;
+  `slitter_cuts`, `next_cut_setup` 2000; `slitters_list`, `pack_sizes` 1000;
   `task_jumbo` 100; шаг постраничного чтения журнала смены на пульте слиттера 1000.
+  `positions_list` — без лимита (#5916: 04.12.2026 отчёт отдавал 2041 строку, лимит 2000 молча
+  терял позиции); выборку до незакрытых заказов сужает #5917.
 - `CUT_PLANNING_COLUMNS` — колонки отчёта `cut_planning` со списками синонимов (Гант, календарь
   станков, планирование); `CUT_REQ_NAMES` — имена реквизитов задания с синонимами (слиттер,
   планирование); `rowValue(row, names)` — первая непустая колонка.
