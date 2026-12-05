@@ -91,5 +91,21 @@ $r = run(array("a" => array("id" => array("n" => 0), "val" => array(0 => "88"), 
 	array("a" => "a1.val"), array("a" => "A"), array("A" => array("")));
 eq($r["log"], array("Batch 9 2 41 88", "Batch 9 7 42 88", "Batch 9 8 43 88", "Flush"), "мультиссылка: сиблинги со своим порядком");
 
+# 6. Новая запись связанной таблицы (#5889, шаг 6): своя на исходную и ссылка по реквизиту JOIN
+$linked = function($links){
+	return run(array("c" => array("id" => array("L41" => 0, "L42" => 1), "val" => array(0 => "Новый", 1 => "Новый"),
+		"t" => array(0 => 30, 1 => 30), "up" => array(0 => 1, 1 => 1), "ord" => array(0 => 1, 1 => 1),
+		"new_id" => array(0 => "L41", 1 => "L42"), "link" => $links)),
+		array("c" => "c1.val"), array("c" => "C"), array("C" => array("", "")));
+};
+$r = $linked(array(0 => array("dir" => "out", "req" => 77, "src" => 41, "auto" => TRUE), 1 => array("dir" => "out", "req" => 77, "src" => 42, "auto" => TRUE)));
+eq($r["log"], array("Insert 1 1 30 Новый => 1001", "Insert 41 1 1001 77 => 1002", "Flush", "Insert 1 1 30 Новый => 1003", "Insert 42 1 1003 77 => 1004", "Flush"),
+	"исходная → связанная: ссылка у исходной на новую");
+$r = $linked(array(0 => array("dir" => "in", "req" => 78, "src" => 41, "auto" => TRUE)));
+eq($r["log"], array("Insert 1 1 30 Новый => 1001", "Insert 1001 1 41 78 => 1002", "Flush", "Batch 1 1 30 Новый", "Flush"),
+	"связанная → исходная: ссылка у новой на исходную; строка без связи — как раньше");
+$r = $linked(array(0 => array("dir" => "in", "req" => 78, "src" => 41, "auto" => FALSE)));
+eq(array_slice($r["log"], 0, 2), array("Insert 1 1 30 Новый => 1001", "Flush"), "ссылку ставит явная колонка — своей ссылки нет");
+
 echo $failures ? "\n$failures FAILED\n" : "\nALL PASSED\n";
 exit($failures ? 1 : 0);

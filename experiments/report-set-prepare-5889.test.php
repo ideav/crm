@@ -5,6 +5,9 @@
 #   - значение из формулы: [THIS], substring([THIS],…), поле ответа CURL, иначе — значение из SQL;
 #   - цель: существующая запись; новая — под записью выборки, под 1, под записью, которую создаёт
 #     соседняя SET-колонка (её id ждут), или «родителя пока нет»;
+#   - новая запись связанной таблицы: своя на исходную запись ("L<id>") и ссылка в нужную сторону,
+#     или причина не создавать (связь неоднозначна, нет исходной, у исходной уже есть ссылка,
+#     ссылку задаёт явная SET-колонка реквизита исходной);
 #   - ссылка: id справочника, слова мультиссылки — найденные и новые (placeholder < 0), один поиск
 #     на слово без учёта регистра.
 #
@@ -26,9 +29,12 @@ function eq($got, $want, $name){
 # Справочник: тип 99, записи id => val
 $GLOBALS["REF"] = array(501 => "Москва", 502 => "Тверь");
 $GLOBALS["z"] = "db";
+define("REP_COL_SET", 132);
 function trace($t){}
 function Exec_sql($sql, $m){ $GLOBALS["SQL"][] = $m; return $sql; }
 function mysqli_fetch_array($sql){
+	if(preg_match("/WHERE up=(\d+) AND val='(\d+)' LIMIT 1/", $sql, $m))	# ссылка исходной записи
+		return isset($GLOBALS["SRC_LINKS"][$m[1]][$m[2]]) ? array("id" => 1) : NULL;
 	if(preg_match("/t=99 AND up>0 AND id=(\d+)/", $sql, $m))
 		return isset($GLOBALS["REF"][$m[1]]) ? array("val" => $GLOBALS["REF"][$m[1]]) : NULL;
 	if(preg_match("/t=99 AND up>0 AND val='(.*)' LIMIT 1/", $sql, $m))
@@ -66,19 +72,53 @@ eq($val("[a]+1"), "из SQL", "прочая формула — значение 
 # 2. Цель
 reps();
 $su = NULL; $need = NULL;
-eq(Report_set_target(5, "a", array("ia" => 77), 0, $su, $need), array(77, FALSE, 30, NULL, NULL), "существующая запись");
+eq(Report_set_target(5, "a", array("ia" => 77), 0, $su, $need), array(77, FALSE, 30, NULL, NULL, NULL), "существующая запись");
 eq($su, NULL, "существующая запись — план не тронут");
-eq(Report_set_target(5, "a", array("ia" => 0), 3, $su, $need), array(1, TRUE, 30, 1, 1), "новая независимая — под 1");
+eq(Report_set_target(5, "a", array("ia" => 0), 3, $su, $need), array(1, TRUE, 30, 1, 1, NULL), "новая независимая — под 1");
 eq($su, array("a" => array("new_id" => array(3 => 1))), "новая — ключ для реквизитов");
 $su = NULL;
-eq(Report_set_target(5, "b", array("ib" => 0, "i30" => 12), 0, $su, $need), array(12, TRUE, 31, 12, 1), "новый реквизит — под записью выборки");
-eq(Report_set_target(5, "s", array("is" => 0, "ip" => 8), 0, $su, $need), array(8, TRUE, 32, 8, 0), "новый элемент массива — порядок вычислить");
+eq(Report_set_target(5, "b", array("ib" => 0, "i30" => 12), 0, $su, $need), array(12, TRUE, 31, 12, 1, NULL), "новый реквизит — под записью выборки");
+eq(Report_set_target(5, "s", array("is" => 0, "ip" => 8), 0, $su, $need), array(8, TRUE, 32, 8, 0, NULL), "новый элемент массива — порядок вычислить");
 $su = array("a" => array("t" => array(2 => 30), "new_id" => array(2 => 1)));
-eq(Report_set_target(5, "b", array("ib" => 0, "i30" => 0), 2, $su, $need), array("a_1", TRUE, 31, "a_1", 1), "реквизит записи, которую создаёт соседняя колонка");
+eq(Report_set_target(5, "b", array("ib" => 0, "i30" => 0), 2, $su, $need), array("a_1", TRUE, 31, "a_1", 1, NULL), "реквизит записи, которую создаёт соседняя колонка");
 eq($need, array("a_1" => ""), "id создаваемой записи ждут");
 $su = NULL; $need = NULL;
 eq(Report_set_target(5, "m", array("im" => 0, "i34" => 0), 0, $su, $need), NULL, "родителя нет — строку позже");
 eq(array($su, $need), array(NULL, NULL), "родителя нет — план не тронут");
+
+# 2а. Связанная таблица (шаг 6): колонка a — главная колонка связанной таблицы
+$link = function($l, $extra = array()){
+	reps();
+	$GLOBALS["STORED_REPS"][5]["LINK_KEY"]["a"] = $l;
+	$GLOBALS["STORED_REPS"][5][REP_COL_SET] = array("a" => "'x'");
+	foreach($extra as $k => $v)
+		$GLOBALS["STORED_REPS"][5][$k] = $v + $GLOBALS["STORED_REPS"][5][$k];
+};
+$out = array("dir" => "out", "req" => 1132, "src" => "a1100.id");
+$su = NULL; $need = NULL; $GLOBALS["SRC_LINKS"] = array(4001 => array(1132 => TRUE));
+$link($out);
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4101"), 3, $su, $need),
+	array("L4101", TRUE, 30, 1, 1, array("dir" => "out", "req" => 1132, "src" => 4101, "auto" => TRUE)), "связанная: своя запись на исходную, ссылка у исходной");
+eq($su, array("a" => array("new_id" => array(3 => "L4101"))), "связанная: ключ новой записи — по исходной");
+$su = NULL;
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4001"), 0, $su, $need),
+	"у записи #4001 уже есть ссылка, связанная запись не проходит фильтры запроса", "связанная: у исходной уже есть ссылка — не создавать");
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => NULL), 0, $su, $need), "нет исходной записи", "связанная: исходной нет — не создавать");
+eq($su, NULL, "связанная: не создаётся — план не тронут");
+$GLOBALS["MULTI"] = array(1132 => 1130);
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4001"), 0, $su, $need)[5]["src"], 4001, "связанная: мультиссылка — ещё одна ссылка у исходной");
+unset($GLOBALS["MULTI"]); $su = NULL;
+$link($out, array("types" => array("k" => 1132), "head" => array("k" => "Клиент"), REP_COL_SET => array("k" => "'Бета'")));
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4101"), 0, $su, $need), "ссылку задаёт колонка «Клиент»", "связанная: ссылку исходной задаёт явная колонка — не создавать");
+$link(array("dir" => "in", "req" => 1152, "src" => "a1100.id"), array("types" => array("k" => 1152), REP_COL_SET => array("k" => "a1100.id")));
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4101"), 0, $su, $need)[5],
+	array("dir" => "in", "req" => 1152, "src" => 4101, "auto" => FALSE), "связанная → исходная с явной колонкой: запись создаётся, ссылку ставит колонка");
+$su = NULL;
+$link(array("dir" => "out", "req" => 1135, "src" => "a1100.id", "skip" => "между таблицами несколько ссылок, связь неоднозначна"));
+eq(Report_set_target(5, "a", array("ia" => 0, "sa" => "4101"), 0, $su, $need), "между таблицами несколько ссылок, связь неоднозначна", "связанная: неоднозначная связь — не создавать");
+$link($out);
+eq(Report_set_target(5, "a", array("ia" => 9, "sa" => "4101"), 0, $su, $need), array(9, FALSE, 30, NULL, NULL, NULL), "связанная: запись есть — обычное обновление");
+$su = NULL; $need = NULL;
 
 # 3. Ссылка
 reps();

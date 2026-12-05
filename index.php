@@ -5187,6 +5187,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 						$distinct = "DISTINCT";	# Multies might return more than one row
 					}
 					$GLOBALS["STORED_REPS"][$id]["references"][$row["typ"]][$row["refr"]] = $row["req"];
+					$GLOBALS["STORED_REPS"][$id]["ref_reqs"][$row["typ"]][$row["refr"]][$row["req"]] = TRUE;	# #5889: однозначна ли связь
 					$GLOBALS["STORED_REPS"][$id]["ref_typ"][$row["req"]] = $row["refr"];
 				}
 # Save all the Array dependencies of this Req and its Parent
@@ -5301,6 +5302,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 								# First check the FROM set of the report
                         	    if(isset($repJoin)){
                         	        trace("__ REP_JOIN for $par_alias");
+                        	        Report_set_link_join($id, $par_alias, "manual", 0, "", 0);	# #5889: include/report_set.php
                         	        $rf = $GLOBALS["STORED_REPS"][$id][REP_JOIN][$repJoin];
                         		    $join = "";
                         			if(isset($rf[REP_JOIN_ON])){
@@ -5361,6 +5363,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										# (карта references хранит одну ссылку на пару таблиц)
 										$refReq = isset($refVia[$orig]) ? $refVia[$orig] : $GLOBALS["STORED_REPS"][$id]["references"][$orig][$par];
 										$refVal = isset($refVia[$orig]) ? " AND $pr$par_alias.val='$refReq'" : "";
+										Report_set_link_join($id, $par_alias, "out", $refReq, $ptid,	# #5889: include/report_set.php
+											isset($refVia[$orig]) ? 1 : count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$orig][$par]));
 										if(HintNeeded($key, $id)){
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$t.id AND $p$par_alias.id=$pr$par_alias.t$refVal $on";
     										$joined["$p$par_alias"][$par_alias] = "$pr$par_alias.up";
@@ -5396,6 +5400,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										if(!isset($joined["$p$t"]) || strpos(implode(",", $joined["$p$t"]), $ptid) === false)
 										    $joined["$p$t"][$ptid] = "$p$t.id $ptid";
                 			    		trace("___ We have a Reference [$par]->[$orig]");  // multiple refs to fix
+										Report_set_link_join($id, $par_alias, "in", $GLOBALS["STORED_REPS"][$id]["references"][$par][$orig], $ptid,	# #5889
+											count($GLOBALS["STORED_REPS"][$id]["ref_reqs"][$par][$orig]));
 										if(HintNeeded($key, $id))
 										{
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$par_alias.id AND $p$t.id=$pr$par_alias.t AND $pr$par_alias.val='"
@@ -5625,6 +5631,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]))	# We have a value to set: #5889, include/report_set.php
 								Report_set_select($id, $key, $par, $typ, $alias, $par_alias, $master, $field, array($p, $pi, $pr, $pu),
 									$field_names, $displayName, $displayVal, $joined, $fields, $names);
+								if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]))	# #5889: id исходной записи для связанной таблицы
+									Report_set_link_select($id, $key, $typ, $par, $par_alias, $field_names, $displayName, $displayVal);
 						}
 						else
 						{
@@ -6486,6 +6494,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     	    else
     	        die($row[0]);
 	}
+	Report_set_link_lock($id);	# #5889: include/report_set.php — до выборки
 	Report_tx_begin($id);
 	$data_set = Exec_sql($sql, "Request report data", TRUE, FALSE);
 	$rownum = 1;
@@ -6740,11 +6749,19 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 				foreach($GLOBALS["STORED_REPS"][$id][REP_COL_SET] as $key => $setVal){
 				    trace("REP_COL_SET $key => $setVal / ");
 					Report_set_value($id, $key, $setVal, $row, isset($curl) ? $curl : NULL);	# #5889: include/report_set.php
-					if(!($target = Report_set_target($id, $key, $row, $rec, $set_update, $new_id_needed))){
+					$target = Report_set_target($id, $key, $row, $rec, $set_update, $new_id_needed);
+					if($target === NULL){
 						unset($ready);	# No parent ID yet: prepare this row on the next round
 						continue;
 					}
-					list($i, $new, $typ, $u, $o) = $target;
+					if(is_string($target)){	# #5889: запись связанной таблицы не создаётся — причина в превью
+						if(!isset($set_progress[$key]["skip"][$rec])){
+							$set_progress[$key]["skip"][$rec] = TRUE;
+							$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].": (не создано: $target)<br>";
+						}
+						continue;
+					}
+					list($i, $new, $typ, $u, $o, $link) = $target;
 
 					if(isset($set_progress[$key]["id"][$i]))	# The UPDATE params were already prepared for this record
 						continue;
@@ -6765,6 +6782,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 					if($new){	# No need to save Up and Ord for UPDATE statement
 						$set_update[$key]["up"][$rec] = $u;
 						$set_update[$key]["ord"][$rec] = $o;
+						if($link)	# #5889: новая запись связанной таблицы и её ссылка
+							$set_update[$key]["link"][$rec] = $link;
 					}
 					if(isRef($id, $par, $typ)){
 						Report_set_ref($id, $key, $typ, $rec, $row, $set_update, $dsRefs);	# #5889: include/report_set.php
@@ -6818,7 +6837,10 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 	if(isset($set_update) && Report_set_commits($id)){	# We have a confirmation to UPDATE (#5889: include/report_set.php)
 		if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
 		    check();
+		$linkTx = Report_set_links($set_update) && Write_tx_begin("setlink$id");	# #5889: запись и её ссылка — вместе
 		Report_set_apply($id, $set_update, Report_set_plan($set_update, $fields), $names, isset($curLineOld) ? $curLineOld : NULL, $dsRefs, $new_id_needed);	# #5889: include/report_set.php
+		if($linkTx)
+			Report_tx_commit("setlink$id");
 		unset($set_update);
 	}
 	Report_tx_commit($id);
