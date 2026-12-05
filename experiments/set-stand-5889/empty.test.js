@@ -50,3 +50,12 @@ stand('флаги CreateIfEmpty и LinkCreated, SET связанной табл�
       '#3: up=1 ord=1 t=1130 val=Новый', '#4: up=#1 ord=1 t=#3 val=1132'] }),
     io: NOTHING }));
 });
+
+// Запись пустой выборки проходит то же, что запись _m_new (#5889, решение 6): незаполненный
+// реквизит Заказа (Сумма, 1113) получает значение по умолчанию.
+stand('CreateIfEmpty: незаполненный реквизит новой записи — значение по умолчанию', async () => {
+  const { diff } = await run([`UPDATE setlab SET val='{"default":"7"}' WHERE id=1113;`, orderQ(FLAG)]);
+  assert.deepEqual(diff, byCore({
+    main: only({ added: ['#1: up=1 ord=1 t=1100 val=З-9', '#2: up=#1 ord=1 t=1111 val=новый', '#3: up=#1 ord=1 t=1113 val=7'] }),
+    io: NOTHING }));
+});

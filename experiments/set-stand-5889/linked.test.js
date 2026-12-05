@@ -90,3 +90,16 @@ stand('без флага LinkCreated: запись связанной табли
   assert.deepEqual(noLink(again.diff), [], 'повтор: ссылок нет');
   assert.ok(again.diff.added.some((r) => /t=1130 val=Новый$/.test(r)), 'повтор: снова новая запись');
 });
+
+// Запись по флагу LinkCreated проходит то же, что запись _m_new (#5889, решение 6): незаполненный
+// реквизит получает значение по умолчанию (атрибут default реквизита Клиент.Город).
+const CITY_DEFAULT = `UPDATE setlab SET val='{"default":"Тверь"}' WHERE id=1134;`;
+stand('LinkCreated: новый Клиент получает Город по умолчанию, как запись _m_new', async () => {
+  const { diff } = await run([Z4, CITY_DEFAULT, clientQ('Нет такого')]);
+  assert.deepEqual(diff, byCore({
+    main: only({ added: [
+      '#1: up=1 ord=1 t=1130 val=Новый', '#2: up=4101 ord=1 t=#1 val=1132',
+      '#3: up=1 ord=1 t=1130 val=Новый', '#4: up=4301 ord=1 t=#3 val=1132',
+      '#5: up=#1 ord=1 t=1134 val=Тверь', '#6: up=#3 ord=1 t=1134 val=Тверь'] }),
+    io: only({ added: ['#1: up=1 ord=1 t=1130 val=Новый'] }) }));
+});

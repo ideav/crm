@@ -36,6 +36,13 @@ function Delete($id){ J("Delete $id"); }
 function Exec_sql($sql, $m){ J($sql); }
 function Update_Val($id, $val){ J("Val $id $val"); }
 function Format_Val($typ, $val){ return $val; }
+# Доводка записи по флагу (Report_set_created_finish): у типа нет реквизитов, проверок и триггеров
+function mysqli_fetch_array($res){ return NULL; }
+function FieldAttrsDefaultValue($attrs){ return ""; }
+function Req_default_value($typ, $attrs){ return NULL; }
+function Required_missing($typ, $req, $files, $isNew){ return array(); }
+function BtHookBefore($op, $typ){ return NULL; }
+function BtHookAfterWarn($h, $rec){ J("CREATE hooks $rec"); return ""; }
 
 require __DIR__."/../include/report_set.php";
 
@@ -99,11 +106,14 @@ $linked = function($links){
 		array("c" => "c1.val"), array("c" => "C"), array("C" => array("", "")));
 };
 $r = $linked(array(0 => array("dir" => "out", "req" => 77, "src" => 41, "auto" => TRUE), 1 => array("dir" => "out", "req" => 77, "src" => 42, "auto" => TRUE)));
-eq($r["log"], array("Insert 1 1 30 Новый => 1001", "Insert 41 1 1001 77 => 1002", "Flush", "Insert 1 1 30 Новый => 1003", "Insert 42 1 1003 77 => 1004", "Flush"),
-	"исходная → связанная: ссылка у исходной на новую");
+$fin = function($rec){ return array("SELECT a.id", "SELECT t, val FROM db WHERE up=$rec", "CREATE hooks $rec"); };
+$short = function($log){ return array_map(function($l){ return strpos($l, "SELECT a.id") === 0 ? "SELECT a.id" : $l; }, $log); };
+eq($short($r["log"]), array_merge(array("Insert 1 1 30 Новый => 1001", "Insert 41 1 1001 77 => 1002", "Flush", "Insert 1 1 30 Новый => 1003", "Insert 42 1 1003 77 => 1004", "Flush"),
+	$fin(1001), $fin(1003)),
+	"исходная → связанная: ссылка у исходной на новую; новые записи — как _m_new (решение 6)");
 $r = $linked(array(0 => array("dir" => "in", "req" => 78, "src" => 41, "auto" => TRUE)));
-eq($r["log"], array("Insert 1 1 30 Новый => 1001", "Insert 1001 1 41 78 => 1002", "Flush", "Batch 1 1 30 Новый", "Flush"),
-	"связанная → исходная: ссылка у новой на исходную; строка без связи — как раньше");
+eq($short($r["log"]), array_merge(array("Insert 1 1 30 Новый => 1001", "Insert 1001 1 41 78 => 1002", "Flush", "Batch 1 1 30 Новый", "Flush"), $fin(1001)),
+	"связанная → исходная: ссылка у новой на исходную; строка без связи — как раньше, без доводки");
 $r = $linked(array(0 => array("dir" => "in", "req" => 78, "src" => 41, "auto" => FALSE)));
 eq(array_slice($r["log"], 0, 2), array("Insert 1 1 30 Новый => 1001", "Flush"), "ссылку ставит явная колонка — своей ссылки нет");
 
