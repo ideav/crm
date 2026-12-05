@@ -129,6 +129,7 @@ function Report_set_ref_new(&$value, &$dsRefs){
 # $curLineOld — колонки, у которых SET задан формулой по старому значению: пишутся всегда.
 function Report_set_apply($id, $set_update, $ops, $names, $curLineOld, &$dsRefs, &$new_id_needed){
 	global $blocks, $z;
+	$created = array();
 	foreach($ops as $o){
 		$key = $o["key"];
 		$value = &$set_update[$key];
@@ -164,8 +165,10 @@ function Report_set_apply($id, $set_update, $ops, $names, $curLineOld, &$dsRefs,
 				$newId = Insert($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec, get ID");
 				if(isset($new_id_needed[$idKey]))
 					$new_id_needed[$idKey] = $newId;
-				if($link)
+				if($link){
 					Report_set_link_apply($link, $newId);
+					$created[] = array($value["t"][$n], $newId);	# запись по флагу LinkCreated — как _m_new
+				}
 			}
 			else
 				Insert_batch($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec ($n)");
@@ -210,6 +213,8 @@ function Report_set_apply($id, $set_update, $ops, $names, $curLineOld, &$dsRefs,
 		}
 		unset($value);
 	}
+	foreach($created as $c)	# реквизиты из SET уже записаны
+		Report_set_created_finish($c[0], $c[1]);
 }
 
 # Подготовка SET (Compile_Report, «Prepare the UPDATE list»): для строки выборки $rec и SET-колонки
@@ -606,6 +611,8 @@ function Report_set_empty_create($id, $master, $exe, $limit){
 		else
 			Insert($newId, 1, $typ, $v, "INSERT a Req of the record for the empty report");
 	}
+	Report_set_created_finish($master, $newId, FALSE);	# как запись _m_new; проверки и триггеры — Report_set_empty_hooks
+	$GLOBALS["STORED_REPS"][$id]["EMPTY_CREATED"] = array($master, $newId);
 	trace("Empty report: created #$newId");
 	return TRUE;
 }
@@ -625,4 +632,63 @@ function Report_set_empty_value($id, $key, $setVal){
 		return NULL;
 	$base = isset($GLOBALS["STORED_REPS"][$id]["base_in"][$key]) ? $GLOBALS["STORED_REPS"][$id]["base_in"][$key] : NULL;
 	return Format_Val(isset($GLOBALS["BT"][$base]) ? $GLOBALS["BT"][$base] : NULL, $v);
+}
+
+# Запись, которую создал запрос с флагом (LinkCreated — запись связанной таблицы, CreateIfEmpty —
+# запись на пустой выборке), проходит то же, что запись _m_new (#5889, решение 6): незаполненные
+# реквизиты получают значения по умолчанию, обязательные проверяются, затем идут проверки и
+# триггеры CREATE колонок-кнопок. Права не проверяются: грант на запрос и есть разрешение
+# (решение 8). Отказ (my_die) откатывает транзакцию записи — setlink/setempty или InTransaction.
+# Зовётся после того, как записаны все реквизиты из SET. $hooks = FALSE — проверки и триггеры
+# позже (Report_set_empty_hooks): запись пустой выборки ещё может быть откачена.
+function Report_set_created_finish($typ, $newId, $hooks = TRUE){
+	global $z;
+	$typ = (int)$typ;
+	$newId = (int)$newId;
+	$meta = array();
+	$ds = Exec_sql("SELECT a.id, a.val attrs, refs.id ref_id, CASE WHEN refs.id IS NULL THEN typs.t ELSE refs.t END base_typ"
+		." FROM $z a LEFT JOIN $z typs ON typs.id=a.t AND a.t!=1 LEFT JOIN $z refs ON refs.id=typs.t AND refs.t!=refs.id"
+		." WHERE a.up=$typ AND NOT (a.t=a.up AND a.ord=0) ORDER BY a.ord", "Reqs of the type of the created record");
+	while($row = mysqli_fetch_array($ds))
+		$meta[(int)$row["id"]] = $row;
+	$req = array();	# t<реквизит> => значение, как $_REQUEST у _m_new
+	$ds = Exec_sql("SELECT t, val FROM $z WHERE up=$newId", "Reqs of the record created by the report");
+	while($row = mysqli_fetch_array($ds)){
+		if(isset($meta[(int)$row["t"]]) && !$meta[(int)$row["t"]]["ref_id"])
+			$req["t".(int)$row["t"]] = $row["val"];
+		elseif(ctype_digit((string)$row["val"]) && isset($meta[(int)$row["val"]]) && $meta[(int)$row["val"]]["ref_id"])
+			$req["t".(int)$row["val"]] = $row["t"];	# ссылка: t — цель, val — реквизит
+	}
+	foreach($meta as $key => $row){
+		if(isset($req["t$key"]) || (isset($GLOBALS["REV_BT"][$row["base_typ"]]) && ($GLOBALS["REV_BT"][$row["base_typ"]] === "BUTTON")))
+			continue;
+		$attrs = FieldAttrsDefaultValue($row["attrs"]);
+		if($attrs === "")
+			continue;
+		$v = Req_default_value($typ, $attrs);
+		if(($v === NULL) || ((string)$v === ""))
+			continue;
+		if($row["ref_id"]){	# ссылка по умолчанию — только id
+			if(!ctype_digit((string)$v) || ((int)$v <= 0))
+				continue;
+			Insert($newId, 1, (int)$v, $key, "Default Ref of the record created by the report");
+		}
+		else
+			Insert($newId, 1, $key, Format_Val($row["base_typ"], $v), "Default Req of the record created by the report");
+		$req["t$key"] = $v;
+	}
+	$missing = Required_missing($typ, $req, array(), TRUE);
+	if(count($missing))
+		my_die(t9n("[RU]Не заполнены обязательные поля[EN]Mandatory fields are empty").": ".implode(", ", $missing), "400 Bad Request");
+	if($hooks)
+		BtHookAfterWarn(BtHookBefore("new", $typ), $newId);
+}
+
+# Проверки и триггеры CREATE записи пустой выборки — когда повторная выборка её нашла
+function Report_set_empty_hooks($id){
+	if(!isset($GLOBALS["STORED_REPS"][$id]["EMPTY_CREATED"]))
+		return;
+	list($typ, $newId) = $GLOBALS["STORED_REPS"][$id]["EMPTY_CREATED"];
+	unset($GLOBALS["STORED_REPS"][$id]["EMPTY_CREATED"]);
+	BtHookAfterWarn(BtHookBefore("new", $typ), $newId);
 }

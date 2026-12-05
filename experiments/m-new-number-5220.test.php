@@ -63,6 +63,7 @@ function core_function($src, $name){
 $core = getenv("CORE") ?: __DIR__."/../index.php";
 $coreSrc = file_get_contents($core);
 $code = core_function($coreSrc, "ApplyMNew");
+$code .= (string)core_function($coreSrc, "Req_default_value");	# #5889: умолчание реквизита — общее с SET
 $check = (string)core_function($coreSrc, "Number_check");
 $code .= $check.core_function($coreSrc, "RequireNumber").core_function($coreSrc, "Normalize_Number").core_function($coreSrc, "Number_Storage_Val");
 if($check === "")

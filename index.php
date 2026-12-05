@@ -6517,6 +6517,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 			my_die(t9n("[RU]Созданная запись не проходит фильтры запроса, изменения отменены[EN]The created record does not pass the report filters, the changes are rolled back"));
 		}
 		$GLOBALS["STORED_REPS"][$id]["rownum"] = mysqli_num_rows($data_set);
+		Report_set_empty_hooks($id);	# запись найдена — проверки и триггеры CREATE
 	}
 	if(gettype($data_set)==="string"){
 		foreach($GLOBALS["STORED_REPS"][$id]["head"] as $key => $value) # Create error report col
@@ -15984,6 +15985,27 @@ function Required_check($typ, $req, $files, $isNew)
 	if(count($missing))
 		my_die(t9n("[RU]Не заполнены обязательные поля[EN]Mandatory fields are empty").": ".implode(", ", $missing), "400 Bad Request");
 }
+# Значение реквизита по умолчанию из атрибута default ($attrs) для новой записи типа $id: встроенное
+# значение (BuiltIn), иначе запрос или блок с таким именем — ровно одно значение; несколько — NULL.
+# Без встроенного и без блока — сам текст атрибута. Общее для _m_new и записей SET-запроса (#5889).
+function Req_default_value($id, $attrs)
+{
+	global $blocks;
+	$v = BuiltIn($attrs); # Calc predefined value
+	if($v != $attrs)
+		return $v;
+	$id_bak = $GLOBALS["id"];	# Get_block_data работает с глобальным $id
+	$GLOBALS["id"] = $id;
+	Get_block_data($attrs);
+	$GLOBALS["id"] = $id_bak;   # Restore ID and Block info
+	if(isset($blocks[$attrs][strtolower($attrs)]))
+		return count($blocks[$attrs][strtolower($attrs)]) === 1 ? array_shift($blocks[$attrs][strtolower($attrs)]) : NULL;
+	if(isset($blocks[$attrs])){
+		$tmp = array_shift($blocks[$attrs]);
+		return count($tmp) === 1 ? array_shift($tmp) : NULL;
+	}
+	return $v;
+}
 function ApplyMNew($id, $up, $files)
 {
 	global $z, $a, $arg, $obj, $t, $blocks;
@@ -16021,26 +16043,9 @@ function ApplyMNew($id, $up, $files)
     					if($attrs !== ""){
     					    if(isset($_REQUEST["NEW_".$row["id"]]) && isset($GLOBALS["REF_typs"][$t])) 
     					        continue; // "NEW_" was submitted for the Ref, skip the default value
-    						$v = BuiltIn($attrs); # Calc predefined value
-    						if($v == $attrs){ # BuiltIn gave nothing - try calculatables
-    							$id_bak = $GLOBALS["id"];	# Get_block_data работает с глобальным $id
-    							$GLOBALS["id"] = $id;
-    							Get_block_data($attrs);
-    							$GLOBALS["id"] = $id_bak;   # Restore ID and Block info
-    							if(isset($blocks[$attrs][strtolower($attrs)])){
-    								if(count($blocks[$attrs][strtolower($attrs)]) === 1)
-    									$v = array_shift($blocks[$attrs][strtolower($attrs)]);
-    								else
-    								    continue;
-    							}
-        						elseif(isset($blocks[$attrs])){
-    								$tmp = array_shift($blocks[$attrs]);
-        						    if(count($tmp) === 1)
-        								$v = array_shift($tmp);
-    								else
-    								    continue;
-        						}
-    						}
+    						$v = Req_default_value($id, $attrs);
+    						if($v === NULL)	# запрос по умолчанию вернул не одно значение
+    						    continue;
     						$GLOBALS["DEFVAL"][$row["id"]] = true;
     						$GLOBALS["GRANTS"][$row["id"]] = "WRITE";
         			        $_REQUEST["t".$row["id"]] = $v;
