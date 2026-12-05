@@ -69,6 +69,9 @@ GET  /{db}/report/{id}?JSON_KV&FR_InviteID=236448      # шаг 1: превью 
 POST /{db}/report/{id}                                  # шаг 2: confirmed=1&FR_InviteID=236448&_xsrf=...
 ```
 Без `confirmed` — превью затрагиваемых записей; с `confirmed=1` — применяет SET.
+Запрос проверки перед записью (`action.check`) исполняется в режиме «только выборка»: SET не
+применяется даже у запроса с `EXECUTE`, `InTransaction` транзакцию не открывает, запросы внутри
+него тоже только читают (`Report_select_only` в `include/report_set.php`, issue #5889).
 Что именно SET создаёт, меняет и удаляет (подчинённые и связанные таблицы, ссылки текстом, пустые
 значения, два запроса в одном вызове) — эталоны стенда [set-characterization-stand.md](../set-characterization-stand.md).
 
