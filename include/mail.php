@@ -293,7 +293,7 @@ function Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn){
             $offer = TRUE;
     $port = (int)$cfg["port"];
     $loop = in_array(strtolower((string)$cfg["host"]), array("127.0.0.1", "::1", "localhost"), TRUE);
-    if($port !== 465){
+    if($port !== 465 && !$loop){	# loopback: свой сервер на этом же хосте, трафик не покидает машину — без TLS (#5850)
         if($offer){
             if(!$conn["wr"]("STARTTLS"))
                 return array("ok" => FALSE, "error" => t9n("[RU]SMTP: соединение прервано[EN]SMTP: connection lost"), "code" => "502 Bad Gateway");
@@ -308,7 +308,7 @@ function Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn){
             if($cap2 === FALSE || (int)substr($cap2[0], 0, 3) !== 250)
                 return array("ok" => FALSE, "error" => t9n("[RU]SMTP: EHLO после STARTTLS не принят[EN]SMTP: EHLO after STARTTLS rejected"), "code" => "502 Bad Gateway");
         }
-        elseif($port === 587 || !$loop){
+        else{
             return array("ok" => FALSE, "error" => t9n("[RU]SMTP: сервер не поддерживает STARTTLS, отправка без шифрования запрещена[EN]SMTP: server does not support STARTTLS, plain sending is forbidden"), "code" => "502 Bad Gateway");
         }
     }

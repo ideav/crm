@@ -9,6 +9,7 @@ class Died extends Exception { public $code2; }
 function t9n($s){ return preg_replace('/^\[RU\](.*?)\[EN\].*$/s', '$1', $s); }
 function my_die($m, $c = ""){ $e = new Died($m); $e->code2 = $c; throw $e; }
 function api_dump($j, $n = ""){ throw new Died($j); }
+function mime_word($s){ return "=?UTF-8?B?".base64_encode($s)."?="; }
 require __DIR__."/../include/mail.php";
 require __DIR__."/../include/queue.php";
 require __DIR__."/../include/queue_worker_lib.php";
@@ -182,6 +183,21 @@ $r = Mail_smtp_send($cfg, array("a@b.ru"), "S", "B", NULL, smtp_fake(array_merge
 ok($r["ok"] === FALSE && $r["smtp"] === 550 && Queue_classify_smtp($r["smtp"]) === "fail", "RCPT 550 is reported as smtp=550 and fails");
 $r = Mail_smtp_send($cfg, array("a@b.ru"), "S", "B", NULL, smtp_fake(array("220 hi", "250 x.ru")));
 ok($r["ok"] === FALSE && $r["smtp"] === 0 && Queue_classify_smtp($r["smtp"]) === "retry", "a dropped connection has smtp=0 and is retried");
+
+# свой почтовый сервер на том же хосте (exim с самоподписанным сертификатом): на loopback
+# письмо идёт без STARTTLS — трафик не покидает машину, а TLS упал бы на проверке сертификата
+$wr = array();
+$loopConn = array("rd" => function() use (&$replies){ return count($replies) ? array_shift($replies) : FALSE; },
+    "wr" => function($s) use (&$wr){ $wr[] = $s; return TRUE; }, "tls" => function(){ return FALSE; }, "close" => function(){ return TRUE; });
+$replies = array("220 mail.ideav.ru ESMTP", "250-mail.ideav.ru\r\n250-AUTH PLAIN LOGIN\r\n250-STARTTLS\r\n250 HELP",
+    "334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "235 ok", "250 ok", "250 ok", "354 go", "250 queued");
+$r = Mail_smtp_send(array_merge($cfg, array("host" => "127.0.0.1", "port" => 25)), array("a@b.ru"), "S", "B", NULL, $loopConn);
+ok($r["ok"] === TRUE && !in_array("STARTTLS", $wr, TRUE), "loopback SMTP with STARTTLS offered sends without TLS");
+$wr = array();
+$replies = array("220 smtp.x.ru", "250-smtp.x.ru\r\n250-STARTTLS\r\n250 AUTH LOGIN", "220 go");
+$r = Mail_smtp_send($cfg = array_merge($cfg, array("host" => "smtp.x.ru", "port" => 587)), array("a@b.ru"), "S", "B", NULL, $loopConn);
+ok($r["ok"] === FALSE && in_array("STARTTLS", $wr, TRUE), "a remote server still gets STARTTLS (and a failed TLS stops the letter)");
+$cfg["port"] = 465;
 
 # --- подпись вызова воркера: без неё отправки и обратные вызовы не запускаются ----
 $now = 1700000000;
