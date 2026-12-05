@@ -111,6 +111,9 @@
         rowsToSleeveTasks: rowsToSleeveTasks,   // строки отчёта sleeve_tasks → задачи на втулки по позициям
         sleeveReadiness: sleeveReadiness,       // готовы ли втулки позиции (null = готовы / не знаем)
         dashboardGroups: dashboardGroups,       // группы дэшборда по одному окну [С; По] ≤ сегодня
+        // #5912: какие заказы закрыть («Выполнен») при загрузке — резки, втулки и упаковка готовы.
+        // Проверяется `experiments/atex-pp-5912-close-done-orders.test.js`.
+        ordersToClose: ordersToClose,
         // #5293: закрыто не полностью («Пропуск»/«Прекратить» до последнего прохода).
         // Проверяется `experiments/atex-pp-5293-short-closed.test.js`.
         shortClosedRuns: shortClosedRuns,       // { done, planned, rest } либо null
@@ -1644,6 +1647,7 @@
         this.sleeveTasks = { byPosition: {}, linked: false, rows: 0 };
         this.sleeveTasksError = '';
         return this.getJson(S.report('sleeveTasks')).then(function(rows) {
+            self.sleeveTaskRows = rows || [];   // #5912: сырые строки — для закрытия заказов при загрузке
             self.sleeveTasks = rowsToSleeveTasks(rows || []);
             if (self.sleeveTasks.rows >= SLEEVE_TASKS_LIMIT) {
                 // #4371: ответ РОВНО в лимит — выборка усечена, и часть задач до нас не доехала.
@@ -1663,6 +1667,7 @@
             console.error('[pp] 🧵 loadSleeveTasks: не удалось прочитать «report/sleeve_tasks» — '
                 + 'готовность втулок в «Дэшборде» проверяться НЕ БУДЕТ:', msg);
             self.sleeveTasks = { byPosition: {}, linked: false, rows: 0 };
+            self.sleeveTaskRows = null;
             self.sleeveTasksError = msg;
         });
     };
@@ -2034,6 +2039,7 @@
     AtexProductionPlanning.prototype.loadCutStrips = function() {
         var self = this;
         return this.getJson(S.report('cutStrips')).then(function(rows) {
+            self.cutStripRows = rows || [];   // #5912: связь резка → Партия ГП для закрытия заказов
             self.stripAgg = aggregateStrips(rows || []);
             // #4536: полос за проход по «Партии ГП» — мерка выпуска для правила SUPPLY_CONSERVED
             // (сколько штук позиции даёт один проход задания).
@@ -2561,6 +2567,7 @@
             this.loadCutSequences()
         ]).then(function(results) {
             var rows = results[0];
+            self.cutPlanningRows = rows || [];   // #5912: сырые строки — для закрытия заказов при загрузке
             var seqResult = results[1] || {};
             var fixedByCut = seqResult.fixed || {};   // #3508
             var windingByCut = seqResult.winding || {};   // #4128
@@ -15902,8 +15909,147 @@
                 ]);
             })
             // #3372: фактическая ширина резки — после загрузки позиций/ширин джамбо/справочников.
-            .then(function() { self.annotatePositionsCutWidth(); self.resolveCutMaterials(); self.render(); })
+            .then(function() {
+                self.annotatePositionsCutWidth(); self.resolveCutMaterials(); self.render();
+                // #5912: закрытие выполненных заказов — ПОСЛЕ отрисовки и без ожидания: очередь
+                // показана сразу, а проверка стоит два отчёта. Промис — для тестов.
+                self.closeOrdersDone = self.closeDoneOrders();
+            })
             .catch(function(err) { self.fatal('Ошибка инициализации: ' + err.message); });
+    };
+
+    // #5912: ЗАКРЫТИЕ ВЫПОЛНЕННЫХ ЗАКАЗОВ ПРИ ЗАГРУЗКЕ — решение владельца 05.12.2026: «входит в
+    // «все задания»: резки, втулки, упаковка. закрывать автоматически при загрузке в планировщик,
+    // когда все три готовы». Правило — чистая `ordersToClose` (00-core-data.js).
+    //
+    // Условие по втулкам сейчас выключено (CLOSE_ORDERS_CHECK_SLEEVES ниже).
+    // Когда: один раз при загрузке рабочего места (start), не на каждом reload — проверка стоит
+    // двух лишних отчётов. Источники: cut_planning, sleeve_tasks и cut_strips уже прочитаны загрузкой
+    // (сырые строки на контроллере); дочитываются orders_list (позиции ВСЕХ заказов: positions_list
+    // закрытые не отдаёт, #5917) и gp_pack (факт/упаковано Партий ГП; `packer` берёт только задания
+    // со вчерашнего дня и для правила не годится).
+    //
+    // Неполные данные — не закрываем ничего: усечённая выборка (ответ ровно в лимит) потеряла бы
+    // резку или позицию, и заказ закрылся бы по половине заданий. Нет таблицы «Заказ» с правом
+    // записи (роль) — молча пропускаем с записью в консоль. Закрытие тихое: лог в консоль и строки
+    // ORDER_CLOSED в Журнал планирования; ошибки записи — console.error и сообщение в форме.
+    // После закрытия перечитываются позиции (закрытые заказы выпадают из positions_list).
+    // Промис НИКОГДА не реджектится: загрузка рабочего места от него не зависит.
+    // Условие по втулкам ВЫКЛЮЧЕНО — решение владельца 05.12.2026: «давай на втулки пока не смотрим
+    // (но потом вернем!), нельзя отметить резку без готовых втулок - не на что мотать». Вернуть —
+    // поставить true: проверка sleeve_tasks в ordersToClose и её тесты на месте.
+    var CLOSE_ORDERS_CHECK_SLEEVES = false;
+    AtexProductionPlanning.prototype.closeDoneOrders = function() {
+        var self = this;
+        var checkSleeves = (typeof this.closeOrdersCheckSleeves === 'boolean')
+            ? this.closeOrdersCheckSleeves : CLOSE_ORDERS_CHECK_SLEEVES;
+        var tag = '[pp] ✅ closeDoneOrders (#5912):';
+        var orderMeta = tableByName(this._metaAll || [], S.tableNames('order'));
+        var statusReq = orderMeta ? reqByName(orderMeta, 'Статус заказа') : null;
+        if (!orderMeta || !statusReq || !statusReq.ref) {
+            console.log(tag, 'нет таблицы «Заказ» с реквизитом «Статус заказа» в метаданных роли — пропуск');
+            return Promise.resolve([]);
+        }
+        if (orderMeta.granted && orderMeta.granted !== 'WRITE') {
+            console.log(tag, 'у роли нет права записи в «Заказ» — пропуск');
+            return Promise.resolve([]);
+        }
+        var cuts = this.cutPlanningRows, sleeves = this.sleeveTaskRows, strips = this.cutStripRows;
+        var partial = [];
+        if (!cuts) partial.push('cut_planning не прочитан');
+        else if (cuts.length >= S.LIMITS.cutPlanning) partial.push('cut_planning усечён');
+        if (checkSleeves && (!sleeves || this.sleeveTasksError)) partial.push('sleeve_tasks: ' + (this.sleeveTasksError || 'не прочитан'));
+        if (!strips) partial.push('cut_strips не прочитан');
+        else if (strips.length >= S.LIMITS.cutStrips) partial.push('cut_strips усечён');
+        if (partial.length) {
+            console.warn(tag, 'данные неполные, заказы не закрываю —', partial.join('; '));
+            return Promise.resolve([]);
+        }
+        return Promise.all([
+            this.getJson(S.report('ordersList')),
+            this.getJson(S.report('gpPack'))
+        ]).then(function(res) {
+            var orders = res[0], gp = res[1];
+            if (!Array.isArray(orders) || !Array.isArray(gp)) {
+                console.error(tag, 'отчёт orders_list или gp_pack вернул не список — заказы не закрываю');
+                return [];
+            }
+            if (orders.length >= S.LIMITS.ordersList || gp.length >= S.LIMITS.gpPack) {
+                console.error(tag, 'orders_list (' + orders.length + ') или gp_pack (' + gp.length
+                    + ') отдал ровно лимит строк — выборка усечена, заказы не закрываю');
+                return [];
+            }
+            if (gp.length && !(hasOwn(gp[0], 'gp_fact') && hasOwn(gp[0], 'gp_packed') && hasOwn(gp[0], 'gp_order_id'))) {
+                console.error(tag, 'в отчёте gp_pack нет колонок gp_fact/gp_packed/gp_order_id — '
+                    + 'упаковку не проверить, заказы не закрываю (колонки добавляет docs/scripts/close_done_orders_5912.py --report)');
+                return [];
+            }
+            var verdict = ordersToClose({ orders: orders, cuts: cuts, sleeves: sleeves || [], gp: gp, strips: strips,
+                checkSleeves: checkSleeves });
+            console.log(tag, 'к закрытию:', verdict.close.length, ', остаются открытыми:', verdict.kept);
+            if (!verdict.close.length) return [];
+            return self.getJson('object/' + statusReq.ref + '/?JSON_OBJ&LIMIT=0,100').then(function(rows) {
+                var done = (rows || []).filter(function(r) { return String((r.r && r.r[0]) || '').trim() === 'Выполнен'; })[0];
+                if (!done) throw new Error('в справочнике статусов заказа нет «Выполнен»');
+                return self.writeOrdersClosed(verdict.close, statusReq.id, String(done.i));
+            });
+        }).catch(function(err) {
+            var msg = (err && err.message) || String(err);
+            console.error(tag, 'проверка не выполнена:', msg);
+            if (typeof self.notify === 'function') self.notify('Не удалось закрыть выполненные заказы: ' + msg, 'error');
+            return [];
+        });
+    };
+
+    // #5912: запись «Статус заказа» = «Выполнен» по одному заказу (последовательно — обычно их
+    // единицы, а пул записи нужен плану). Отказ одного заказа не останавливает остальные: в конце
+    // console.error и сообщение в форме со списком незакрытых. Журнал — строка ORDER_CLOSED на заказ.
+    AtexProductionPlanning.prototype.writeOrdersClosed = function(list, statusReqId, statusId) {
+        var self = this;
+        var tag = '[pp] ✅ closeDoneOrders (#5912):';
+        var closed = [], failed = [];
+        journalBegin(self, 'closeDoneOrders');
+        return list.reduce(function(p, o) {
+            return p.then(function() {
+                var f = {};
+                f['t' + statusReqId] = statusId;
+                return self.post('_m_set/' + o.id + '?JSON', f).then(function() {
+                    closed.push(o);
+                    planJournal(self, { event: 'ORDER_CLOSED', order: o.no || o.id, cut: null,
+                        details: 'заказ ' + o.id + ' → «Выполнен»: резок ' + o.cuts + ', задач на втулки '
+                            + o.sleeves + ', партий ГП ' + o.gps + ' — всё готово (#5912)' });
+                }, function(err) {
+                    failed.push({ order: o, msg: (err && err.message) || String(err) });
+                });
+            });
+        }, Promise.resolve()).then(function() {
+            journalFlush(self);
+            if (closed.length) {
+                console.log(tag, 'закрыто заказов «Выполнен»:', closed.length, '—',
+                    closed.map(function(o) { return '№ ' + (o.no || '?') + ' (id ' + o.id + ')'; }).join(', '));
+            }
+            if (failed.length) {
+                var names = failed.map(function(x) { return '№ ' + (x.order.no || x.order.id); }).join(', ');
+                console.error(tag, 'не записан статус «Выполнен» у', failed.length, 'заказов:', failed.map(function(x) {
+                    return (x.order.no || x.order.id) + ': ' + x.msg;
+                }).join('; '));
+                if (typeof self.notify === 'function') {
+                    self.notify('Не удалось закрыть выполненные заказы ' + names + ': ' + failed[0].msg, 'error');
+                }
+            }
+            if (!closed.length) return closed;
+            // Закрытые заказы выпадают из positions_list (#5917) — справочник позиций перечитываем,
+            // чтобы генерация и выпадающие списки сессии не держали их позиции.
+            return self.loadPositions().then(function() {
+                self.annotatePositionsCutWidth();
+                self.resolveCutMaterials();
+                self.render();
+                return closed;
+            }, function(err) {
+                console.error(tag, 'позиции после закрытия не перечитаны:', (err && err.message) || err);
+                return closed;
+            });
+        });
     };
 
     // crm#5113: дополнение к снимку экрана для ИИ-чата (js/ai-agent-chat.js снимает станок и

@@ -3025,6 +3025,108 @@
         };
     }
 
+    // #5912: КАКИЕ ЗАКАЗЫ ЗАКРЫТЬ («Выполнен») — решение владельца 05.12.2026: «все задания» заказа
+    // — резки, втулки и упаковка; закрывать при загрузке планировщика, когда готовы все три.
+    // Заказ закрывается, если одновременно:
+    //   1. у КАЖДОЙ позиции есть резка, и у КАЖДОЙ резки заказа заполнено «Закончено»
+    //      (`cut_end_date` отчёта cut_planning). Резка, обслуживающая несколько заказов, держит
+    //      открытыми их все, пока не закончена;
+    //   2. у каждой «Задачи на втулки» позиций заказа заполнено «Закончено» (`finished` отчёта
+    //      sleeve_tasks); задачи на готовые втулки (`sleeve_ready`) не считаются — их не режут (#3340).
+    //      УСЛОВИЕ ВЫКЛЮЧЕНО по умолчанию (`input.checkSleeves`, в планировщике —
+    //      CLOSE_ORDERS_CHECK_SLEEVES): решение владельца 05.12.2026 «давай на втулки пока не
+    //      смотрим (но потом вернем!), нельзя отметить резку без готовых втулок - не на что мотать».
+    //      Закончена резка — втулки к ней были. Включается флагом, код проверки не убран;
+    //   3. у каждой «Партии ГП» резок заказа «Упаковано шт» ≥ «Кол-во факт» (отчёт gp_pack,
+    //      `gp_packed` / `gp_fact`). Партия с `gp_order_id` ДРУГОГО заказа не учитывается. Связь
+    //      резка → партия — `gp_pack.task_id` и `cut_strips` (`cut_id` → `gp_id`).
+    // Заказы «Выполнен»/«Отменён» не трогаем. Эталон правила — docs/scripts/close_done_orders_5912.py.
+    //   input: { orders: строки orders_list (строка на позицию), cuts: cut_planning (строка на
+    //            обеспечение), sleeves: sleeve_tasks, gp: gp_pack, strips: cut_strips,
+    //            checkSleeves: проверять ли условие 2 (по умолчанию нет) }
+    // → { close: [{ id, no, cuts, sleeves, gps }] по возрастанию id, kept: { причина: число } }
+    var ORDER_CLOSED_STATUSES = ['Выполнен', 'Отменён'];
+    function ordersToClose(input) {
+        var src = input || {};
+        function s(v) { return String(v == null ? '' : v).trim(); }
+        function num(v) {
+            var n = parseFloat(s(v).replace(',', '.'));
+            return isFinite(n) ? n : 0;
+        }
+        var orders = {}, orderIds = [], posOrder = {};
+        (src.orders || []).forEach(function(r) {
+            var oid = s(r && r.order_id);
+            if (!oid) return;
+            var o = orders[oid];
+            if (!o) {
+                o = orders[oid] = { no: s(r.order_no), status: s(r.order_status), positions: {} };
+                orderIds.push(oid);
+            }
+            var pid = s(r.position_id);
+            if (pid) { o.positions[pid] = true; posOrder[pid] = oid; }
+        });
+        var cutEnd = {}, orderCuts = {}, posWithCut = {};
+        (src.cuts || []).forEach(function(r) {
+            var cid = s(r && r.cut_id);
+            if (!cid) return;
+            var pid = s(r.supply_position_id);
+            if (pid) posWithCut[pid] = true;
+            // строка на обеспечение: резка закончена, только если «Закончено» есть во всех её строках
+            var done = s(r.cut_end_date) !== '';
+            cutEnd[cid] = hasOwn(cutEnd, cid) ? (cutEnd[cid] && done) : done;
+            var oid = s(r.order_id) || posOrder[pid] || '';
+            if (oid) (orderCuts[oid] || (orderCuts[oid] = {}))[cid] = true;
+        });
+        var orderSleeves = {};
+        (src.checkSleeves ? (src.sleeves || []) : []).forEach(function(r) {
+            var ready = s(r && r.sleeve_ready);
+            if (ready !== '' && ready !== '0') return;   // готовые втулки не режут (#3340)
+            var oid = posOrder[s(r && r.position_id)];
+            if (oid) (orderSleeves[oid] || (orderSleeves[oid] = [])).push(s(r.finished) !== '');
+        });
+        var gpById = {}, cutGps = {};
+        function link(cid, gid) { if (cid && gid) (cutGps[cid] || (cutGps[cid] = {}))[gid] = true; }
+        (src.gp || []).forEach(function(r) {
+            var gid = s(r && r.gp_id);
+            if (!gid) return;
+            gpById[gid] = r;
+            link(s(r.task_id), gid);
+        });
+        (src.strips || []).forEach(function(r) { link(s(r && r.cut_id), s(r && r.gp_id)); });
+
+        var close = [], kept = {};
+        function keep(reason) { kept[reason] = (kept[reason] || 0) + 1; }
+        orderIds.sort(function(a, b) { return (Number(a) - Number(b)) || (a < b ? -1 : a > b ? 1 : 0); });
+        orderIds.forEach(function(oid) {
+            var o = orders[oid];
+            if (ORDER_CLOSED_STATUSES.indexOf(o.status) >= 0) return;
+            var cuts = Object.keys(orderCuts[oid] || {});
+            if (!cuts.length) { keep('нет резок'); return; }
+            if (!Object.keys(o.positions).every(function(p) { return posWithCut[p]; })) {
+                keep('есть позиция без резок'); return;
+            }
+            if (!cuts.every(function(c) { return cutEnd[c]; })) { keep('резки не закончены'); return; }
+            var sleeves = orderSleeves[oid] || [];
+            if (src.checkSleeves && !sleeves.every(Boolean)) { keep('втулки не закончены'); return; }
+            var gps = {};
+            cuts.forEach(function(c) {
+                Object.keys(cutGps[c] || {}).forEach(function(g) {
+                    var go = s(gpById[g] && gpById[g].gp_order_id);
+                    if (go && go !== oid) return;   // партия ГП другого заказа той же резки
+                    gps[g] = true;
+                });
+            });
+            var gpIds = Object.keys(gps);
+            var unpacked = gpIds.some(function(g) {
+                var row = gpById[g];
+                return row && num(row.gp_packed) < num(row.gp_fact);
+            });
+            if (unpacked) { keep('упаковка не закончена'); return; }
+            close.push({ id: oid, no: o.no, cuts: cuts.length, sleeves: sleeves.length, gps: gpIds.length });
+        });
+        return { close: close, kept: kept };
+    }
+
     // #4774: ДЭШБОРД — вход одноимённой кнопки. «Отклонения N/M/K» говорят о расхождении ФАКТА С
     // ПЛАНОМ РАСПИСАНИЯ (сделали не в свой день); «Дэшборд» — о двух расхождениях, которые видно
     // только по соседним рабочим местам и которые расписание не двигают:
