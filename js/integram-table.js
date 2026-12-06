@@ -2613,7 +2613,7 @@ class IntegramTable{
 
             // Issue #5846: цветная метка из справочника — если у REF-колонки есть column.colors
             // ({id записи: "#hex"} из metadata) и id значения известен, значение рисуется бейджем.
-            const refBadgeColor = (refValueId !== null && column.colors && /^[#][0-9a-fA-F]{3,8}$/.test(String(column.colors[refValueId] || ''))
+            const refBadgeColor = (refValueId !== null && column.colors && /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(String(column.colors[refValueId] || ''))
                 ? String(column.colors[refValueId]) : null);
 
             // Check if this column has a style column

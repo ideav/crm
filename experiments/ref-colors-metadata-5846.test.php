@@ -3,9 +3,11 @@
 # ссылается REF-колонка (поле ref = id целевой таблицы), имеет колонку «Цвет» (без учёта
 # регистра), metadata этой REF-колонки отдаёт "colors": {id записи: "#hex"}.
 #
-# Проверяется поведение ветви case "metadata" из index.php: сбор цветов одним запросом по
-# целевым таблицам, серверная валидация hex (^#[0-9a-fA-F]{3,8}$, некорректные значения
-# пропускаются молча), попадание colors только в REF-колонки и только при валидном ref.
+# Проверяется поведение ветви case "metadata" из index.php: сбор цветов по каждому справочнику,
+# серверная валидация hex (#RGB/#RGBA/#RRGGBB/#RRGGBBAA, некорректные значения пропускаются молча),
+# попадание colors только в REF-колонки и только при валидном ref, только в metadata/{id},
+# пропуск справочника без права чтения, колонки «Цвет» с BARRED и справочника больше REF_COLORS_MAX.
+# SQL запроса цветов проверяется на настоящей MariaDB тестом стенда set-stand-5889/ref-colors-5846.
 #
 # Запуск: php experiments/ref-colors-metadata-5846.test.php (в гейте — через одноимённый .test.js)
 #
@@ -39,16 +41,26 @@ class FakeResult {
     function __construct($rows){ $this->rows = $rows; }
     function fetch_all($mode = 0){ return $this->rows; }
 }
-# Запрос цветов приходит вторым Exec_sql и узнаётся по why ("Get ref colors").
+# Запрос цветов узнаётся по why ("Get ref colors"); строки отдаются только для справочника из req.up=N.
 function Exec_sql($sql, $why){
-    return new FakeResult(strpos((string)$why, "ref colors") !== false ? $GLOBALS['__color_rows'] : $GLOBALS['__rows']);
+    if(strpos((string)$why, "ref colors") === false)
+        return new FakeResult($GLOBALS['__rows']);
+    $GLOBALS['__color_sql'][] = $sql;
+    preg_match('/req\.up=(\d+)/', $sql, $m);
+    $rows = array();
+    foreach($GLOBALS['__color_rows'] as $r)
+        if(isset($m[1]) && $r["tid"] === $m[1]) $rows[] = $r;
+    return new FakeResult($rows);
 }
+function Grant_1level($id){ return in_array((int)$id, $GLOBALS['__no_read'], true) ? FALSE : "READ"; }
+if(!defined("REF_COLORS_MAX")) define("REF_COLORS_MAX", 500);
 class ApiDump extends Exception {}
 function api_dump($json, $name = "api.json"){ $GLOBALS['__out'] = $json; throw new ApiDump(); }
 
-function run_action($a, $id, $rows, $color_rows = array()){
+function run_action($a, $id, $rows, $color_rows = array(), $grants = array(1 => "WRITE"), $no_read = array()){
     $GLOBALS['__rows'] = $rows; $GLOBALS['__color_rows'] = $color_rows; $GLOBALS['__out'] = null;
-    $GLOBALS["GRANTS"] = array(1 => "WRITE");
+    $GLOBALS['__color_sql'] = array(); $GLOBALS['__no_read'] = $no_read;
+    $GLOBALS["GRANTS"] = $grants;
     $z = "base";
     try { eval("switch(\$a){ ".$GLOBALS['__fragment']." }"); } catch(ApiDump $e) {}
     return $GLOBALS['__out'];
@@ -69,14 +81,14 @@ function taskRows(){
 }
 # --- что отдал бы запрос цветов: валидные hex, мусор, NULL, инъекция в style ---
 $colorRows = array(
-    array("tid" => "200", "rid" => "61", "color" => "#FF0000"),
-    array("tid" => "200", "rid" => "62", "color" => "#0f0"),
-    array("tid" => "200", "rid" => "63", "color" => "red"),                          // не hex — пропуск
-    array("tid" => "200", "rid" => "64", "color" => "#12345678"),                    // 8 цифр — ок
-    array("tid" => "200", "rid" => "65", "color" => null),                           // NULL — пропуск
-    array("tid" => "200", "rid" => "66", "color" => "#12345"),                       // 5 цифр — по allowlist ТЗ {3,8} проходит
-    array("tid" => "200", "rid" => "67", "color" => "#0f0;background:url(x)"),       // инъекция — пропуск
-    array("tid" => "999", "rid" => "71", "color" => "#00ff00"),                      // другая таблица — не мешает
+    array("tid" => "200", "cid" => "210", "rid" => "61", "color" => "#FF0000"),
+    array("tid" => "200", "cid" => "210", "rid" => "62", "color" => "#0f0"),
+    array("tid" => "200", "cid" => "210", "rid" => "63", "color" => "red"),                          // не hex — пропуск
+    array("tid" => "200", "cid" => "210", "rid" => "64", "color" => "#12345678"),                    // 8 цифр — ок
+    array("tid" => "200", "cid" => "210", "rid" => "65", "color" => null),                           // NULL — пропуск
+    array("tid" => "200", "cid" => "210", "rid" => "66", "color" => "#12345"),                       // 5 цифр — не CSS-цвет, пропуск
+    array("tid" => "200", "cid" => "210", "rid" => "67", "color" => "#0f0;background:url(x)"),       // инъекция — пропуск
+    array("tid" => "999", "cid" => "990", "rid" => "71", "color" => "#00ff00"),                      // другая таблица — не мешает
 );
 
 # 1. REF-колонка получает colors только из валидных hex
@@ -94,7 +106,7 @@ if(is_array($j)){
     expect(is_array($klass), "metadata: REF-колонка «Класс» выдана");
     expect(is_array($descr), "metadata: строковая колонка «Описание» выдана");
     if(is_array($klass)){
-        expect(isset($klass["colors"]) && $klass["colors"] === array(61 => "#FF0000", 62 => "#0f0", 64 => "#12345678", 66 => "#12345"),
+        expect(isset($klass["colors"]) && $klass["colors"] === array(61 => "#FF0000", 62 => "#0f0", 64 => "#12345678"),
             "metadata: colors = только валидные hex (мусор/NULL/инъекция пропущены) — ".json_encode(isset($klass["colors"]) ? $klass["colors"] : null));
         expect(isset($klass["ref"]) && $klass["ref"] === "200", "metadata: ref/ref_id не задеты добавкой colors");
     }
@@ -102,10 +114,10 @@ if(is_array($j)){
         expect(!isset($descr["colors"]), "metadata: не-REF колонке colors не достаётся");
 }
 
-# 2. Тот же ответ одной таблицей (metadata/100)
-$out = run_action("metadata", 100, taskRows(), $colorRows);
-$j = json_decode((string)$out, true);
-expect(is_array($j) && isset($j["reqs"]), "metadata/100: валидный JSON одной таблицы");
+# 2. Общий metadata (все таблицы, id=0) запрос цветов не делает и colors не отдаёт
+$out = run_action("metadata", 0, taskRows(), $colorRows);
+expect(count($GLOBALS['__color_sql']) === 0, "metadata без id: запроса цветов нет");
+expect(strpos((string)$out, "colors") === false, "metadata без id: colors нет");
 
 # 3. Справочник без колонки «Цвет» (пустой ответ запроса цветов) — colors нет, контракт прежний
 $out = run_action("metadata", 100, taskRows(), array());
@@ -126,5 +138,21 @@ $j = json_decode((string)$out, true);
 $noColors = true;
 if(is_array($j)) foreach($j["reqs"] as $req) if(isset($req["colors"])) $noColors = false;
 expect(is_array($j) && $noColors, "ref=null: colors не выдаются, JSON валиден");
+
+# 5. Справочник без права чтения — запроса цветов нет
+$out = run_action("metadata", 100, taskRows(), $colorRows, array(1 => "WRITE"), array(200));
+expect(count($GLOBALS['__color_sql']) === 0 && strpos((string)$out, "colors") === false, "нет READ на справочник: цвета не запрашиваются");
+
+# 6. Колонка «Цвет» (cid 210) с BARRED — цвета не отдаются
+$barred = array();
+foreach($colorRows as $r) $barred[] = $r;
+$out = run_action("metadata", 100, taskRows(), $barred, array(1 => "WRITE", 210 => "BARRED"));
+expect(strpos((string)$out, "colors") === false, "«Цвет» BARRED: colors нет");
+
+# 7. Цветных записей больше REF_COLORS_MAX — справочник без colors
+$many = array();
+for($i = 1; $i <= REF_COLORS_MAX + 1; $i++) $many[] = array("tid" => "200", "cid" => "210", "rid" => (string)(1000 + $i), "color" => "#00ff00");
+$out = run_action("metadata", 100, taskRows(), $many);
+expect(strpos((string)$out, "colors") === false, "больше REF_COLORS_MAX цветов: colors не отдаются");
 
 exit($failures ? 1 : 0);
