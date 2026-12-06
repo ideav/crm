@@ -229,6 +229,79 @@
     }
     function money(x) { var n = Math.round(num(x)); return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'; }
 
+    /* --- Реквизиты задачи (crm#5846): «Реквизит задачи» (3906) — определения по процессу, «Значение реквизита» (3907) — значения заявки. --- */
+    var COLOR_WORDS = { 'красный': '#d64545', 'оранжевый': '#ea7a1a', 'жёлтый': '#f2c230', 'зелёный': '#2e9d57', 'голубой': '#3aa6dd', 'синий': '#2f6fd6', 'фиолетовый': '#8a4fd6', 'серый': '#8a94a3', 'чёрный': '#1f2933' };
+    function lowerYo(s) { return String(s || '').trim().toLowerCase().replace(/ё/g, 'е'); }
+    /* Цвет метки: строка вариантов «значение = цвет» (слово из COLOR_WORDS или #RRGGBB). Не цвет — ''. */
+    function labelColor(variants, value) {
+        var want = lowerYo(value), out = '';
+        if (!want) return '';
+        String(variants || '').split(/\r?\n/).forEach(function (line) {
+            var i = line.lastIndexOf('=');
+            if (out || i < 0 || lowerYo(line.slice(0, i)) !== want) return;
+            var c = lowerYo(line.slice(i + 1));
+            if (/^#[0-9a-f]{6}$/.test(c)) { out = c; return; }
+            Object.keys(COLOR_WORDS).forEach(function (w) { if (lowerYo(w) === c) out = COLOR_WORDS[w]; });
+        });
+        return out;
+    }
+    /* Цвет текста на фоне hex: тёмный или белый — что контрастнее (яркость по WCAG). */
+    function labelText(hex) {
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+        if (!m) return '#1f2933';
+        var lum = [m[1], m[2], m[3]].map(function (h) { var c = parseInt(h, 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+        var L = 0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2];
+        return (L + 0.05) / (0.0212 + 0.05) >= 1.05 / (L + 0.05) ? '#1f2933' : '#ffffff';
+    }
+    function dayNum(v) { var iso = toIso(v), p = iso.split('-'); return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? Date.UTC(+p[0], +p[1] - 1, +p[2]) / DAY_MS : null; }
+    var DAY_MS = 86400000;
+    /* Итог по «Формуле расчёта»: имена реквизитов, числа, + − × / и скобки; хвост после запятой («, в днях») — пояснение.
+       Даты (types[имя] === 'дата') считаются в днях. Пустой аргумент, деление на 0, чужие символы — null. Округление до сотых. */
+    function evalFormula(formula, vals, types) {
+        var src = String(formula || '').split(',')[0].replace(/[×·]/g, '*').replace(/[−–]/g, '-').replace(/÷/g, '/');
+        var names = Object.keys(vals || {}).sort(function (a, b) { return b.length - a.length; }), args = [], bad = false;
+        names.forEach(function (n) {
+            if (src.indexOf(n) < 0) return;
+            var raw = vals[n], v = (types && types[n] === 'дата') ? dayNum(raw) : (String(raw === undefined || raw === null ? '' : raw).trim() === '' ? null : num(raw));
+            if (v === null) bad = true;
+            src = src.split(n).join(' $' + args.length + ' '); args.push(v);
+        });
+        if (bad) return null;
+        var toks = src.match(/\$\d+|\d+(?:[.,]\d+)?|[-+*/()]|\S/g) || [], p = 0;
+        function peek() { return toks[p]; }
+        function prim() {
+            var t = toks[p++];
+            if (t === undefined) throw 0;
+            if (t === '-') return -prim();
+            if (t === '(') { var v = expr(); if (toks[p++] !== ')') throw 0; return v; }
+            if (/^\$\d+$/.test(t)) return args[+t.slice(1)];
+            if (/^\d/.test(t)) return parseFloat(t.replace(',', '.'));
+            throw 0;
+        }
+        function term() { var v = prim(); while (peek() === '*' || peek() === '/') { var o = toks[p++], r = prim(); if (o === '/' && r === 0) throw 0; v = o === '*' ? v * r : v / r; } return v; }
+        function expr() { var v = term(); while (peek() === '+' || peek() === '-') { var o = toks[p++], r = term(); v = o === '+' ? v + r : v - r; } return v; }
+        try { var res = expr(); if (p !== toks.length || !isFinite(res)) return null; return Math.round(res * 100) / 100; } catch (e) { return null; }
+    }
+    /* Реквизиты процесса заявки по «Порядку». Процесс — по реквизитам, у которых у заявки есть значения.
+       over — правки из карточки поверх сохранённого. Формулы пересчитываются, сохранённое значение формулы не показывается. */
+    function reqFields(defs, values, code, over) {
+        var mine = (values || []).filter(function (v) { return v.req === code; }), byName = {}, vals = {}, ids = {};
+        (defs || []).forEach(function (d) { byName[d.name] = d; });
+        mine.forEach(function (v) { vals[v.field] = v.value; ids[v.field] = v.id; });
+        var proc = (mine.map(function (v) { return byName[v.field]; }).filter(Boolean)[0] || {}).process;
+        if (!proc) return [];
+        Object.keys(over || {}).forEach(function (k) { vals[k] = over[k]; });
+        var own = defs.filter(function (d) { return d.process === proc; }).sort(function (a, b) { return num(a.order) - num(b.order); }), types = {}, plain = {};
+        own.forEach(function (d) { types[d.name] = d.type; if (d.type !== 'формула') plain[d.name] = vals[d.name] === undefined ? '' : vals[d.name]; });
+        return own.map(function (d) {
+            var f = { name: d.name, type: d.type, variants: d.variants, why: d.why, valueId: ids[d.name] };
+            if (d.type === 'формула') { var r = evalFormula(d.formula, plain, types); f.value = r === null ? '' : String(r); f.computed = true; f.formula = d.formula; }
+            else f.value = plain[d.name];
+            f.color = d.type === 'метка' ? labelColor(d.variants, f.value) : '';
+            return f;
+        });
+    }
+
     /* Строка таблицы «Шаг процесса» (474) → шаг модели. Лимит — реквизит «WIP-лимит» (NUMBER), 0/пусто = без лимита. */
     function stepFromRow(x) {
         return { id: x._id, name: x['Шаг процесса'], kind: x['Вид шага'], order: num(x['Порядок шага']), start: x['Стартовый шаг'] === '1' || x['Стартовый шаг'] === 'X', dept: x['Подразделение'], norm: num(x['Норматив, ч']), wip: num(x['WIP-лимит']), added: toIso(x['Шаг введён']), addedBy: x['Кто ввёл шаг'] };
@@ -285,6 +358,6 @@
         parseCond: parseCond, evalCond: evalCond, condText: condText, transitionState: transitionState, buildSpec: buildSpec, effectiveOut: effectiveOut,
         nextSteps: nextSteps, isUncertain: isUncertain, chain: chain, enteredAt: enteredAt, detect: detect, cameFrom: cameFrom, variants: variants,
         lint: lint, stuck: stuck, metrics: metrics, parties: parties, nextCode: nextCode, moveKind: moveKind, votePatch: votePatch, canVote: canVote,
-        acceptCounter: acceptCounter, queueActions: queueActions, wipOver: wipOver, stepFromRow: stepFromRow, md5: md5
+        acceptCounter: acceptCounter, queueActions: queueActions, wipOver: wipOver, stepFromRow: stepFromRow, labelColor: labelColor, labelText: labelText, evalFormula: evalFormula, reqFields: reqFields, md5: md5
     };
 });

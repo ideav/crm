@@ -113,3 +113,9 @@
     .trk-col { flex-basis: 78vw; }
     .trk-qbtns .trk-btn { flex: 1 1 auto; }
 }
+/* Реквизиты процесса в карточке заявки (crm#5846) */
+.trk-fields { margin: 8px 0 12px; }
+.trk-fields-t th { text-align: left; font-weight: 500; color: var(--t-muted); white-space: nowrap; padding-right: 12px; }
+.trk-fields-t input, .trk-fields-t select { width: 100%; min-width: 120px; box-sizing: border-box; }
+.trk-fields .trk-btn { margin-top: 6px; }
+.trk-label { font-weight: 600; }
