@@ -294,6 +294,14 @@ function resetCaptcha(containerId) {
     }
 }
 
+// Issue #5939: успешный вход уходит со страницы редиректом, и флаги «запрос уже идёт» остаются
+// поднятыми. Кнопка «Назад» возвращает страницу из bfcache вместе с этим состоянием — форма
+// молча не отвечает. fn снимает такие флаги при возврате страницы из bfcache.
+function onBfcacheRestore(fn) {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    window.addEventListener('pageshow', (e) => { if (e && e.persisted) fn(); });
+}
+
 // ============================================================
 // Yandex OAuth
 // ============================================================
@@ -921,6 +929,7 @@ class App {
         const loginForm = document.getElementById('login-form');
         if (loginForm) {
             let loginInProgress = false;
+            onBfcacheRestore(() => { loginInProgress = false; });
             loginForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 // Guard against double-submit while the async login request is in flight.
@@ -1300,6 +1309,7 @@ class App {
         // Step 2: submit OTP code → login
         if (otpSubmitBtn) {
             otpSubmitBtn.addEventListener('click', submitOtpCode);
+            onBfcacheRestore(() => { otpSubmitBtn.disabled = false; });
         }
         if (otpCodeInput) {
             otpCodeInput.addEventListener('keydown', (e) => {
@@ -1315,6 +1325,7 @@ class App {
         const registerForm = document.getElementById('register-form');
         if (registerForm) {
             let registerInProgress = false;
+            onBfcacheRestore(() => { registerInProgress = false; });
             registerForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 // Guard against double-submit while the async register request is in flight.
