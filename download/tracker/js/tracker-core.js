@@ -229,7 +229,12 @@
     }
     function money(x) { var n = Math.round(num(x)); return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'; }
 
-    /* WIP-лимиты (crm#5847): шаги, где заявок сейчас строго больше «Лимита, шт». 0/пусто = без лимита. */
+    /* Строка таблицы «Шаг процесса» (474) → шаг модели. Лимит — реквизит «WIP-лимит» (NUMBER), 0/пусто = без лимита. */
+    function stepFromRow(x) {
+        return { id: x._id, name: x['Шаг процесса'], kind: x['Вид шага'], order: num(x['Порядок шага']), start: x['Стартовый шаг'] === '1' || x['Стартовый шаг'] === 'X', dept: x['Подразделение'], norm: num(x['Норматив, ч']), wip: num(x['WIP-лимит']), added: toIso(x['Шаг введён']), addedBy: x['Кто ввёл шаг'] };
+    }
+
+    /* WIP-лимиты (crm#5847): шаги, где заявок сейчас строго больше «WIP-лимита». 0/пусто = без лимита. */
     function wipOver(spec, reqs) {
         return (spec.steps || []).map(function (s) {
             var limit = num(s.wip);
@@ -280,6 +285,6 @@
         parseCond: parseCond, evalCond: evalCond, condText: condText, transitionState: transitionState, buildSpec: buildSpec, effectiveOut: effectiveOut,
         nextSteps: nextSteps, isUncertain: isUncertain, chain: chain, enteredAt: enteredAt, detect: detect, cameFrom: cameFrom, variants: variants,
         lint: lint, stuck: stuck, metrics: metrics, parties: parties, nextCode: nextCode, moveKind: moveKind, votePatch: votePatch, canVote: canVote,
-        acceptCounter: acceptCounter, queueActions: queueActions, wipOver: wipOver, md5: md5
+        acceptCounter: acceptCounter, queueActions: queueActions, wipOver: wipOver, stepFromRow: stepFromRow, md5: md5
     };
 });
