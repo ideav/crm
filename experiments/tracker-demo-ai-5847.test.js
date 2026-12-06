@@ -1,6 +1,6 @@
 // crm#5847 (WIP-лимиты) + crm#5849 (нить чата задачи): чистые функции демо-трекера базы tracker.
 // md5 — контракт нитей ИИ-чата (task:477:<id>, digest:<db>), эталон — node:crypto.
-// wipOver — колонки живой доски, где заявок строго больше «Лимита, шт» шага (0/пусто = без лимита).
+// wipOver — колонки живой доски, где заявок строго больше «WIP-лимита» шага (0/пусто = без лимита).
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
@@ -22,6 +22,20 @@ test('нить задачи: md5("task:477:<id>"), у каждой заявки 
     assert.strictEqual(C.md5('task:477:118'), ref('task:477:118'));
     assert.notStrictEqual(C.md5('task:477:118'), C.md5('task:477:119'), 'разные заявки — разные нити');
     assert.notStrictEqual(C.md5('digest:tracker'), C.md5('task:477:118'), 'нить дайджеста не пересекается с задачей');
+});
+
+test('stepFromRow: лимит шага читается из реквизита «WIP-лимит» таблицы «Шаг процесса» (474) живой базы tracker', () => {
+    const row = { _id: '3971', 'Шаг процесса': 'Устранение', 'Вид шага': 'Шаг', 'Порядок шага': '30', 'Стартовый шаг': '', 'Подразделение': 'Дежурная смена', 'Норматив, ч': '4', 'Шаг введён': '01.12.2026', 'Кто ввёл шаг': 'claude', 'WIP-лимит': '5.00' };
+    const s = C.stepFromRow(row);
+    assert.strictEqual(s.wip, 5, 'WIP-лимит 5.00 → 5');
+    assert.strictEqual(s.name, 'Устранение');
+    assert.strictEqual(s.norm, 4);
+    assert.strictEqual(s.order, 30);
+    assert.strictEqual(C.stepFromRow(Object.assign({}, row, { 'WIP-лимит': '' })).wip, 0, 'пусто — без лимита');
+    const spec = C.buildSpec([C.stepFromRow(Object.assign({}, row, { 'Стартовый шаг': '1' }))], [], [], T);
+    const six = [1, 2, 3, 4, 5, 6].map((i) => req('И-' + i, 'Устранение'));
+    assert.deepStrictEqual(C.wipOver(spec, six), [{ step: 'Устранение', count: 6, limit: 5 }], 'шестая заявка в шаге с лимитом 5 — переполнение');
+    assert.deepStrictEqual(C.wipOver(spec, six.slice(0, 5)), [], 'пятая — ещё нет');
 });
 
 test('wipOver: колонка переполнена, когда заявок строго больше лимита', () => {
