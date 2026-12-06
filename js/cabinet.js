@@ -584,7 +584,7 @@ class CabinetController {
             }
 
             tbody.innerHTML = data.map(row => {
-                const paid = this.escapeHtml(row.Paid || '');
+                const paid = this.escapeHtml(this.formatCommunityDate(row.Paid || ''));
                 const payment = this.escapeHtml(row.Payment || '');
                 const notes = this.escapeHtml(row.Notes || '');
                 return '<tr><td>' + paid + '</td><td>' + payment + '</td><td>' + notes + '</td></tr>';
