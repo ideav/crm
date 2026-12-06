@@ -63,6 +63,13 @@
     app.appendChild(nav); app.appendChild(root);
     root.appendChild(E('p', { class: 'lms-empty', text: 'Загрузка…' }));
     D.init().then(function () {
+      // Цель course_signup (счётчик 114076360): вошедший человек впервые открыл портал и ещё ничего не проходил.
+      // Без входа не срабатывает, а вход — через Яндекс или почту с капчей и подтверждением, поэтому боты и
+      // клики её не дают. Один раз на человека в этом браузере. Платная цель кампаний мини-курса в Директе.
+      if (!A.isGuest() && !D.hasAnyProgress()) {
+        var sk = 'lms-signup-goal-' + (A.myId() || L.user || '');
+        if (!A.store.get(sk)) { A.store.set(sk, String(Date.now())); A.goal('course_signup', 'mini'); }
+      }
       window.addEventListener('hashchange', render);
       render();
     }, function (e) {

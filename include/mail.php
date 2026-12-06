@@ -136,7 +136,11 @@ function Mail_is_settings_pwd($objId, $t){
     if(!$row = mysqli_fetch_array(Exec_sql("SELECT t FROM $z WHERE id=".(int)$objId, "Mail: settings-pwd record")))
         return FALSE;
     $tid = Mail_table_id();
-    return $tid && (int)$row[0] === $tid;
+    if($tid && (int)$row[0] === $tid)
+        return TRUE;
+    # Токен бота «Telegram для отправки» (#5850) хранится тем же шифротекстом сервера
+    $tg = function_exists("Queue_tg_table_id") ? Queue_tg_table_id() : 0;
+    return $tg && (int)$row[0] === $tg;
 }
 function Mail_secret_encrypt($plain){
     if(!function_exists("openssl_encrypt"))
@@ -236,6 +240,18 @@ function Mail_lock(){
     }
     return $h;
 }
+function Mail_unlock($h){
+    if($h){
+        flock($h, LOCK_UN);
+        fclose($h);
+    }
+}
+# Сколько писем ещё можно отправить в этом часе — тот же счёт по журналу, что у Mail_rate_gate.
+# Очередь (#5850) по нему откладывает письмо, а не получает 429.
+function Mail_left_this_hour($limit){
+    $limit = (int)$limit;
+    return $limit <= 0 ? 0 : max(0, $limit - Mail_sent_last_hour());
+}
 function Mail_rate_gate($limit){
     $limit = (int)$limit;
     if($limit <= 0)
@@ -256,6 +272,7 @@ function Mail_parse_from($from){
 # rd() returns one full server reply (multi-line ok), wr() sends a command or the message.
 function Mail_smtp_read($conn){
     $line = $conn["rd"]();
+    $GLOBALS["MAIL_SMTP_LAST"] = $line;	# код последнего ответа — в "smtp" ошибки (Mail_smtp_send)
     if($line === FALSE || $line === NULL || $line === "")
         return FALSE;
     return explode("\r\n", rtrim((string)$line, "\r\n"));
@@ -276,7 +293,7 @@ function Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn){
             $offer = TRUE;
     $port = (int)$cfg["port"];
     $loop = in_array(strtolower((string)$cfg["host"]), array("127.0.0.1", "::1", "localhost"), TRUE);
-    if($port !== 465){
+    if($port !== 465 && !$loop){	# loopback: свой сервер на этом же хосте, трафик не покидает машину — без TLS (#5850)
         if($offer){
             if(!$conn["wr"]("STARTTLS"))
                 return array("ok" => FALSE, "error" => t9n("[RU]SMTP: соединение прервано[EN]SMTP: connection lost"), "code" => "502 Bad Gateway");
@@ -291,7 +308,7 @@ function Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn){
             if($cap2 === FALSE || (int)substr($cap2[0], 0, 3) !== 250)
                 return array("ok" => FALSE, "error" => t9n("[RU]SMTP: EHLO после STARTTLS не принят[EN]SMTP: EHLO after STARTTLS rejected"), "code" => "502 Bad Gateway");
         }
-        elseif($port === 587 || !$loop){
+        else{
             return array("ok" => FALSE, "error" => t9n("[RU]SMTP: сервер не поддерживает STARTTLS, отправка без шифрования запрещена[EN]SMTP: server does not support STARTTLS, plain sending is forbidden"), "code" => "502 Bad Gateway");
         }
     }
@@ -372,43 +389,51 @@ function Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn){
 }
 
 # --- production connection over a real socket -------------------------------------
+# Ошибка несёт "smtp" — код последнего ответа сервера (0 — ответа не было): по нему очередь
+# (#5850) отличает временный отказ 4xx от окончательного 5xx.
 function Mail_smtp_send($cfg, $tos, $subject, $body, $attach, $conn = NULL){
-    if(is_array($conn))
-        return Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn);
-    $port = (int)$cfg["port"];
-    $host = (string)$cfg["host"];
-    $transport = ($port === 465) ? "ssl://".$host : $host;
-    $socket = @fsockopen($transport, $port, $errno, $errstr, 12);
-    if(!$socket)
-        return array("ok" => FALSE, "error" => t9n("[RU]SMTP-сервер ".htmlspecialchars($host.":".$port)." недоступен[EN]SMTP server ".htmlspecialchars($host.":".$port)." is unreachable"), "code" => "502 Bad Gateway");
-    stream_set_timeout($socket, 20);
-    $conn = array(
-        "rd" => function() use ($socket){
-            $out = "";
-            while(($ln = fgets($socket, 1024)) !== false){
-                $out .= $ln;
-                if(strlen($ln) < 4 || $ln[3] !== "-")
-                    break;
-            }
-            $out = rtrim($out, "\r\n");
-            return $out === "" ? FALSE : $out;
-        },
-        "wr" => function($s) use ($socket){	# fwrite в TLS-сокет может записать только часть большого письма
-            $data = $s."\r\n";
-            $len = strlen($data);
-            for($done = 0; $done < $len; $done += $n){
-                $n = fwrite($socket, substr($data, $done, 65536));
-                if($n === FALSE || $n === 0)
-                    return FALSE;
-            }
-            return $len;
-        },
-        "tls" => function() use ($socket){
-            return stream_socket_enable_crypto($socket, TRUE, STREAM_CRYPTO_METHOD_TLS_CLIENT);
-        },
-        "close" => function() use ($socket){ return fclose($socket); },
-    );
-    return Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn);
+    $GLOBALS["MAIL_SMTP_LAST"] = FALSE;
+    if(!is_array($conn)){
+        $port = (int)$cfg["port"];
+        $host = (string)$cfg["host"];
+        $transport = ($port === 465) ? "ssl://".$host : $host;
+        $socket = @fsockopen($transport, $port, $errno, $errstr, 12);
+        if(!$socket)
+            return array("ok" => FALSE, "error" => t9n("[RU]SMTP-сервер ".htmlspecialchars($host.":".$port)." недоступен[EN]SMTP server ".htmlspecialchars($host.":".$port)." is unreachable"), "code" => "502 Bad Gateway");
+        stream_set_timeout($socket, 20);
+        $conn = array(
+            "rd" => function() use ($socket){
+                $out = "";
+                while(($ln = fgets($socket, 1024)) !== false){
+                    $out .= $ln;
+                    if(strlen($ln) < 4 || $ln[3] !== "-")
+                        break;
+                }
+                $out = rtrim($out, "\r\n");
+                return $out === "" ? FALSE : $out;
+            },
+            "wr" => function($s) use ($socket){	# fwrite в TLS-сокет может записать только часть большого письма
+                $data = $s."\r\n";
+                $len = strlen($data);
+                for($done = 0; $done < $len; $done += $n){
+                    $n = fwrite($socket, substr($data, $done, 65536));
+                    if($n === FALSE || $n === 0)
+                        return FALSE;
+                }
+                return $len;
+            },
+            "tls" => function() use ($socket){
+                return stream_socket_enable_crypto($socket, TRUE, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+            },
+            "close" => function() use ($socket){ return fclose($socket); },
+        );
+    }
+    $res = Mail_smtp_session($cfg, $tos, $subject, $body, $attach, $conn);
+    if(empty($res["ok"])){
+        $last = $GLOBALS["MAIL_SMTP_LAST"];
+        $res["smtp"] = (is_string($last) && preg_match('/^(\d{3})/', $last, $m)) ? (int)$m[1] : 0;
+    }
+    return $res;
 }
 
 # --- attachments --------------------------------------------------------------------
@@ -519,6 +544,15 @@ function Mail_endpoint($com, $conn = NULL){
     }
     if(!Mail_send_allowed($tid))
         my_die(t9n("[RU]У вас нет права на отправку писем (нужен доступ к таблице Почта для отправки)[EN]no mail sending permission"), "403 Forbidden");
+    if(!empty($_POST["async"]) && function_exists("Queue_accept")){	# #5850: письмо в очередь, ответ 202 сразу
+        if(isset($_FILES["file"]))
+            my_die(t9n("[RU]В очередь вложение передаётся ссылкой rec/req, а не загрузкой файла[EN]a queued letter takes the attachment by rec/req, not as an upload"), "400 Bad Request");
+        $job = array("channel" => "mail");
+        foreach(array("to", "subject", "body", "rec", "req", "key", "not_before", "callback") as $k)
+            if(isset($_POST[$k]))
+                $job[$k] = ($k === "callback" && is_string($_POST[$k])) ? json_decode($_POST[$k], TRUE) : $_POST[$k];
+        Queue_accept(array($job), FALSE);
+    }
     $cfg = Mail_read_settings();
     $tos = Mail_parse_recipients(isset($_POST["to"]) ? (string)$_POST["to"] : "");
     $subject = isset($_POST["subject"]) ? (string)$_POST["subject"] : "";

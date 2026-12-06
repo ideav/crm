@@ -123,7 +123,10 @@
     if (access) {
       cta.appendChild(E('a', { class: 'btn btn-primary', href: startHref, text: started ? 'Продолжить' : 'Начать курс' }));
     } else if (guest) {
-      msg.textContent = 'Войдите, чтобы купить курс и сохранять прогресс.';
+      // оплата гостем без регистрации (ideav/courses#214) — для курса с оплатой через портал
+      var guestOwn = !c.payUrl && !c.free && Number(c.price) > 0 && A.guestPay && !A.core;
+      if (guestOwn) cta.appendChild(A.guestPay(c));
+      msg.textContent = guestOwn ? 'Уже есть учётная запись — войдите, прогресс сохранится.' : 'Войдите, чтобы купить курс и сохранять прогресс.';
       A.loginButtons().forEach(function (b) { cta.appendChild(b); });
     } else {
       var req = D.requests.filter(function (r) { return r['Курс'] === c.code && r['Статус'] !== 'reject' && A.refId(r['Пользователь']) === D.uid; })[0];
@@ -146,8 +149,9 @@
         if (A.promoForm) promo = A.promoForm(c);
       }
     }
-    // видеовстречи курса (ideav/courses#200): ученику с доступом и ведущему; кто ведущий — решает сервер
-    if (!guest && (access || (A.isCurator && A.isCurator()))) cta.appendChild(E('a', { class: 'btn', href: '#/meet/' + encodeURIComponent(c.code), text: 'Встречи' }));
+    // видеовстречи курса (ideav/courses#200): ученику с доступом и ведущему; кто ведущий — решает сервер.
+    // Кнопка — только при LMS.meet = true: без сервера Jitsi встречи не работают (crm#5936).
+    if (!guest && (window.LMS || {}).meet && (access || (A.isCurator && A.isCurator()))) cta.appendChild(E('a', { class: 'btn', href: '#/meet/' + encodeURIComponent(c.code), text: 'Встречи' }));
     var head = E('section', { class: 'course-hero card' }, [
       cover(full, 'course-cover'),
       E('div', { class: 'course-info' }, [

@@ -48,14 +48,14 @@
     P.model = function () {
         if (modelP) return modelP;
         var names = ['Процесс', 'Подразделение', 'Сотрудник', 'Вид заявки', 'Шаг процесса', 'Пункт регламента', 'Заявка'];
-        modelP = Promise.all(names.map(function (n) { return P.rows(n); }).concat([P.report('Журнал по заявкам'), P.report('Голоса сторон')])).then(function (r) {
+        modelP = Promise.all(names.map(function (n) { return P.rows(n); }).concat([P.report('Журнал по заявкам'), P.report('Голоса сторон'), P.rows('Реквизит задачи'), P.rows('Значение реквизита')])).then(function (r) {
             var M = { today: P.TODAY };
             M.process = (r[0][0] || {});
             M.depts = r[1].map(function (x) { return { name: x['Подразделение'], head: x['Руководитель подразделения'], login: x['Логин руководителя'] }; });
             M.emps = r[2].map(function (x) { return { name: x['Сотрудник'], dept: x['Подразделение'], pos: x['Должность'], login: x['Логин'] }; });
             M.empByLogin = {}; M.emps.forEach(function (e) { M.empByLogin[e.login] = e; });
             M.kinds = r[3].map(function (x) { return x['Вид заявки']; });
-            M.steps = r[4].map(function (x) { return { id: x._id, name: x['Шаг процесса'], kind: x['Вид шага'], order: C.num(x['Порядок шага']), start: x['Стартовый шаг'] === '1' || x['Стартовый шаг'] === 'X', dept: x['Подразделение'], norm: C.num(x['Норматив, ч']), added: C.toIso(x['Шаг введён']), addedBy: x['Кто ввёл шаг'] }; });
+            M.steps = r[4].map(C.stepFromRow);
             M.regs = r[5].map(function (x) { return { name: x['Пункт регламента'], step: x['Шаг процесса'], next: x['Рекомендуемый шаг'], text: x['Текст пункта'] }; });
             M.reqs = r[6].map(function (x) {
                 var q = { id: x._id, code: x['Заявка'], title: x['Суть заявки'], kind: x['Вид заявки'], dept: x['Подразделение'], initiator: x['Инициатор'], sum: C.num(x['Сумма заявки']), step: x['Шаг процесса'], exec: x['Исполнитель'], login: x['Логин исполнителя'], received: C.toIso(x['Поступила']), due: C.toIso(x['Срок']), since: C.toIso(x['В шаге с']) };
@@ -64,6 +64,8 @@
             });
             M.reqBy = {}; M.reqs.forEach(function (q) { M.reqBy[q.code] = q; });
             M.journal = r[7].map(function (x) { return { code: x['Событие'], req: x['Заявка'], step: x['Шаг'], kind: x['Вид'], date: C.toIso(x['Дата']), time: x['Время'], author: x['Автор'], why: x['Причина'], basis: x['Основание'], ver: x['Версия'], login: x['Логин автора'], reqSum: x['Сумма заявки'], reqKind: x['Вид заявки'] }; });
+            M.fieldDefs = r[9].map(function (x) { return { id: x._id, name: x['Реквизит задачи'], process: x['Процесс'], order: C.num(x['Порядок']), type: x['Тип значения'], variants: x['Варианты значений'], formula: x['Формула расчёта'], why: x['Зачем'] }; });
+            M.fieldVals = r[10].map(function (x) { return { id: x._id, value: x['Значение реквизита'], req: x['Заявка'], field: x['Реквизит задачи'] }; });
             M.votes = r[8].filter(function (x) { return x['Голос']; }).map(function (x) { return { proposal: x['Предложение'], code: x['Голос'], side: x['Сторона'], name: x['Голосующий'], login: x['Логин голосующего'], decision: x['Решение стороны'], version: C.num(x['Версия голоса']), counter: x['Контрпредложение'], date: C.toIso(x['Дата голоса']) }; });
             return Promise.all(M.steps.map(function (s) { return P.rows('Переход', '&F_U=' + s.id).then(function (t) { return t.map(function (x) { return { id: x._id, code: x['Переход'], from: s.name, fromId: s.id, to: x['Следующий шаг'], cond: x['Условие перехода'], status: x['Статус перехода'], since: C.toIso(x['Действует с']), req: x['Заявка'], version: C.num(x['Версия предложения']) || 1, by: x['Предложил'], why: x['Обоснование'] }; }); }); }))
                 .then(function (tt) {

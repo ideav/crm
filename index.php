@@ -202,6 +202,8 @@ define("RETRIES", 301); # #3581: счётчик попыток входа дол
 define("RETRIES_LIMIT", 5);
 define("CHECKCODE_RETRIES_LIMIT", 2);
 define("CAPTCHA_AFTER_RETRIES", 2);   # #1139: со стольких неудач подряд у логина вход только с капчей
+define("CAPTCHA_STATE_TTL", 60);       # #5909: сколько секунд помнить недоступность/доступность сервиса капчи
+define("CAPTCHA_TOKEN_MAX", 4096);    # #5909: длиннее токен не шлём в Яндекс (413 не должен открыть вход)
 define("TOKEN", 125);
 # python2node#1043: сессии на устройство, MCP-токены, блокировка подбора (функции — в блоке auth-1043)
 defined("SESSION_IDLE") || define("SESSION_IDLE", 30*86400);
@@ -714,8 +716,10 @@ require_once __DIR__ . "/include/json_archive.php";
 require_once __DIR__ . "/include/import_reconcile.php";
 require_once __DIR__ . "/include/schema_json.php";	# #5242: схема одним JSON, поля по именам
 require_once __DIR__ . "/include/mail.php";	# #5494: отправка писем через SMTP ящика клиента
+require_once __DIR__ . "/include/queue.php";	# #5850: очередь отправок (mail/http/telegram), воркер queue-worker.php
 require_once __DIR__ . "/include/ext_views.php";	# #5373: read-only вьюхи для внешнего SQL-клиента
 require_once __DIR__ . "/include/push_tokens.php";	# #5797: токены пушей мобильного приложения
+require_once __DIR__ . "/include/report_set.php";	# #5889: применение SET запроса — план операций и исполнение
 # Default LIMIT parameter for queries with no filter
 define("DEFAULT_LIMIT", isset($_COOKIE["default_limit"])&&(int)$_COOKIE["default_limit"]>4&&(int)$_COOKIE["default_limit"]<1001?(int)$_COOKIE["default_limit"]:20);
 define("UPLOAD_DIR", "download/$z/");  # Uploaded files folder
@@ -769,24 +773,122 @@ function verifyCaptcha($token) {
         wlog("Captcha: SMARTCAPTCHA_SERVER_KEY is not configured", "log");
         return false;
     }
-    if (empty($token) || !is_string($token)) return false;
-    $url = 'https://smartcaptcha.yandexcloud.net/validate';
-    $params = http_build_query([
-        'secret' => SMARTCAPTCHA_SERVER_KEY,
-        'token'  => $token,
-        'ip'     => $_SERVER['REMOTE_ADDR'] ?? '',
-    ]);
+    if (!is_string($token) || (strlen($token) > CAPTCHA_TOKEN_MAX)) return false;
+    $verdict = Captcha_check($token);
+    if (is_array($verdict)) {  # #5909: сервис недоступен — капча пропущена, решает пароль
+        $GLOBALS["CAPTCHA_FAIL_OPEN"] = $verdict[1];
+        return true;
+    }
+    return $verdict;
+}
+# #5909: сбой сервиса проверки (DNS, соединение, таймаут, HTTP 5xx, ответ не JSON) не закрывает вход:
+# капча считается пропущенной (fail-open), подбор пароля держат счётчик неудач и окно блокировки #1043.
+# Ответ Яндекса (в том числе 4xx и status != ok) — обычный отказ. Недоступность запоминается на
+# CAPTCHA_STATE_TTL, чтобы вход во время сбоя не ждал таймаут; доступность — на тот же срок, чтобы
+# пустой токен не стоил запроса к Яндексу. Итог: TRUE / FALSE / array("open", причина).
+function Captcha_check($token){
+    $st = Captcha_state_load();
+    $age = time() - (int)$st["ts"];  # запись из будущего (часы ушли назад) — несвежая, иначе не протухнет
+    $fresh = ($age >= 0) && ($age < CAPTCHA_STATE_TTL);
+    if ($fresh && $st["s"] === "down")
+        return Captcha_fail_open($st["why"], FALSE);
+    if (($token === "") && $fresh && ($st["s"] === "up"))
+        return false;
+    $url = defined("SMARTCAPTCHA_VALIDATE_URL") ? SMARTCAPTCHA_VALIDATE_URL : 'https://smartcaptcha.yandexcloud.net/validate';
     $context = stream_context_create([
         'http' => [
             'method'  => 'POST',
             'header'  => "Content-Type: application/x-www-form-urlencoded\r\n",
-            'content' => $params,
+            'content' => http_build_query([
+                'secret' => SMARTCAPTCHA_SERVER_KEY,
+                'token'  => $token,
+                'ip'     => $_SERVER['REMOTE_ADDR'] ?? '',
+            ]),
             'timeout' => 5,
+            'ignore_errors' => true,  # тело и код 4xx/5xx — чтобы отличить ответ Яндекса от сбоя
         ],
     ]);
-    $result = @file_get_contents($url, false, $context);
-    if ($result === false) return false;
-    return Cd_captcha_response_ok($result);  # #5607: сверка host — капча работает и на своих доменах баз
+    error_clear_last();
+    $http_response_header = NULL;
+    $raw = @file_get_contents($url, false, $context);
+    $headers = function_exists("http_get_last_response_headers") ? http_get_last_response_headers() : $http_response_header;
+    $why = Captcha_unavailable_reason($raw, $headers, error_get_last());
+    if ($why !== "") {
+        Captcha_state_save(array("s" => "down", "ts" => time(), "why" => $why, "alert" => isset($st["alert"]) ? $st["alert"] : 0));
+        return Captcha_fail_open($why, TRUE);
+    }
+    if (!$fresh || ($st["s"] !== "up"))
+        Captcha_state_save(array("s" => "up", "ts" => time(), "why" => "", "alert" => isset($st["alert"]) ? $st["alert"] : 0));
+    return Cd_captcha_response_ok($raw);  # #5607: сверка host — капча работает и на своих доменах баз
+}
+# Пустая строка — Яндекс ответил (решает его ответ); иначе причина недоступности: dns / timeout / connect / http 5xx / not json.
+function Captcha_unavailable_reason($raw, $headers, $err){
+    $code = 0;
+    foreach (is_array($headers) ? $headers : array() as $h)  # после редиректов — последний статус
+        if (preg_match('~^HTTP/\S+\s+(\d{3})~', $h, $m)) $code = (int)$m[1];
+    if (($raw === false) || ($code === 0)) {
+        $msg = is_array($err) && isset($err["message"]) ? strtolower($err["message"]) : "";
+        if ((strpos($msg, "getaddrinfo") !== false) || (strpos($msg, "name or service") !== false)
+                || (strpos($msg, "name resolution") !== false) || (strpos($msg, "no such host") !== false))
+            return "dns";
+        if (strpos($msg, "timed out") !== false)
+            return "timeout";
+        return "connect";
+    }
+    if ($code >= 500)
+        return "http $code";
+    if ($code >= 400)
+        return "";  # 4xx — ответ Яндекса (неверный ключ/запрос): отказ, не сбой
+    $data = json_decode((string)$raw, true);
+    return (is_array($data) && isset($data["status"])) ? "" : "not json";
+}
+# Пропуск капчи: каждый — в журнал; администратору — не чаще раза в CAPTCHA_STATE_TTL.
+function Captcha_fail_open($why, $probed){
+    wlog("Captcha: fail-open ($why)".($probed ? "" : ", cached"), "log");
+    $st = Captcha_state_load();
+    if (time() - (isset($st["alert"]) ? (int)$st["alert"] : 0) >= CAPTCHA_STATE_TTL) {
+        $st["alert"] = time();
+        Captcha_state_save($st);
+        $sn = isset($_SERVER["SERVER_NAME"]) ? $_SERVER["SERVER_NAME"] : "";
+        Admin_alert("Капча SmartCaptcha недоступна с сервера $sn ($why): вход пропускается без капчи (fail-open, #5909).");
+    }
+    return array("open", $why);
+}
+# Состояние сервиса — общее для запросов этого сервера: APCu, без него — файл во временном каталоге.
+# Ключ — свой у каждой установки на хосте: проверка тестовой копии не открывает вход боевой.
+function Captcha_state_key(){
+    return "integram_captcha_state_".substr(md5(__FILE__), 0, 8);
+}
+function Captcha_state_file(){
+    return rtrim(sys_get_temp_dir(), "/\\")."/".Captcha_state_key().".json";
+}
+function Captcha_state_load(){
+    $st = (function_exists("apcu_enabled") && apcu_enabled()) ? apcu_fetch(Captcha_state_key()) : @file_get_contents(Captcha_state_file());
+    $st = is_string($st) ? json_decode($st, true) : NULL;
+    return (is_array($st) && isset($st["s"], $st["ts"], $st["why"])) ? $st : array("s" => "", "ts" => 0, "why" => "", "alert" => 0);
+}
+function Captcha_state_save($st){
+    $json = json_encode($st);
+    if (function_exists("apcu_enabled") && apcu_enabled())
+        apcu_store(Captcha_state_key(), $json, 3600);
+    else
+        @file_put_contents(Captcha_state_file(), $json, LOCK_EX);
+}
+# Сообщение администратору — в Telegram-канал сервера (очередь intake, как regNotifyTelegram), копия в error_log.
+function Admin_alert($text){
+    error_log("Integram alert: $text");
+    $dir = __DIR__;
+    if(!is_file("$dir/telegram-config.php") || !is_file("$dir/intake-shared.php")) return;
+    try{
+        require_once "$dir/telegram-config.php";
+        require_once "$dir/intake-shared.php";
+        $saved = intake_spool_save(intake_spool_dir(), array("text" => $text, "parse_mode" => "", "caption" => ""), array());
+        if($saved !== null && intake_spool_deliver($saved))
+            intake_spool_cleanup($saved);
+    }
+    catch(Throwable $e){
+        error_log("Admin_alert: ".$e->getMessage());
+    }
 }
 # Капча входа проверяется не больше раза за запрос: токен SmartCaptcha одноразовый.
 function Login_captcha_passed(){
@@ -1080,6 +1182,8 @@ function Api_always_json_mark($a){
     if($a === "_m_batch")
         $GLOBALS["dumpAPI"] = 1;
     if($a === "_mail")	# #5494: ответ всегда JSON, 401 без токена тоже JSON
+        $GLOBALS["dumpAPI"] = 1;
+    if($a === "_queue")	# #5850: очередь отправок — ответ всегда JSON
         $GLOBALS["dumpAPI"] = 1;
     if($a === "snapshot")	# #5798: offline-снапшот — ответ всегда JSON, 401 без токена тоже JSON
         $GLOBALS["dumpAPI"] = 1;
@@ -2555,6 +2659,9 @@ function Exec_sql($sql, $err_msg, $log=TRUE, $fatal=TRUE){
 	$time = microtime(TRUE) - $time_start;
 	# id вставки снимается до журнала: его SELECT сбрасывает mysqli_insert_id() в 0
 	$GLOBALS["insert_id"] = mysqli_insert_id($connection);
+	# и число строк — тоже: после UPDATE журнал читает строки по id, и mysqli_affected_rows()
+	# отдаёт число строк этого SELECT (сравнение-с-обменом по нему видело чужой захват своим, #5850)
+	$GLOBALS["affected_rows"] = mysqli_affected_rows($connection);
 	if($change)
 	    logChangeAfter($change, $time);
 	trace("[".round($time, 4)."] $sql; [$err_msg]");
@@ -3452,25 +3559,33 @@ function Grant_1level($id)  # Check READ grant on the object
     global $z;
 	if($GLOBALS["GLOBAL_VARS"]["user"] == "admin")
 		return "WRITE";
+	# 5898: результат ниже зависит только от id таблицы и грантов роли — константа в рамках
+	# запроса, но Check_Grant зовёт функцию на каждую запись сырого дампа (до тысяч одинаковых
+	# SQL на одну выгрузку). static живёт один HTTP-запрос; в ключе — отпечаток грантов, чтобы
+	# смена роли/грантов в одном процессе (мерка 1449) не отдала чужой результат.
+	static $cache = array();
+	$ck = $id . "|" . md5(serialize(isset($GLOBALS["GRANTS"]) ? $GLOBALS["GRANTS"] : null));
+	if(isset($cache[$ck]))
+		return $cache[$ck];
 	elseif(isset($GLOBALS["GRANTS"][$id]))  # Explicit rights
 	{
 		if(($GLOBALS["GRANTS"][$id] == "READ") || ($GLOBALS["GRANTS"][$id] == "WRITE"))
-			return $GLOBALS["GRANTS"][$id];  # Granted
+			return $cache[$ck] = $GLOBALS["GRANTS"][$id];  # Granted
 		if($GLOBALS["GRANTS"][$id] === "BARRED")	# python2node#1449: явный BARRED сильнее READ, выведенного по ссылке
-			return FALSE;
+			return $cache[$ck] = FALSE;
 	}
 	elseif(isset($GLOBALS["GRANTS"][1]))  # ROOT rights defined
 		if(($GLOBALS["GRANTS"][1] == "READ") || ($GLOBALS["GRANTS"][1] == "WRITE"))
-			return $GLOBALS["GRANTS"][1];  # ROOT rights granted
+			return $cache[$ck] = $GLOBALS["GRANTS"][1];  # ROOT rights granted
 		
 	$data_set = Exec_sql("SELECT req.up FROM $z ref LEFT JOIN $z req ON req.t=ref.id WHERE ref.t=$id AND ref.up=0"
 	                        , "Check grants to parent of this as ref");
 	while($row = mysqli_fetch_array($data_set))
 	    if(isset($GLOBALS["GRANTS"][$row["up"]]))
     	    if(($GLOBALS["GRANTS"][$row["up"]] == "READ") || ($GLOBALS["GRANTS"][$row["up"]] == "WRITE"))
-    	        return "READ";
-	
-	return FALSE;
+    	        return $cache[$ck] = "READ";
+
+	return $cache[$ck] = FALSE;
 }
 # python2node#1449: карточка edit_obj/{id} открывается не-администратору по гранту на запись (Check_Grant READ)
 # или, без гранта, только для справочника — таблицы, на которую ссылается таблица с грантом роли (Grant_1level,
@@ -5050,7 +5165,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 #print_r($GLOBALS["STORED_REPS"][$id]);die();
 # If we have an UPDATE, reserve a column for its results report
 		if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])){
-			if(isset($_REQUEST["confirmed"]) || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
+			if(Report_set_commits($id))	# #5889: include/report_set.php
 				$GLOBALS["STORED_REPS"][$id]["head"][] = t9n("[RU]Выполнено[EN]Done");
 			else
 				$GLOBALS["STORED_REPS"][$id]["head"][] = "<a href=\"#\" onclick=\"byId('report').action+='?confirmed';byId('report').submit();event.stopPropagation();\">".t9n("[RU]Выполнить[EN]Commit changes")."</a>";
@@ -5075,6 +5190,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 						$distinct = "DISTINCT";	# Multies might return more than one row
 					}
 					$GLOBALS["STORED_REPS"][$id]["references"][$row["typ"]][$row["refr"]] = $row["req"];
+					$GLOBALS["STORED_REPS"][$id]["ref_reqs"][$row["typ"]][$row["refr"]][$row["req"]] = TRUE;	# #5889: однозначна ли связь
 					$GLOBALS["STORED_REPS"][$id]["ref_typ"][$row["req"]] = $row["refr"];
 				}
 # Save all the Array dependencies of this Req and its Parent
@@ -5189,6 +5305,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 								# First check the FROM set of the report
                         	    if(isset($repJoin)){
                         	        trace("__ REP_JOIN for $par_alias");
+                        	        Report_set_link_join($id, $par_alias, "manual", 0, "", 0);	# #5889: include/report_set.php
                         	        $rf = $GLOBALS["STORED_REPS"][$id][REP_JOIN][$repJoin];
                         		    $join = "";
                         			if(isset($rf[REP_JOIN_ON])){
@@ -5249,6 +5366,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										# (карта references хранит одну ссылку на пару таблиц)
 										$refReq = isset($refVia[$orig]) ? $refVia[$orig] : $GLOBALS["STORED_REPS"][$id]["references"][$orig][$par];
 										$refVal = isset($refVia[$orig]) ? " AND $pr$par_alias.val='$refReq'" : "";
+										Report_set_link_join($id, $par_alias, "out", $refReq, $ptid,	# #5889: include/report_set.php
+											isset($refVia[$orig]) ? 1 : Report_set_link_refs($id, $orig, $par));
 										if(HintNeeded($key, $id)){
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$t.id AND $p$par_alias.id=$pr$par_alias.t$refVal $on";
     										$joined["$p$par_alias"][$par_alias] = "$pr$par_alias.up";
@@ -5284,6 +5403,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 										if(!isset($joined["$p$t"]) || strpos(implode(",", $joined["$p$t"]), $ptid) === false)
 										    $joined["$p$t"][$ptid] = "$p$t.id $ptid";
                 			    		trace("___ We have a Reference [$par]->[$orig]");  // multiple refs to fix
+										Report_set_link_join($id, $par_alias, "in", $GLOBALS["STORED_REPS"][$id]["references"][$par][$orig], $ptid,	# #5889
+											Report_set_link_refs($id, $par, $orig));
 										if(HintNeeded($key, $id))
 										{
 											$tables[$par_alias] = " LEFT JOIN ($z $pr$par_alias CROSS JOIN $z $p$par_alias USE INDEX (PRIMARY)) ON $pr$par_alias.up=$p$par_alias.id AND $p$t.id=$pr$par_alias.t AND $pr$par_alias.val='"
@@ -5510,68 +5631,10 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     								    $joined["$p$par_alias"]["$pi$key"] = "$p$alias.id $p$alias"."_id";
     						    }
     						}
-							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key])){ # We have a value to set
-								# Fetch the value for UPDATE stmt
-							    trace("REP_COL_SET for $key - ".$GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
-								# Fetch the ID to update the value
-								$displayName["$pi$key"] = "$pi$key";
-								if(isRef($id, $par, $typ))
-								{
-									$field_names["$pi$key"] = "$pr$alias.id $pi$key";   # Fetch the ID to update the value
-    								if($master == $par_alias)
-    								{
-        								$joined["$p$par_alias"]["$pi$key"] = "";
-        								$displayVal["$pi$key"] = "$pr$alias.id";
-    								}
-        							else
-        							{
-        								$joined["$p$par_alias"]["$pi$key"] = "$pr$alias.id $pi$key";
-        								$displayVal["$pi$key"] = "";
-        							}
-								}
-								else
-								{
-									$field_names["$pi$key"] = "$p$alias.id $pi$key";
-    								if($master == $par_alias)
-    								{
-        								$joined["$p$par_alias"]["$pi$key"] = "";
-        								$displayVal["$pi$key"] = "$p$alias.id";
-    								}
-        							else
-        							{
-        								$joined["$p$par_alias"]["$pi$key"] = "$p$alias.id $pi$key";
-        								$displayVal["$pi$key"] = "";
-        							}
-								}
-								$fields["$pi$key"] = "$p$alias.id";
-								$names["$pi$key"] = "$pi$key";
-
-								$update_val = BuiltIn($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]);
-								if($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key] != $update_val)
-									$update_val = "'$update_val'";	# BuiltIn gave something, freeze the result
-        					    elseif(mb_strpos($update_val,"[THIS]") !== FALSE)
-        	    				    $update_val = str_replace("[THIS]", $field, $update_val);
-								$field_names["$pu$key"] = "$update_val $pu$key";
-								
-								$displayVal["$pu$key"] = $update_val;
-								$displayName["$pu$key"] = "$pu$key";
-
-								$fields["$pu$key"] = "$pu$alias.id";
-								$names["$pu$key"] = "$pu$key";
-								if(!isset($field_names["$pi$par"]) && ($par != $typ))
-								{
-									$field_names["$pi$par"] = "$p$par.id $pi$par";
-    								$displayName["$pi$par"] = "$pi$par";
-    								$displayVal["$pi$par"] = "$p$par".($par == $master ? "." : "_")."id";
-    								
-    								if($master == $par_alias)
-        								$joined["$p$par_alias"]["$pi$par"] = "";
-        							elseif(strpos(implode(" ", $joined["$p$par_alias"]), "$p$par".($par == $master ? "." : "_")."id") === false)
-        								$joined["$p$par_alias"]["$pi$par"] = "$p$par.id $p$par".($par == $master ? "." : "_")."id";
-        							
-									$fields["$pi$par"] = "$p$par.id";
-									$names["$pi$par"] = "$pi$par";
-								}
+							if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key])){	# We have a value to set: #5889, include/report_set.php
+								Report_set_select($id, $key, $par, $typ, $alias, $par_alias, $master, $field, array($p, $pi, $pr, $pu),
+									$field_names, $displayName, $displayVal, $joined, $fields, $names);
+								Report_set_link_select($id, $key, $typ, $par, $par_alias, $field_names, $displayName, $displayVal, $fields, $names);	# id исходной записи для связанной таблицы
 							}
 						}
 						else
@@ -5676,39 +5739,13 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
         						$joined["$p$par_alias"]["f$key"] = $field . " ".$fieldsOrig[$key];
     						$masterFilters[$key] = str_replace($field, $fieldsOrig[$key], $filters[$key]);
     					}
-                        if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master)){
-                            # We have a value to set, so return an empty line even in case the condition fails
-							$tables[$typ] .= $filters[$key];	# Move the condition from WHERE to JOIN
-							$joinedOn["$p$par_alias"] .= $masterFilters[$key];
-							unset($filters[$key]);
-							unset($masterFilters[$key]);
-							if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ])){
-								$par_id = $GLOBALS["STORED_REPS"][$id]["PARENT"][$typ];
-								if(!strpos($field_names[$key], "a$par_id.id i$par_id")) # Fetch parent ID to create a req
-								{
-									$field_names[$key] .= ", a$par_id.id i$par_id";
-																   
-    								$displayVal["i$par_id"] = $par_id == $master ? "a$par_id.id, a$par_id.id i$par_id" : "i$par_id";
-                        		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id i$par_id ";
-								}
-							}
-						}
+                        if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master))
+							Report_set_on($id, $key, $typ, $p, $par_alias, $master, TRUE,	# #5889: include/report_set.php
+								$tables, $joinedOn, $filters, $masterFilters, $field_names, $displayName, $displayVal, $joined);
 					}
 					elseif(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET][$key]) && ($par != $master))
-						# We have a value to set, so fetch the parent's ID just in case there's no Value
-						if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))
-						{
-																	  
-							$par_id = $GLOBALS["STORED_REPS"][$id]["PARENT"][$typ];
-							if(!strpos($field_names[$key], "a$par_id.id i$par_id")) # Fetch parent ID to create a req
-							{
-								$field_names[$key] .= ", a$par_id.id i$par_id";
-								$displayName["i$par_id"] = "i$par_id";
-								$displayVal["i$par_id"] = "a$par_id.id";
-//#[AS] 20220925         		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id i$par_id";
-                    		    $joined["a$par_id"]["a$par_id.id"] = "a$par_id.id";
-							}
-						}
+						Report_set_on($id, $key, $typ, $p, $par_alias, $master, FALSE,	# #5889: include/report_set.php
+							$tables, $joinedOn, $filters, $masterFilters, $field_names, $displayName, $displayVal, $joined);
 				}
 				if($not_all_joined && $no_progress)
 				{
@@ -6460,6 +6497,7 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     	    else
     	        die($row[0]);
 	}
+	Report_set_link_lock($id);	# #5889: include/report_set.php — до выборки
 	Report_tx_begin($id);
 	$data_set = Exec_sql($sql, "Request report data", TRUE, FALSE);
 	$rownum = 1;
@@ -6474,6 +6512,16 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 	        //trace("mbstrlen ".$value." ".strlen($value)." ".mb_strlen($value)." (".str_replace("\\'", "'", substr($value, 1, strlen($value)-2)).") (".str_replace("\\'", "'", substr($value, 1, mb_strlen($value)-2)).")");
 	        $names[$key] = $GLOBALS["STORED_REPS"][$id]["names"][$key] = str_replace("\\'", "'", substr($value, 1, strlen($value)-2));
 	    }
+	if((gettype($data_set) !== "string") && (mysqli_num_rows($data_set) == 0)
+			&& Report_set_empty_create($id, $master, $exe, $limit)){	# #5889: пустая выборка с флагом CreateIfEmpty — include/report_set.php
+		$data_set = Exec_sql($sql, "Request report data after creating the record", TRUE, FALSE);
+		if((gettype($data_set) === "string") || (mysqli_num_rows($data_set) == 0)){
+			Report_tx_rollback();
+			my_die(t9n("[RU]Созданная запись не проходит фильтры запроса, изменения отменены[EN]The created record does not pass the report filters, the changes are rolled back"));
+		}
+		$GLOBALS["STORED_REPS"][$id]["rownum"] = mysqli_num_rows($data_set);
+		Report_set_empty_hooks($id);	# запись найдена — проверки и триггеры CREATE
+	}
 	if(gettype($data_set)==="string"){
 		foreach($GLOBALS["STORED_REPS"][$id]["head"] as $key => $value) # Create error report col
 			if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_HIDE][$key])) # Not hidden column
@@ -6704,6 +6752,8 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
             }
 		}
 # Prepare the UPDATE list
+# План SET ($set_update) и отметки «запись уже подготовлена» ($set_progress) — локальные переменные
+# этого вызова Compile_Report: два запроса в одном HTTP-вызове их не делят (issue #5889).
 		if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])){
 			while(!isset($ready)){
 				$ready = 0;	# Assume, we got all the ID links for new records
@@ -6711,159 +6761,56 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 				$rec = count($blocks["_data_col"][$id]["update"])-1;	# Save the line number of the report to show the result there
 				foreach($GLOBALS["STORED_REPS"][$id][REP_COL_SET] as $key => $setVal){
 				    trace("REP_COL_SET $key => $setVal / ");
-				    if($setVal === "[THIS]")
-        				$row["u$key"] = end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]);
-				    elseif(isset($curl) && (substr($setVal, 1, 5) === "CURL."))
-        				$row["u$key"] = getJsonVal(substr($setVal, 6, -1), $curl);
-    				elseif(preg_match("/^substring\(\[THIS\],(-*\d+)\)$/mi", $setVal, $substr)){
-        				$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1]);
-    				    trace("row[ukey] ".$row["u$key"]);
-    				}
-    				elseif(preg_match("/^substring\(\[THIS\],(-*\d+),(-*\d+)\)$/mi", $setVal, $substr)){
-        				$row["u$key"] = mb_substr(end($blocks["_data_col"][$id][$GLOBALS["STORED_REPS"][$id]["head"][$key]]),$substr[1],$substr[2]);
-    				    trace("row[ukey] ".$row["u$key"]);
-    				}
-					$typ = $GLOBALS["STORED_REPS"][$id]["types"][$key];
-					$parent = isset($GLOBALS["STORED_REPS"]["parents"][$typ]) ? $GLOBALS["STORED_REPS"]["parents"][$typ] : 0;
-					if($new = ($row["i$key"] == 0))	# Is it a new rec?
-					{
-						$o = 1;
-						if($parent == 0)	# We are parent
-						{
-        				    trace("_ We are parent");
-							if(isset($GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]))	# and somebody's array Req
-							{	# Get our parent's ID
-								$u = $row["i".$GLOBALS["STORED_REPS"][$id]["PARENT"][$typ]];
-								$o = 0; # We'll need the Order value
-							}
-							else	# we are no one's Req
-								$u = 1;
-						}
-						else	# We are a Req
-																	 
-							$u = $row["i$parent"];
-	   
-						
-						if($u == 0)	# Our parent doesn't exist yet
-						{
-        				    trace("_ Our parent doesn't exist yet");
-        				    if(isset($blocks["_update"]))
-                                foreach($blocks["_update"] as $upd => $col) // Find the column where our parent is being created
-                                    if(isset($col["t"]))
-                                        if(isset($col["t"][$rec]))
-                                            if(($col["t"][$rec] == $parent) && isset($col["new_id"][$rec]))
-                                            {
-                            				    trace("__ Our parent will be");
-                								$u = $upd."_".$col["new_id"][$rec];
-                            				    trace("__ Our parent will be $u");
-                								$new_id_needed[$u] = "";	# Mark the parent ID required to save for it's Up for our Req
-                								break;
-                                            }
-							if($u == 0) // If no parent to be created, though we need a parent ID for this Req
-							{
-            				    trace("__ no parent to be created, though we need a parent ID for this Req");
-								unset($ready);
-								continue;	# skip it and process the next
-							}
-						}
-						$i = $u;
-						if(!isset($blocks["_update"][$key]["id"][$i]))
-							$blocks["_update"][$key]["new_id"][$rec] = $i;	# Form the Link to new ID, in case we'll need it
+					Report_set_value($id, $key, $setVal, $row, isset($curl) ? $curl : NULL);	# #5889: include/report_set.php
+					$target = Report_set_target($id, $key, $row, $rec, $set_update, $new_id_needed);
+					if($target === NULL){
+						unset($ready);	# No parent ID yet: prepare this row on the next round
+						continue;
 					}
-					else
-						$i = $row["i$key"];
+					if(is_string($target)){	# #5889: запись связанной таблицы не создаётся — причина в превью
+						if(!isset($set_progress[$key]["skip"][$rec])){
+							$set_progress[$key]["skip"][$rec] = TRUE;
+							$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].": (не создано: $target)<br>";
+						}
+						continue;
+					}
+					list($i, $new, $typ, $u, $o, $link) = $target;
 
-					if(isset($blocks["progress"][$key]["id"][$i]))	# The UPDATE params were already prepared for this record
+					if(isset($set_progress[$key]["id"][$i]))	# The UPDATE params were already prepared for this record
 						continue;
                     trace("_ $rec The value to set is row[u".$key."]=".$row["u$key"]);
 					$progress = TRUE;
-					$blocks["progress"][$key]["id"][$i] = true;
-					$blocks["_update"][$key]["id"][$i] = $rec;
+					$set_progress[$key]["id"][$i] = true;
+					$set_update[$key]["id"][$i] = $rec;
 					if($row["u$key"] == "")
 					{
 						if($new) # Do we have a Value to delete?
-							unset($blocks["_update"][$key]["id"][$i]);
+							unset($set_update[$key]["id"][$i]);
 						else{
-							$blocks["_update"][$key]["delete"][$rec] = "";
+							$set_update[$key]["delete"][$rec] = "";
 							$blocks["_data_col"][$id]["update"][$rec] .= "<s>".$GLOBALS["STORED_REPS"][$id]["head"][$key]."</s> (удалить)<br>";
 						}
 						continue;
 					}
 					if($new){	# No need to save Up and Ord for UPDATE statement
-						$blocks["_update"][$key]["up"][$rec] = $u;
-						$blocks["_update"][$key]["ord"][$rec] = $o;
+						$set_update[$key]["up"][$rec] = $u;
+						$set_update[$key]["ord"][$rec] = $o;
+						if($link)	# #5889: новая запись связанной таблицы и её ссылка
+							$set_update[$key]["link"][$rec] = $link;
 					}
 					if(isRef($id, $par, $typ)){
-						$refOrig = $GLOBALS["STORED_REPS"][$id]["ref_typ"][$typ];
-    				    trace("Our type is ".$row["u$key"]." orig is $refOrig");
-    				    if(!isset($dsRefs[$row["u$key"]]))
-    				        if(is_numeric($row["u$key"]))
-                            	if($dsRef = mysqli_fetch_array(Exec_sql("SELECT val FROM $z WHERE t=$refOrig AND up>0 AND id=".$row["u$key"], "Seek Ref by ID")))
-                            	    $dsRefs[$row["u$key"]] = $dsRef["val"];
-    				    # $row["u$key"] may arrive as a free-text list of words for a
-    				    # multi-ref field. Resolve each word to a ref id, creating missing ones,
-    				    # and stash the full set in tList for execution to fan out across rows.
-    				    if(!isset($dsRefs[$row["u$key"]]) && !is_numeric($row["u$key"]) && strlen((string)$row["u$key"]))
-    				        if(preg_match_all('/[а-яА-Яa-zA-Z0-9\s]+/u', (string)$row["u$key"], $refItems)){
-    				            $refIds = $refSeen = $refPending = array();
-    				            foreach($refItems[0] as $refItem){
-    				                $refItem = trim($refItem);
-    				                if($refItem === "")
-    				                    continue;
-    				                # Case-fold the PHP cache key so "LaserJet", "laserJet", "Laserjet"
-    				                # and "laserjet" share a single placeholder within one prepare pass
-    				                # (issue #2780). The original casing is still stored on first sight
-    				                # via $refPending[...]["val"] / $dsRefs[$refResolvedId].
-    				                $refItemKey = function_exists('mb_strtolower') ? mb_strtolower($refItem, 'UTF-8') : strtolower($refItem);
-    				                # Cache "Seek Ref by val" hits column-wide so the same word
-    				                # mentioned across many records (or repeated inside one record)
-    				                # triggers at most one SELECT per prepare pass (issue #2776).
-    				                if(isset($blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey];
-    				                }
-    				                elseif(isset($blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey])){
-    				                    $refResolvedId = $blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey];
-    				                }
-    				                else{
-    				                    $refItemEsc = addslashes($refItem);
-    				                    if($refRow = mysqli_fetch_array(Exec_sql("SELECT id, val FROM $z WHERE t=$refOrig AND up>0 AND val='$refItemEsc' LIMIT 1", "Seek Ref by val"))){
-    				                        $refResolvedId = (int)$refRow["id"];
-    				                        $blocks["_update"][$key]["_resolvedByVal"][$refOrig][$refItemKey] = $refResolvedId;
-    				                    }
-    				                    else{
-    				                        if(!isset($GLOBALS["_pendingRefSeq"]))
-    				                            $GLOBALS["_pendingRefSeq"] = 0;
-    				                        $GLOBALS["_pendingRefSeq"]++;
-    				                        $refResolvedId = -$GLOBALS["_pendingRefSeq"];
-    				                        $blocks["_update"][$key]["_pendingByVal"][$refOrig][$refItemKey] = $refResolvedId;
-    				                        $refPending[$refResolvedId] = array("val" => $refItem, "refOrig" => $refOrig);
-    				                    }
-    				                }
-    				                if(!isset($refSeen[$refResolvedId])){
-    				                    $refIds[] = $refResolvedId;
-    				                    $refSeen[$refResolvedId] = true;
-    				                    $dsRefs[$refResolvedId] = $refItem;
-    				                }
-    				            }
-    				            if(count($refIds)){
-    				                $row["u$key"] = $refIds[0];
-    				                if(count($refIds) > 1)
-    				                    $blocks["_update"][$key]["tList"][$rec] = $refIds;
-    				                if(count($refPending))
-    				                    $blocks["_update"][$key]["tListPending"][$rec] = $refPending;
-    				            }
-    				        }
+						Report_set_ref($id, $key, $typ, $rec, $row, $set_update, $dsRefs);	# #5889: include/report_set.php
     				    if(!isset($dsRefs[$row["u$key"]]))
     						$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].": <s>#".$row["u$key"]."</s> (invalid)<br>";
     					else{
-    						$blocks["_update"][$key]["t"][$rec] = $row["u$key"];
+    						$set_update[$key]["t"][$rec] = $row["u$key"];
     						if($new)
-    							$blocks["_update"][$key]["val"][$rec] = $typ;
+    							$set_update[$key]["val"][$rec] = $typ;
     						# We'll show the pre-Update advice: what's added/changed during this UPDATE
     						$preview = ($row["u$key"] > 0 ? "#".$row["u$key"]." " : "(новое) ").$dsRefs[$row["u$key"]];
-    						if(isset($blocks["_update"][$key]["tList"][$rec])){
+    						if(isset($set_update[$key]["tList"][$rec])){
     						    $previewParts = array();
-    						    foreach($blocks["_update"][$key]["tList"][$rec] as $rid)
+    						    foreach($set_update[$key]["tList"][$rec] as $rid)
     						        $previewParts[] = ($rid > 0 ? "#$rid " : "(новое) ").(isset($dsRefs[$rid]) ? $dsRefs[$rid] : "");
     						    $preview = implode(", ", $previewParts);
     						}
@@ -6872,23 +6819,23 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
     					}
 					}
 					else{
-						$blocks["_update"][$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $row["u$key"]);
-						trace("__ formatted value is ".$blocks["_update"][$key]["val"][$rec]);
+						$set_update[$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $row["u$key"]);
+						trace("__ formatted value is ".$set_update[$key]["val"][$rec]);
 						trace("__ base type: ".$GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]]);
 						/*
 						if(isset($GLOBALS["STORED_REPS"][$id][REP_COL_FORMULA])) # We might have formulas to replace the value
 							if($i = array_search($setVal, $GLOBALS["STORED_REPS"][$id][REP_COL_FORMULA])) # Replace the value, if we found the formula
-								$blocks["_update"][$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $cur_line[$i]);
+								$set_update[$key]["val"][$rec] = Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_in"][$key]], $cur_line[$i]);
 						*/
-						trace("__ formula applied, value is ".$blocks["_update"][$key]["val"][$rec]);
+						trace("__ formula applied, value is ".$set_update[$key]["val"][$rec]);
 						$blocks["_data_col"][$id]["update"][$rec] .= $GLOBALS["STORED_REPS"][$id]["head"][$key].(substr($fields[$key],-4)===".ord"?" (ORD): ":": ");
 						if($new)
-							$blocks["_update"][$key]["t"][$rec] = $GLOBALS["STORED_REPS"][$id]["types"][$key];
+							$set_update[$key]["t"][$rec] = $GLOBALS["STORED_REPS"][$id]["types"][$key];
 						else # Indicate the old Value in the pre-Update advice
 							$blocks["_data_col"][$id]["update"][$rec] .= $blocks["_data_col"][$id][$names[$key]][$rec]." => ";
 
 						$blocks["_data_col"][$id]["update"][$rec] .= Format_Val_View($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_out"][$key]]
-																					, $blocks["_update"][$key]["val"][$rec])."<br>";
+																					, $set_update[$key]["val"][$rec])."<br>";
 					}
 				}
 				if(!isset($ready) && !$progress)	# We still need new IDs links, but no links created this round - no hope
@@ -6898,126 +6845,19 @@ function Compile_Report($id, $cur_block, $exe=TRUE, $check=FALSE, $noFilters=FAL
 		}
 	}
 # Execute UPDATEs
-    trace("UPDATEs ".(isset($blocks["_update"]) ? count($blocks["_update"]) : 0));
+    trace("UPDATEs ".(isset($set_update) ? count($set_update) : 0));
     trace("parents ".print_r($GLOBALS["STORED_REPS"]["parents"], TRUE));
-	if(isset($blocks["_update"]) && (isset($_REQUEST["confirmed"])	# We have a confirmation to UPDATE
-                    || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))){
+	if(isset($set_update) && Report_set_commits($id)){	# We have a confirmation to UPDATE (#5889: include/report_set.php)
 		if(!isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"]))
 		    check();
-		foreach($blocks["_update"] as $key => $value){
-    	    trace(" Execute ".count($value["id"]));
-			# materialize every pending Ref for this column ONCE before the per-record
-			# loop, then remap all placeholder ids in t/tList. This guarantees a single Insert per
-			# distinct unknown value across rows (closes the "(новое) черный inserted twice"
-			# question) AND ensures the elseif(!isset($value["val"][$n])) UPDATE branch never
-			# writes a negative placeholder id to $z.t for existing records.
-			if(isset($value["tListPending"])){
-				$pendingIdMap = array();
-				$insertedByValKey = array();
-				foreach($value["tListPending"] as $pendingRec => $pendingEntries){
-					foreach($pendingEntries as $placeholder => $pending){
-						$placeholder = (int)$placeholder;
-						if(isset($pendingIdMap[$placeholder]))
-							continue;
-						# Case-fold so any stray case variants (defensive — prepare already
-						# dedups via _pendingByVal) still collapse to one Insert (issue #2780).
-						$pendingValKey = function_exists('mb_strtolower') ? mb_strtolower($pending["val"], 'UTF-8') : strtolower($pending["val"]);
-						$valKey = $pending["refOrig"]."\0".$pendingValKey;
-						if(isset($insertedByValKey[$valKey])){
-							$pendingIdMap[$placeholder] = $insertedByValKey[$valKey];
-						}
-						else{
-							$newId = Insert(1, 1, $pending["refOrig"], $pending["val"], "Insert new Ref by val");
-							$insertedByValKey[$valKey] = $newId;
-							$pendingIdMap[$placeholder] = $newId;
-						}
-						$mappedId = $pendingIdMap[$placeholder];
-						if(isset($dsRefs[$placeholder]) && !isset($dsRefs[$mappedId]))
-							$dsRefs[$mappedId] = $dsRefs[$placeholder];
-					}
-				}
-				if(!empty($pendingIdMap)){
-					if(isset($value["t"]))
-						foreach($value["t"] as $rec => $tv)
-							if(isset($pendingIdMap[(int)$tv]))
-								$value["t"][$rec] = $pendingIdMap[(int)$tv];
-					if(isset($value["tList"]))
-						foreach($value["tList"] as $rec => $tlist)
-							foreach($tlist as $tk => $tv)
-								if(isset($pendingIdMap[(int)$tv]))
-									$value["tList"][$rec][$tk] = $pendingIdMap[(int)$tv];
-				}
-				unset($value["tListPending"]);
-			}
-			unset($value["_pendingByVal"]);
-			unset($value["_resolvedByVal"]);
-			foreach($value["id"] as $i => $n){
-        	    trace(" i=$i n=$n key=$key ord[n]=".(isset($value["ord"][$n]) ? $value["ord"][$n] : ""));
-                trace("_  The old value for ".$names[$key]." is ".$blocks["_data_col"][$id][$names[$key]][$n]);
-                if($GLOBALS["STORED_REPS"][$id][REP_COL_FUNC]&&$GLOBALS["STORED_REPS"][$id][REP_COL_FUNC][$key]
-                        &&$GLOBALS["STORED_REPS"][$id][REP_COL_FUNC][$key] == 'abn_URL')
-                    $blocks["_data_col"][$id][$names[$key]][$n] = ""; # The old val lost with CURL
-                # Replace the old value in the report with the new one
-				if(isset($value["ord"][$n]))	# A new record
-				{
-                    $blocks["_data_col"][$id][$names[$key]][$n] = $value["val"][$n];
-				    trace("A new record under ".$value["up"][$n]);
-					if(isset($new_id_needed[$value["up"][$n]])) # Fetch the new ID of our parent
-						$value["up"][$n] = $new_id_needed[$value["up"][$n]];
-					# One row with the prepared value as is: text is never split (issue #5463),
-					# a Ref carries its target in t, extra multi-ref targets come from tList
-					$items = [$value["val"][$n]];
-					$ord = $value["ord"][$n] == 0 ? Calc_Order($value["up"][$n], $value["t"][$n]) : $value["ord"][$n];
-					foreach($items as $k => $v){
-						if(($k === 0) && isset($new_id_needed[$key."_".$value["new_id"][$n]]))	# Save the new ID in case some Reqs need to know it
-							$new_id_needed[$key."_".$value["new_id"][$n]] = Insert($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec, get ID");
-						else
-							Insert_batch($value["up"][$n], $ord++, $value["t"][$n], $v, "INSERT new rec ($n)");
-						trace("  ref ".$GLOBALS["STORED_REPS"][$id]["ref_typ"][$v]);
-						if(($k === 0) && isset($GLOBALS["STORED_REPS"][$id]["ref_typ"][$v])){
-							trace("  new ref v=".$value["val"][$n]." t=".$value["t"][$n]." rv=".$dsRefs[$value["val"][$n]]." rt=".$dsRefs[$value["t"][$n]]);
-							$blocks["_data_col"][$id][$names[$key]][$n] = $dsRefs[$value["t"][$n]];
-						}
-    					# issue #2767: fan out the rest of the resolved multi-ref ids as sibling rows
-    					if(isset($value["tList"][$n]) && count($value["tList"][$n]) > 1){
-							trace("tList in place");
-							$displayParts = array($dsRefs[$value["t"][$n]]);
-							$extraOrd = Calc_Order($value["up"][$n], $value["val"][$n]);
-							foreach(array_slice($value["tList"][$n], 1) as $extraT){
-								Insert_batch($value["up"][$n], $extraOrd++, $extraT, $value["val"][$n], "INSERT extra Ref for multi");
-								if(isset($dsRefs[$extraT]))
-									$displayParts[] = $dsRefs[$extraT];
-							}
-						}
-					}
-					Insert_batch("", "", "", "", "Flush Insert new Ref by val");
-				}
-				elseif(substr($fields[$key],-4)===".ord")
-					Exec_sql("UPDATE $z SET ord=".(int)$value["val"][$n]." WHERE id=$i", "UPDATE Ord");
-				elseif(isset($value["delete"][$n])){
-                    $blocks["_data_col"][$id][$names[$key]][$n] = "";
-					Delete($i);
-				}
-				elseif(!isset($value["val"][$n])){
-				    if(($blocks["_data_col"][$id][$names[$key]][$n] !== $dsRefs[$value["t"][$n]]) || isset($curLineOld[$key]) || isset($value["tList"][$n])){
-                        $blocks["_data_col"][$id][$names[$key]][$n] = $dsRefs[$value["t"][$n]];
-    					Exec_sql("UPDATE $z SET t=".$value["t"][$n]." WHERE id=$i", "UPDATE Ref");
-				    }
-				}
-				elseif(($blocks["_data_col"][$id][$names[$key]][$n] !== $value["val"][$n]) || isset($curLineOld[$key])){
-				    if(isset($GLOBALS["STORED_REPS"][$id]["params"][REP_HREFS]) && !isset($GLOBALS["STORED_REPS"]["parents"][$value["val"][$n]]))
-                        $blocks["_data_col"][$id][$names[$key]][$n] = "<a target=\"$key\" href=\"/$z/edit_obj/$i\">".$value["val"][$n]."</a>";
-                    else
-                        $blocks["_data_col"][$id][$names[$key]][$n] = $value["val"][$n];
-                    Update_Val($i, Format_Val($GLOBALS["BT"][$GLOBALS["STORED_REPS"][$id]["base_out"][$key]], $value["val"][$n]));
-				}
-			    else
-			        trace(" value not changed: ".$dsRefs[$value["val"][$n]]);
-    		}
-		}
-		unset($blocks["_update"]);
+		$linkTx = Report_set_links($set_update) && Write_tx_begin("setlink$id");	# #5889: запись и её ссылка — вместе
+		Report_set_apply($id, $set_update, Report_set_plan($set_update, $fields), $names, isset($curLineOld) ? $curLineOld : NULL, $dsRefs, $new_id_needed);	# #5889: include/report_set.php
+		if($linkTx)
+			Report_tx_commit("setlink$id");
+		unset($set_update);
 	}
 	Report_tx_commit($id);
+	Report_tx_commit("setempty$id");	# #5889: запись пустой выборки и всё, что вызов записал после неё
 # Format the Totals values according to their type
 	if(isset($blocks["col_totals"][$id]))
 		foreach($blocks["col_totals"][$id] as $key => $value)
@@ -7174,8 +7014,7 @@ function Report_tx_begin($id){
 		return FALSE;
 	# #5265: галка действует только на запрос на изменение — есть «Присвоить» и вызов применяет изменения
 	# (то же условие, что у блока Execute UPDATEs); чистая выборка и превью без confirmed идут без транзакции
-	if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET])
-			|| !(isset($_REQUEST["confirmed"]) || isset($GLOBALS["STORED_REPS"][$id]["rep_params"]["EXECUTE"])))
+	if(!isset($GLOBALS["STORED_REPS"][$id][REP_COL_SET]) || !Report_set_commits($id))
 		return FALSE;
 	$flag = trim((string)$GLOBALS["STORED_REPS"][$id]["rep_params"]["InTransaction"]);
 	if(Boolean_Store_Val($flag) !== "1")	# issue #5442: "-1" (нет), "0" и пусто — без транзакции
@@ -7194,6 +7033,29 @@ function Report_tx_commit($id){
 		die_info("Couldn't commit the transaction for report #$id ".mysqli_error($GLOBALS["connection"]));
 	Ws_tx_end(TRUE);	# #5269: зафиксированные изменения — подписчикам
 	trace("COMMIT transaction for report $id");
+	return TRUE;
+}
+# crm#5892: транзакция записи — проверка перед записью ($tag "check"), пакет _m_batch?tx=1 ("batch") и
+# импорт файла DATA с tx=1 ("import").
+# Признак тот же, что у запроса с InTransaction (REPORT_TX): отказ (my_die) откатывает, вложенный запрос
+# свою транзакцию не открывает, изменения уходят подписчикам после фиксации. Фиксирует
+# Report_tx_commit($tag). Транзакция уже открыта (операция пакета с tx=1) — FALSE, работаем в ней.
+# Выход без my_die (exit в обработчике) — откат при завершении запроса.
+function Write_tx_begin($tag){
+	if(isset($GLOBALS["REPORT_TX"]))
+		return FALSE;
+	if(!mysqli_begin_transaction($GLOBALS["connection"]))
+		die_info("Couldn't start the write transaction ".mysqli_error($GLOBALS["connection"]));
+	$GLOBALS["REPORT_TX"] = $tag;
+	if(empty($GLOBALS["WRITE_TX_GUARD"])){
+		$GLOBALS["WRITE_TX_GUARD"] = TRUE;
+		register_shutdown_function(function(){
+			if(isset($GLOBALS["REPORT_TX"]) && (in_array($GLOBALS["REPORT_TX"], array("check", "batch", "import"), TRUE)
+						|| preg_match("/^set(link|empty)\d/", (string)$GLOBALS["REPORT_TX"])))	# #5889: записи связанной таблицы и пустой выборки
+				Report_tx_rollback();
+		});
+	}
+	trace("BEGIN write transaction $tag");
 	return TRUE;
 }
 # Отказ посреди запроса: откатить всё, что запрос успел записать. Обычный выход (die) откатывает и сам —
@@ -9458,6 +9320,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 					$stat = array("created" => 0, "updated" => 0, "unchanged" => 0, "deleted" => 0, "skipped" => 0
 					            , "parents" => 0, "refs" => array());
 					$GLOBALS["IMPORT_WRITES"] = 0;
+					$ic = ImportChecks($id);	# crm#5892: проверки перед записью, флаг tx — файл одной транзакцией
 				    trace("$id is ".($isUnique?"":"not ")."unique");
     				while($json_import ? ($jsonRow < count($archive["rows"])) : !feof($handle)){
     					if($json_import){	# issue #4968: строка архива — тот же позиционный массив, что и строка файла
@@ -9513,6 +9376,10 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
                                 $parentForDelete = isset($parent) ? $parent : 1;
                                 // Pass includeVal=false: the first column is empty, so do not filter by obj.val
                                 if($existingRow = FindUniqueRecordDuplicate($id, 0, $parentForDelete, "", $keyValuesForDelete, false)){
+                                    if(ImportDeleteDenied($ic, $existingRow["id"], $count + 1, $stat)){	# crm#5892
+                                        $count++;
+                                        continue;
+                                    }
                                     trace(" issue-2522: empty first column, deleting existing #".$existingRow["id"]." by composite key");
                                     Delete($existingRow["id"]);
                                     $stat["deleted"]++;
@@ -9541,6 +9408,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					unset($existing);
         				trace("(".$count++.") Buffer: $buffer");
     					$writes = $GLOBALS["IMPORT_WRITES"];	# issue #5673: записи этой строки — «обновлено» или «без изменений»
+    					ImportRowBegin($ic, $stat);	# crm#5892: без tx — транзакция строки
     					if($getParent){
     					    $orid = is_numeric($object[0]) ? "OR par.id=".(int)$object[0] : "";
     					    $parentVal = Format_Val($parentBase, ImportField($object, 0, $json_import));
@@ -9591,25 +9459,27 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 						                        ? array("kind" => "ref", "ref_id" => (int)$req["ref_id"], "values" => array(), "multi" => $req["multi"], "has_missing_ref" => false)
 						                        : array("kind" => "value", "value" => "");
 						            }
-						            if($existingRow = FindUniqueRecordDuplicate($id, 0, $parent, "", $keyValuesForDelete, false)){
+						            if(($existingRow = FindUniqueRecordDuplicate($id, 0, $parent, "", $keyValuesForDelete, false))
+						                    && !ImportDeleteDenied($ic, $existingRow["id"], $count, $stat)){	# crm#5892
 						                trace(" issue-2524: empty value under getParent, deleting existing #".$existingRow["id"]." by composite key (parent=$parent)");
 						                Delete($existingRow["id"]);
 						                $stat["deleted"]++;
 						                $GLOBALS["warning"] .= t9n("[RU]Удалена запись типа $id с пустым значением (строка $count)[EN]Deleted record of type $id with empty value (string #$count)");
 						                $count++;
 						            }
-						            else
+						            elseif(!$existingRow)
 						                $stat["skipped"]++;
 						        } elseif($isUnique && !$importKey){	# issue #5673: пустой ключ-колонка ничего не удаляет
 						            // issue #2530: simple uniqueness — find the existing child record under the resolved parent and delete it
-						            if($existingRow = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE up=$parent AND t=$id LIMIT 1", "Find child for empty-value delete (issue #2530)"))){
+						            if(($existingRow = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE up=$parent AND t=$id LIMIT 1", "Find child for empty-value delete (issue #2530)")))
+						                    && !ImportDeleteDenied($ic, $existingRow["id"], $count, $stat)){	# crm#5892
 						                trace(" issue-2530: empty value under getParent with simple uniqueness, deleting existing #".$existingRow["id"]." (parent=$parent)");
 						                Delete($existingRow["id"]);
 						                $stat["deleted"]++;
 						                $GLOBALS["warning"] .= t9n("[RU]Удалена запись типа $id с пустым значением (строка $count)[EN]Deleted record of type $id with empty value (string #$count)");
 						                $count++;
 						            }
-						            else
+						            elseif(!$existingRow)
 						                $stat["skipped"]++;
 						        } else {
 						            $GLOBALS["warning"] .= t9n("[RU]Пропущен пустой объект типа $id (строка $count)[EN]Empty object of type $id skipped (string #$count)");
@@ -9720,6 +9590,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					}
     					if(isset($existing)){
         					$new_id = $existing;
+        					ImportRowBefore($ic, $existing);	# crm#5892: снимок для проверок UPDATE
         					// Composite-key uniqueness (the first column itself is not unique) — the existing
         					// record was matched via UniqueKeyReqs without obj.val in the WHERE clause
         					// (FindUniqueRecordDuplicate, $includeVal=false), so the first column in the DB may
@@ -9845,6 +9716,9 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     							}
     						}
     				    }
+    					# crm#5892: проверки строки; отказ без tx — строка откачена и не считается
+    					if(!ImportRowCheck($ic, $new_id, !isset($existing), $count, $stat))
+    					    continue;
     					# issue #4140: the batch is flushed between records only, so the requisites of a record
     					# are either wholly pending or wholly stored - never half of its unique key
     					if(!isset($existing))
@@ -9855,6 +9729,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
     					    $stat["unchanged"]++;
     					Maybe_flush_batch("Plain import #$count");
     				}
+    				ImportRowCommit($ic);
     				# issue #5673: счётчики строк — в ответ. Пробный прогон на этом заканчивается:
     				# в базу ничего не записано, сводки в журнале нет.
     				if(!empty($GLOBALS["IMPORT_DRY"])){
@@ -10056,6 +9931,7 @@ function Get_block_data($block, $exe=TRUE, $noFilters=FALSE)
 #					echo $buffer;
 				}
 				Insert_batch("", "", "", "", "Import");
+				Report_tx_commit("import");	# crm#5892: файл с tx=1 — фиксация после последнего сброса батча
 				logImportEnd();
 				fclose($handle);
 #				print_r($GLOBALS["parents"]);print_r($GLOBALS["local_struct"]);die("$ftell=".$buffer);
@@ -13364,6 +13240,17 @@ function aiAgentRequireUser(){
     if($user === "" || $user === "guest")
         aiAgentError(t9n("[RU]ИИ-агент доступен только вошедшему пользователю базы.[EN]The AI agent is available only to a signed-in database user."), 403);
 }
+# #5873: действия, недоступные анонимному посетителю (пользователь guest входит без логина,
+# XSRF его сессии знает любой): скачивание URL сервером, ИИ-чат на ключах провайдеров,
+# серверное действие кнопки от имени action.user, отправка почты, выпуск и отзыв MCP-токенов.
+# Отвечает true, если действие $a (с сегментами адреса $com) гостю запрещено.
+function Guest_forbidden_action($a, $com){
+    if(!in_array($a, array("_m_fetchurl", "_m_action", "_mail", "_queue", "_mcp_token", "_mcp_revoke"), true)
+        && !($a === "ai" && !(isset($com[3]) && $com[3] === "agent")))	# /ai/agent отсекает aiAgentRequireUser
+        return FALSE;
+    $user = aiAgentCurrentUser();
+    return $user === "" || $user === "guest";
+}
 # POST /{db}/ai/agent — поставить новый запрос ИИ-агенту.
 function aiAgentSubmitRequest($com){
     global $z;
@@ -15644,9 +15531,10 @@ function BatchRefs($op, $created, $last)
 	return $op;
 }
 # Разобрать и выполнить пакет. Каждая операция идёт через обработчик одиночной команды,
-# поэтому проверки прав, уникальности и ссылок — те же самые. Транзакций в платформе нет,
-# откатывать применённые операции нечем, поэтому пакет доводится до конца, а состояние
-# каждой операции возвращается в ответе.
+# поэтому проверки прав, уникальности и ссылок — те же самые. Без флага tx пакет не атомарен:
+# он доводится до конца, а состояние каждой операции возвращается в ответе. С tx=1 пакет —
+# одна транзакция: первая упавшая операция откатывает весь пакет (rolledBack), остальные
+# не выполняются, у выполненных до неё ok=false с пометкой об откате.
 function ApplyMBatch($payload)
 {
 	$ops = is_array($payload) ? $payload : json_decode((string)$payload, TRUE);	# #5242: тело JSON разбирается ядром в массив
@@ -15661,6 +15549,14 @@ function ApplyMBatch($payload)
 	$last = NULL;		# Номер последней операции new — на неё указывает :id
 	$GLOBALS["BATCH_OP"] = TRUE;
 	$stopped = NULL;	# Номер операции, остановившей пакет
+	# crm#5892: пакет одной транзакцией — флаг tx в адресе или теле запроса (?tx, tx=1; tx=0/false/no/off — нет)
+	$tx = FALSE;
+	foreach(array($_GET, $_POST) as $src)
+		if(is_array($src) && isset($src["tx"]) && is_scalar($src["tx"])
+				&& !in_array(strtolower(trim((string)$src["tx"])), array("0", "false", "no", "off"), TRUE))
+			$tx = TRUE;
+	$tx = $tx && Write_tx_begin("batch");
+	$rolledBack = FALSE;
 	foreach($ops as $n => $op){
 		$res = array("n" => (int)$n);
 		if($stopped !== NULL){
@@ -15732,14 +15628,37 @@ function ApplyMBatch($payload)
 			$failed++;
 			if($e instanceof IntegramBatchStop)
 				$stopped = (int)$n;
+			# crm#5892: отказ без my_die (OpFail) не откатил транзакцию проверки этой операции
+			if(isset($GLOBALS["REPORT_TX"]) && ($GLOBALS["REPORT_TX"] === "check"))
+				Report_tx_rollback();
+			if($tx){	# пакет одной транзакцией: откат всего, дальше не идём
+				unset($GLOBALS["SQLbatch"]);
+				$GLOBALS["SQLbatchLen"] = 0;
+				Report_tx_rollback();
+				$GLOBALS["BT_DEFERRED"] = array();	# триггеры откаченных операций не выполняются
+				$rolledBack = TRUE;
+				$stopped = (int)$n;
+				foreach($results as $k => $r)
+					if(!empty($r["ok"])){
+						$results[$k]["ok"] = FALSE;
+						$results[$k]["error"] = t9n("[RU]Откачена: пакет остановлен на операции[EN]Rolled back: the batch stopped at operation")." $n";
+						unset($results[$k]["warnings"]);
+						$done--;
+						$failed++;
+					}
+			}
 		}
 		$results[] = $res;
 	}
 	unset($GLOBALS["BATCH_OP"]);
 	Insert_batch("", "", "", "", "Flush batch");	# Дослать отложенные вставки, если они появились
+	if($tx && !$rolledBack)
+		Report_tx_commit("batch");
 	$out = array("results" => $results, "ok" => $done, "failed" => $failed);
 	if($stopped !== NULL)
 		$out["stopped"] = $stopped;
+	if($rolledBack)
+		$out["rolledBack"] = TRUE;
 	return $out;
 }
 # Issue #5068: в ссылочное поле _m_set пишется только id записи. Значение ссылки приводится
@@ -16069,6 +15988,27 @@ function Required_check($typ, $req, $files, $isNew)
 	if(count($missing))
 		my_die(t9n("[RU]Не заполнены обязательные поля[EN]Mandatory fields are empty").": ".implode(", ", $missing), "400 Bad Request");
 }
+# Значение реквизита по умолчанию из атрибута default ($attrs) для новой записи типа $id: встроенное
+# значение (BuiltIn), иначе запрос или блок с таким именем — ровно одно значение; несколько — NULL.
+# Без встроенного и без блока — сам текст атрибута. Общее для _m_new и записей SET-запроса (#5889).
+function Req_default_value($id, $attrs)
+{
+	global $blocks;
+	$v = BuiltIn($attrs); # Calc predefined value
+	if($v != $attrs)
+		return $v;
+	$id_bak = $GLOBALS["id"];	# Get_block_data работает с глобальным $id
+	$GLOBALS["id"] = $id;
+	Get_block_data($attrs);
+	$GLOBALS["id"] = $id_bak;   # Restore ID and Block info
+	if(isset($blocks[$attrs][strtolower($attrs)]))
+		return count($blocks[$attrs][strtolower($attrs)]) === 1 ? array_shift($blocks[$attrs][strtolower($attrs)]) : NULL;
+	if(isset($blocks[$attrs])){
+		$tmp = array_shift($blocks[$attrs]);
+		return count($tmp) === 1 ? array_shift($tmp) : NULL;
+	}
+	return $v;
+}
 function ApplyMNew($id, $up, $files)
 {
 	global $z, $a, $arg, $obj, $t, $blocks;
@@ -16106,26 +16046,9 @@ function ApplyMNew($id, $up, $files)
     					if($attrs !== ""){
     					    if(isset($_REQUEST["NEW_".$row["id"]]) && isset($GLOBALS["REF_typs"][$t])) 
     					        continue; // "NEW_" was submitted for the Ref, skip the default value
-    						$v = BuiltIn($attrs); # Calc predefined value
-    						if($v == $attrs){ # BuiltIn gave nothing - try calculatables
-    							$id_bak = $GLOBALS["id"];	# Get_block_data работает с глобальным $id
-    							$GLOBALS["id"] = $id;
-    							Get_block_data($attrs);
-    							$GLOBALS["id"] = $id_bak;   # Restore ID and Block info
-    							if(isset($blocks[$attrs][strtolower($attrs)])){
-    								if(count($blocks[$attrs][strtolower($attrs)]) === 1)
-    									$v = array_shift($blocks[$attrs][strtolower($attrs)]);
-    								else
-    								    continue;
-    							}
-        						elseif(isset($blocks[$attrs])){
-    								$tmp = array_shift($blocks[$attrs]);
-        						    if(count($tmp) === 1)
-        								$v = array_shift($tmp);
-    								else
-    								    continue;
-        						}
-    						}
+    						$v = Req_default_value($id, $attrs);
+    						if($v === NULL)	# запрос по умолчанию вернул не одно значение
+    						    continue;
     						$GLOBALS["DEFVAL"][$row["id"]] = true;
     						$GLOBALS["GRANTS"][$row["id"]] = "WRITE";
         			        $_REQUEST["t".$row["id"]] = $v;
@@ -16648,7 +16571,7 @@ function ApplyMSave($id, $req, $files)
 # они сделаны на Exec_sql/ApplyOp/ИИ-агенте. Описание — docs/kb/button-columns.md.
 function BtCorePort(){
 	return array("meta" => "BtMeta", "record" => "BtRecord", "write" => "BtCoreWrite"
-		, "query" => "BtQueryLoopback", "prompt" => "BtPromptSubmit", "promptGate" => "BtPromptGate"
+		, "query" => "BtQueryLoopback", "check" => "BtCheckQuery", "prompt" => "BtPromptSubmit", "promptGate" => "BtPromptGate"
 		, "user" => "BtLoadUser", "defer" => "BtDefer", "warn" => "BtWarn", "log" => "BtLog");
 }
 function BtLog($msg){ wlog("[button] ".$msg, "log"); }
@@ -16808,7 +16731,9 @@ function BtCoreWrite($rec, $col, $value, $runAs, $asAi, $chain){
 		$wasBatch = isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL;
 		$GLOBALS["BATCH_OP"] = TRUE;
 		try{
+			$check = BtHookBefore("set", (int)$rec, TRUE);	# crm#5892: запись триггера проходит проверки таблицы
 			$w = ApplyOp("set", (int)$rec, $fields);
+			BtHookAfter($check);
 			BtLog("#$rec t$col ← «".mb_substr((string)$value, 0, 200)."» (цепочка ".implode(",", $chain).")".($w !== "" ? "; $w" : ""));
 		}
 		finally{
@@ -16863,6 +16788,36 @@ function BtQueryLoopback($name, $params, $runAs, $chain){
 	if(isset($data["error"]))
 		throw new Exception("запрос «".$name."»: ".(is_scalar($data["error"]) ? $data["error"] : json_encode($data["error"])));
 	return $data;
+}
+# Запрос проверки (action.check, crm#5892) — в этом же процессе и соединении: проверка видит
+# незафиксированную запись. Параметры — как в адресе report/{имя}?{params}. Отказ движка отчётов
+# (my_die) — исключение (BATCH_OP), его текст становится отказом записи. Ответ — строки,
+# как у BtQueryLoopback; нужен только первый столбец первой строки.
+function BtCheckQuery($name, $params, $runAs){
+	global $z;
+	$name = trim((string)$name);
+	$row = mysqli_fetch_array(Exec_sql("SELECT id FROM $z WHERE t=".REPORT." AND "
+		.(ctype_digit($name) ? "id=".(int)$name : "val='".addslashes($name)."'")." LIMIT 1", "Button check: query id"));
+	if(!$row)
+		throw new Exception("запрос «".$name."» не найден");
+	$id = (int)$row["id"];
+	$req = array();
+	parse_str((string)$params, $req);
+	return BtAsUser($runAs, function() use ($id, $req){
+		$saved = isset($GLOBALS["BATCH_OP"]) ? $GLOBALS["BATCH_OP"] : NULL;
+		$GLOBALS["BATCH_OP"] = TRUE;
+		try{
+			$cols = Report_select_only($id, $req, "btcheck$id");	# #5889: проверка только читает
+		}
+		finally{
+			if($saved === NULL)
+				unset($GLOBALS["BATCH_OP"]);
+			else
+				$GLOBALS["BATCH_OP"] = $saved;
+		}
+		$first = count($cols) ? reset($cols) : array();
+		return (is_array($first) && count($first)) ? array(array("v" => (string)reset($first))) : array();
+	});
 }
 # Хранилище задач ИИ-агента от кнопок — отдельный файл базы (не вытесняет задачи чата)
 function BtJobsStore(){ global $z; return "trg:".$z; }
@@ -16983,36 +16938,204 @@ function BtRunDeferred(){
 }
 # Перед записью: нужна ли работа триггеров, и снимок записи до изменения (UPDATE — для
 # сравнения, DELETE — значения удаляемой записи)
-function BtHookBefore($op, $id){
+# crm#5892: колонки-проверки (action.check) — и для записей ИИ-агента (client=ai). Есть проверки
+# CREATE/UPDATE — открывается транзакция записи ("check"), BtHookAfter проверяет и фиксирует или
+# откатывает. DELETE проверяется здесь же, по записи до удаления: отказ — my_die, удаления нет.
+# $checkOnly — только проверки, без триггеров (запись самого триггера, BtCoreWrite).
+function BtHookBefore($op, $id, $checkOnly=FALSE){
 	global $z;
-	if(BtSkipRequest())
-		return null;
+	$trigOn = !$checkOnly && !BtSkipRequest();
+	$checks = FALSE;
 	try{
 		if($op === "new"){
 			$meta = BtMeta((int)$id);
-			return ($meta && count(BtTriggerColumns($meta, "CREATE"))) ? array("op" => "new", "type" => (int)$id) : null;
+			if(!$meta)
+				return null;
+			$checks = count(BtCheckColumns($meta, "CREATE")) > 0;
+			$trig = $trigOn && count(BtTriggerColumns($meta, "CREATE"));
+			if(!$checks && !$trig)
+				return null;
+			return array("op" => "new", "type" => (int)$id, "trig" => $trig, "check" => $checks, "tx" => $checks && Write_tx_begin("check"));
 		}
 		$row = mysqli_fetch_array(Exec_sql("SELECT t FROM $z WHERE id=".(int)$id." AND up!=0", "Button triggers: record type"));
 		$meta = $row ? BtMeta((int)$row["t"]) : null;
 		if(!$meta)
 			return null;
 		$events = $op === "del" ? array("DELETE") : array("UPDATE", "CREATE");
-		$any = FALSE;
-		foreach($events as $e)
-			$any = $any || count(BtTriggerColumns($meta, $e)) > 0;
-		if(!$any)
+		$trig = FALSE;
+		foreach($events as $e){
+			$trig = $trig || ($trigOn && count(BtTriggerColumns($meta, $e)) > 0);
+			$checks = $checks || count(BtCheckColumns($meta, $e)) > 0;
+		}
+		if(!$trig && !$checks)
 			return null;
-		return array("op" => $op, "rec" => (int)$id, "type" => (int)$row["t"], "before" => BtRecord((int)$id));
+		$h = array("op" => $op, "rec" => (int)$id, "type" => (int)$row["t"], "before" => BtRecord((int)$id), "trig" => $trig, "check" => $checks, "tx" => FALSE);
+		if($checks && $op === "del")
+			$h["denial"] = BtCheck(BtCorePort(), "DELETE", $h["before"]);
+		elseif($checks)
+			$h["tx"] = Write_tx_begin("check");
 	}
 	catch(Throwable $e){
+		if($checks)	# запись, которую не проверить, не делается
+			my_die(t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage());
 		BtLog("before $op #$id: ".$e->getMessage());
 		return null;
 	}
+	if(isset($h["denial"]) && $h["denial"] !== ""){
+		BtLog("отказ в удалении #$id: ".$h["denial"]);
+		my_die($h["denial"]);
+	}
+	return $h;
 }
-# После успешной записи: события CREATE / UPDATE / DELETE. Возвращает предупреждения.
-# $newRec — созданная запись (new, копия при save) или null.
+# crm#5892: проверки записи после изменения, до фиксации. Отказ — my_die: откат транзакции записи
+# (или всего пакета с tx=1) и ошибка запроса / операции пакета. Пройдено — фиксация своей транзакции.
+function BtCheckAfter($h, $newRec){
+	$port = BtCorePort();
+	$msg = "";
+	try{
+		if($h["op"] === "new" || ($newRec && (int)$newRec !== $h["rec"])){
+			if($newRec)
+				$msg = BtCheck($port, "CREATE", BtRecord((int)$newRec));
+		}
+		elseif($h["op"] !== "del"){
+			$after = BtRecord($h["rec"]);
+			$changed = BtDiff($h["before"], $after);
+			if(count($changed))
+				$msg = BtCheck($port, "UPDATE", $after, $changed);
+		}
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg !== ""){
+		BtLog("отказ в записи ".($newRec ? "#$newRec" : (isset($h["rec"]) ? "#".$h["rec"] : "")).": ".$msg);
+		my_die($msg);
+	}
+	if(!empty($h["tx"]))
+		Report_tx_commit("check");
+}
+# Отказ проверки DELETE (crm#5892) для _m_del_batch: "" — удалять можно
+function BtDeleteDenial($id){
+	$rec = BtRecord((int)$id);
+	$meta = $rec ? BtMeta($rec["type"]) : null;
+	if(!$meta || !count(BtCheckColumns($meta, "DELETE")))
+		return "";
+	$msg = BtCheck(BtCorePort(), "DELETE", $rec);
+	if($msg !== "")
+		BtLog("отказ в удалении #$id: ".$msg);
+	return $msg;
+}
+# crm#5892: проверки перед записью при импорте файла DATA. Флаг tx (как у _m_batch) — весь файл одной
+# транзакцией: первый отказ откатывает файл и останавливает импорт с номером строки. Без флага каждая
+# строка с проверками пишется в своей транзакции: отказ откатывает строку, она считается отклонённой
+# (rejected в сводке, причина — в предупреждениях). Пробный прогон проверок не выполняет: записей нет.
+# null — проверять нечего и транзакции нет.
+function ImportChecks($id){
+	if(!empty($GLOBALS["IMPORT_DRY"]))
+		return null;
+	$tx = isset($_REQUEST["tx"]) && is_scalar($_REQUEST["tx"])
+		&& !in_array(strtolower(trim((string)$_REQUEST["tx"])), array("", "0", "false", "no", "off"), TRUE);
+	$ic = array("tx" => $tx && Write_tx_begin("import"), "rowTx" => FALSE, "before" => null, "saved" => null);
+	$meta = BtMeta((int)$id);
+	foreach(array("create" => "CREATE", "update" => "UPDATE", "delete" => "DELETE") as $k => $e)
+		$ic[$k] = $meta && count(BtCheckColumns($meta, $e)) > 0;
+	return ($ic["tx"] || $ic["create"] || $ic["update"] || $ic["delete"]) ? $ic : null;
+}
+# Начало строки файла: закрыть строку, оставшуюся открытой (пропущена через continue), открыть
+# транзакцию строки и запомнить то, что откат строки должен вернуть: сводку и кэш справочников
+function ImportRowBegin(&$ic, $stat){
+	if(!$ic || !($ic["create"] || $ic["update"]))
+		return;
+	ImportRowCommit($ic);
+	if(!$ic["tx"])
+		$ic["rowTx"] = Write_tx_begin("check");
+	$ic["before"] = null;
+	$ic["saved"] = array("stat" => $stat, "refs" => isset($GLOBALS["refs"]) ? $GLOBALS["refs"] : null);
+}
+# Снимок существующей записи до изменения — для проверок UPDATE (какие колонки изменились)
+function ImportRowBefore(&$ic, $rec){
+	if($ic && $ic["update"])
+		$ic["before"] = BtRecord((int)$rec);
+}
+function ImportRowCommit(&$ic){
+	if($ic && $ic["rowTx"]){
+		$ic["rowTx"] = FALSE;
+		Report_tx_commit("check");
+	}
+}
+# Конец строки: дописать её реквизиты из батча и проверить. TRUE — строка принята.
+function ImportRowCheck(&$ic, $rec, $created, $line, &$stat){
+	if(!$ic || !($created ? $ic["create"] : $ic["update"])){
+		ImportRowCommit($ic);
+		return TRUE;
+	}
+	Insert_batch("", "", "", "", "Import check #$line");	# проверка читает запись из базы
+	$msg = "";
+	try{
+		$after = BtRecord((int)$rec);
+		if($created)
+			$msg = BtCheck(BtCorePort(), "CREATE", $after);
+		elseif($ic["before"]){
+			$changed = BtDiff($ic["before"], $after);
+			if(count($changed))
+				$msg = BtCheck(BtCorePort(), "UPDATE", $after, $changed);
+		}
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg === ""){
+		ImportRowCommit($ic);
+		return TRUE;
+	}
+	BtLog("импорт, строка $line, #$rec: ".$msg);
+	if($ic["tx"])	# останов импорта, откат файла
+		ImportReject($ic, $line, $msg, $stat);
+	Report_tx_rollback();
+	$ic["rowTx"] = FALSE;
+	$stat = $ic["saved"]["stat"];
+	if($ic["saved"]["refs"] === null)
+		unset($GLOBALS["refs"]);
+	else
+		$GLOBALS["refs"] = $ic["saved"]["refs"];
+	ImportReject($ic, $line, $msg, $stat);
+	return FALSE;
+}
+# Удаление строкой файла (пустая первая колонка): TRUE — проверка DELETE запретила, удалять нельзя
+function ImportDeleteDenied(&$ic, $rec, $line, &$stat){
+	if(!$ic || !$ic["delete"])
+		return FALSE;
+	try{
+		$msg = BtDeleteDenial($rec);
+	}
+	catch(Throwable $e){
+		$msg = t9n("[RU]Проверка перед записью не выполнена: [EN]The pre-write check failed: ").$e->getMessage();
+	}
+	if($msg === "")
+		return FALSE;
+	ImportReject($ic, $line, $msg, $stat);
+	return TRUE;
+}
+# Отказ строки: с tx — останов импорта и откат файла (my_die). Без tx — счётчик rejected, причина
+# в сводке (rejects: строка файла и текст, первые 50) и в предупреждениях
+function ImportReject($ic, $line, $msg, &$stat){
+	if($ic["tx"])
+		my_die(t9n("[RU]Строка $line: $msg. Файл не загружен[EN]Line $line: $msg. The file is not loaded"));
+	$stat["rejected"] = (isset($stat["rejected"]) ? $stat["rejected"] : 0) + 1;
+	if(!isset($stat["rejects"]) || (count($stat["rejects"]) < 50))
+		$stat["rejects"][] = array("line" => $line, "error" => $msg);
+	if(!isset($GLOBALS["warning"]))
+		$GLOBALS["warning"] = "";
+	$GLOBALS["warning"] .= t9n("[RU]Строка $line отклонена: [EN]Line $line rejected: ").$msg."<br>";
+}
+# После успешной записи: проверки (crm#5892), затем события CREATE / UPDATE / DELETE.
+# Возвращает предупреждения. $newRec — созданная запись (new, копия при save) или null.
 function BtHookAfter($h, $newRec=null){
 	if(!$h)
+		return "";
+	if(!empty($h["check"]))
+		BtCheckAfter($h, $newRec);
+	if(isset($h["trig"]) && !$h["trig"])
 		return "";
 	try{
 		$port = BtCorePort();
@@ -17289,6 +17412,7 @@ switch($a)  # Check actions, which don't require authentication
 		if(isset($_POST["smart-token"]) && !hasValidTokenCookie() && !Login_captcha_passed())
 			Login_captcha_die();
 		$msg = "";
+		$captchaMasked = FALSE;  # #5909: капчу пропустил сбой сервиса там, где она обязательна
 		$p = isset($_POST["pwd"]) && is_string($_POST["pwd"]) ? $_POST["pwd"] : "";
 		$sql = "SELECT u.id uid, u.val, pwd.id pwd_id, pwd.val pwd, tok.id tok, tok.val token, act.id act, xsrf.id xsrf, retries.id retries_id, retries.val retries
 								FROM $z pwd, $z u LEFT JOIN $z act ON act.up=u.id AND act.t=".ACTIVITY
@@ -17317,6 +17441,7 @@ switch($a)  # Check actions, which don't require authentication
 				Login_locked_die($u, $lockLeft);
 			if(Login_captcha_required($row["retries"]) && !Login_captcha_passed())
 				Login_captcha_die();  # #1139: пароль не сверяем — перебор без капчи не узнаёт ответа
+			$captchaMasked = Login_captcha_required($row["retries"]) && !empty($GLOBALS["CAPTCHA_FAIL_OPEN"]);
 			if(!Pwd_verify($p, $row["pwd"])){
 				incrementRetries($row["uid"], $row["retries_id"], $row["retries"]);
 				$row = false;
@@ -17386,7 +17511,8 @@ switch($a)  # Check actions, which don't require authentication
 				Exec_sql("DELETE FROM $z WHERE up=".(int)$row["uid"]." AND t=".TOKEN." AND val REGEXP '^(s|m|r)[.]'", "Drop sessions on password change");
 			updateTokens($row, Rotate_token_hashes($row, $u, $p, !empty($pwdChanged)));
 		}
-		elseif((strtolower($u) == "admin") && (Login_captcha_passed() || Login_captcha_die())
+		# Пропуск капчи при сбое сервиса (#5909) admin не касается: у пароля сервера нет счётчика неудач
+		elseif((strtolower($u) == "admin") && ((Login_captcha_passed() && empty($GLOBALS["CAPTCHA_FAIL_OPEN"])) || Login_captcha_die())
 				&& hash_equals(ADMINHASH, sha1($_SERVER["SERVER_NAME"].$z.$p))){
 			$GLOBALS["GLOBAL_VARS"]["user"] = $GLOBALS["GLOBAL_VARS"]["role"] = "admin";
 			$GLOBALS["GLOBAL_VARS"]["user_id"] = 0;
@@ -17394,6 +17520,10 @@ switch($a)  # Check actions, which don't require authentication
 			$GLOBALS["GLOBAL_VARS"]["token"] = Admin_token($z);
 			setcookie("idb_$z", Admin_token($z), Auth_cookie_opts(0));
 		}
+		# #5909: при сбое сервиса неверный пароль там, где капча обязательна, получает тот же отказ
+		# «нужна капча», что и без сбоя, — по ответу не видно, что капча не применяется (неудача засчитана)
+		elseif($captchaMasked)
+			Login_captcha_die();
 		elseif(isApi()){
 			header("HTTP/1.0 401 Unauthorized");
 		    api_dump(json_encode(["error" => t9n("[RU]Неверный логин или пароль $u @ $z [EN]Wrong credentials for user $u in $z")
@@ -17617,6 +17747,8 @@ if(isset($GLOBALS["BT_CALLBACK"]))
 $GLOBALS["GLOBAL_VARS"]["uri"] = htmlentities($_SERVER["REQUEST_URI"]);
 $GLOBALS["GLOBAL_VARS"]["ws"] = defined("WS_PUBLIC_URL") ? htmlspecialchars(WS_PUBLIC_URL, ENT_QUOTES) : "";	# #5269: адрес web-socket для main.html
 Api_always_json_mark($a);
+if($a === "_queue" && isset($com[3]) && $com[3] === "run")	# #5850: вызов воркера очереди — подпись HMAC, не токен
+	Queue_run_endpoint();
 if(Validate_Token())
 {
 	if((isset($_GET["TRACE_IT"]) || isset($_COOKIE["TRACE_IT"])) && Trace_allowed($z))
@@ -17631,6 +17763,11 @@ if(Validate_Token())
 		$GLOBALS["dumpAPI"] = 1;
 	if(isset($GLOBALS["ROUTE_MISS"]))	# #5704: промах адреса по имени — ответ только вошедшему
 		Route_miss($GLOBALS["ROUTE_MISS"]);
+	if(Guest_forbidden_action($a, $com)){	# #5873
+		header("HTTP/1.0 403 Forbidden");
+		api_dump(json_encode(array("error" => t9n("[RU]Действие доступно только вошедшему пользователю базы[EN]This action is available only to a signed-in database user"))
+			, JSON_UNESCAPED_UNICODE), "guest.json");
+	}
     $_REQUEST = array_merge($_POST, $_GET);
     $up = isset($_REQUEST["up"]) ? (int)$_REQUEST["up"] : 0;
     $t = isset($_REQUEST["t"]) ? (int)$_REQUEST["t"] : 0;
@@ -17810,6 +17947,11 @@ if(Validate_Token())
 			Mail_endpoint($com);
 			break;
 
+		# Issue #5850: очередь отправок — постановка, список, отмена (docs/kb/queue.md).
+		case "_queue":
+			Queue_endpoint($com);
+			break;
+
 		case "_m_up":
 			Check_Grant($id);
 			Check_Rec_masks($id);
@@ -17900,7 +18042,7 @@ if(Validate_Token())
 		#   ,{"op":"new", "id":1081,"up":1,"fields":{"t1083":":id2"}}		# ссылка на запись операции 2
 		#   ,{"op":"del", "id":824687}]
 		# ":id" — запись последней new, ":idN" — запись new с номером N (BatchRefs). Не больше
-		# BATCH_OPS_LIMIT операций, пакет не атомарен: у каждой операции свой ok/error.
+		# BATCH_OPS_LIMIT операций, без tx пакет не атомарен (у каждой операции свой ok/error); ?tx=1 — одна транзакция, первый отказ откатывает всё (crm#5892).
 		# Ответ: {"results":[{"n":0,"op":"save","id":831921,"ok":true}
 		#   ,{"n":2,"op":"new","type":1078,"id":<новая запись>,"ok":true} ...],"ok":N,"failed":M}
 		case "_m_batch":
@@ -18061,6 +18203,10 @@ if(Validate_Token())
 						Exec_sql("UPDATE $z SET ord=ord-1 WHERE up=".$row["up"]." AND t=".$row["t"]." AND ord>".$row["ord"], "Move peers");
 					elseif(is_numeric($row["val"]))
 						Exec_sql("UPDATE $z SET ord=ord-1 WHERE up=".$row["up"]." AND val='".$row["val"]."' AND ord>".$row["ord"], "Move peers");
+				}
+				if(($checkDenial = BtDeleteDenial($rid)) !== ""){	# crm#5892: проверка перед удалением
+					$errors[(string)$rid] = $checkDenial;
+					continue;
 				}
 				BatchDelete($rid);
 				$deleted[] = $rid;

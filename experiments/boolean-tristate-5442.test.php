@@ -89,6 +89,8 @@ foreach(array("Boolean_Store_Val", "Boolean_View_Val", "Boolean_Api_Val", "Boole
     }
     $code .= $f;
 }
+# #5889: Report_tx_begin спрашивает Report_set_commits из include/report_set.php
+$code .= core_function(file_get_contents(__DIR__."/../include/report_set.php"), "Report_set_commits");
 eval("namespace Test5442;\n".$code);
 
 $z = "db";

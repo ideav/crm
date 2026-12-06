@@ -55,6 +55,7 @@
 .trk-col { flex: 0 0 230px; background: var(--t-card); border: 1px solid var(--t-line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .trk-col-fin { flex-basis: 170px; opacity: .85; }
 .trk-col-dead { border: 2px dashed var(--t-red); }
+.trk-col-overwip { border: 2px solid var(--t-red); background: var(--t-red-soft); }
 .trk-col header { padding: 2px 4px 6px; border-bottom: 1px solid var(--t-line); }
 .trk-count { display: inline-block; min-width: 22px; text-align: center; border-radius: 999px; background: var(--t-line); font-size: 12px; padding: 0 6px; }
 .trk-card { border: 1px solid var(--t-line); border-left: 4px solid var(--t-blue); border-radius: 8px; padding: 7px 9px; background: var(--t-bg); cursor: pointer; }
@@ -112,3 +113,9 @@
     .trk-col { flex-basis: 78vw; }
     .trk-qbtns .trk-btn { flex: 1 1 auto; }
 }
+/* Реквизиты процесса в карточке заявки (crm#5846) */
+.trk-fields { margin: 8px 0 12px; }
+.trk-fields-t th { text-align: left; font-weight: 500; color: var(--t-muted); white-space: nowrap; padding-right: 12px; }
+.trk-fields-t input, .trk-fields-t select { width: 100%; min-width: 120px; box-sizing: border-box; }
+.trk-fields .trk-btn { margin-top: 6px; }
+.trk-label { font-weight: 600; }

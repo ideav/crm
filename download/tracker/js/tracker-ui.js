@@ -92,15 +92,68 @@
             P.run(P.move(req, picked, why.value.trim() || 'Выбран вариант «' + picked + '»: ' + ((vs.filter(function (v) { return v.step === picked; })[0] || {}).why || []).join('; ')), 'Заявка передана: ' + picked + '. Исключение записано в журнал');
         } }], true);
     };
+    /* Реквизиты процесса заявки (crm#5846): метки — цветом из «Вариантов значений», формулы — автосчёт, в т.ч. на лету при правке. */
+    P.labelBadge = function (text, color) {
+        if (!color) return P.el('span', { text: text });
+        return P.el('span', { 'class': 'trk-badge trk-label', style: 'background:' + color + ';color:' + C.labelText(color), text: text });
+    };
+    P.fieldsBlock = function (M, req, mine) {
+        var over = {}, fields = C.reqFields(M.fieldDefs, M.fieldVals, req.code);
+        if (!fields.length) return null;
+        var edit = mine && P.canWrite('Значение реквизита'), cells = {};
+        function show(f) {
+            var c = cells[f.name]; c.innerHTML = '';
+            if (f.computed) c.appendChild(P.el('span', { 'class': 'trk-formula' }, [P.el('b', { text: f.value === '' ? '—' : f.value }), P.el('span', { 'class': 'trk-muted trk-small', text: ' = ' + f.formula })]));
+            else if (f.type === 'метка') c.appendChild(P.labelBadge(f.value, f.color));
+            else c.textContent = f.value;
+        }
+        function recalc() { C.reqFields(M.fieldDefs, M.fieldVals, req.code, over).forEach(function (f) { if (f.computed || f.type === 'метка') show(f); }); }
+        var rows = fields.map(function (f) {
+            var cell = cells[f.name] = P.el('td', {});
+            if (edit && !f.computed) {
+                var opts = f.type === 'метка' ? [''].concat(String(f.variants || '').split(/\r?\n/).map(function (l) { return l.split('=')[0].trim(); }).filter(Boolean)) : null;
+                var inp = opts ? P.select(opts, f.value) : P.input('text', f.value, { placeholder: f.type });
+                inp.addEventListener('input', function () { over[f.name] = inp.value; recalc(); });
+                inp.addEventListener('change', function () { over[f.name] = inp.value; recalc(); });
+                var view = P.el('td', {}); cells[f.name] = view;
+                var tr = P.el('tr', {}, [P.el('th', { text: f.name, title: f.why || '' }), P.el('td', {}, [inp]), view]);
+                show(f); return tr;
+            }
+            show(f);
+            var th = P.el('th', { text: f.name, title: f.why || '' });
+            return P.el('tr', {}, edit ? [th, P.el('td', {}), cell] : [th, cell]);
+        });
+        var save = edit ? P.btn('Сохранить реквизиты', function () {
+            var stored = {};
+            M.fieldVals.forEach(function (v) { if (v.req === req.code) stored[v.field] = v.value; });
+            var jobs = C.reqFields(M.fieldDefs, M.fieldVals, req.code, over).filter(function (f) { return f.value !== (stored[f.name] === undefined ? '' : stored[f.name]); }).map(function (f) {
+                return f.valueId ? P.update(f.valueId, { 'Значение реквизита': f.value }) : P.create('Значение реквизита', { 'Значение реквизита': f.value, 'Заявка': req.code, 'Реквизит задачи': f.name });
+            });
+            P.run(Promise.all(jobs), jobs.length ? 'Реквизиты сохранены' : 'Изменений нет');
+        }, 'trk-primary') : null;
+        return P.el('div', { 'class': 'trk-fields' }, [P.el('h4', { text: 'Реквизиты процесса' }), P.el('table', { 'class': 'trk-table trk-fields-t' }, [P.el('tbody', {}, rows)]), save]);
+    };
     P.reqCard = function (M, req) {
         var next = C.nextSteps(M.spec, req), unc = C.isUncertain(M.spec, req), mine = req.login === P.ctx.user || P.isBA();
         var body = P.el('div', {}, [P.reqHead(req), unc ? P.el('p', { 'class': 'trk-alert', text: 'Неопределённость: у шага «' + req.step + '» нет продолжения.' }) : null,
-            P.el('h4', { text: 'Почему она здесь' }), P.chainList(M, req)]);
-        var b = [{ text: 'Закрыть' }];
+            P.fieldsBlock(M, req, mine), P.el('h4', { text: 'Почему она здесь' }), P.chainList(M, req)]);
+        var b = [{ text: 'Обсудить с ИИ', fn: function () { P.discuss(req); } }, { text: 'Закрыть' }];
         if (mine && unc) b.push({ text: 'Куда дальше?', cls: 'trk-primary', fn: function () { P.whereNext(M, req); } });
         if (mine) next.forEach(function (t) { b.push({ text: '→ ' + t.to, cls: 'trk-primary', fn: function () { P.run(P.move(req, t.to), 'Передано по правилу: ' + t.to); } }); });
         P.modal(req.code + ' · ' + req.step, body, b, true);
     };
+    /* --- ИИ-агент: чат задачи (crm#5849) и дайджест (crm#5848) --- */
+    /* Открыть панель агента на нити id: новый openThread ядра (crm#5849); на панели без него — связка openPanel + openConversation. Не вошедшему — подсказка и ни одного запроса (зеркало aiAgentRequireUser). */
+    P.agentOpen = function (id) {
+        var chat = window.IntegramAiAgentChat;
+        if (!chat || !chat.isAgentAllowed || !chat.isAgentAllowed()) { P.toast('Чат ИИ-агента доступен после входа в базу', true); return; }
+        if (chat.openThread) { chat.openThread(id); return; }
+        if (!chat.openPanel || !chat.isChatId || !chat.isChatId(id)) { P.toast('Панель ИИ-агента недоступна на этой странице', true); return; }
+        chat.openPanel();
+        chat.openConversation(id);
+    };
+    /* Нить обсуждения заявки: md5('task:477:<id>'), «Заявка» — таблица 477 базы tracker; лента привязана к задаче. */
+    P.discuss = function (req) { P.agentOpen(C.md5('task:477:' + req.id)); };
     /* Новый шаг процесса по ходу: вводит бизнес-администратор, без релиза. */
     P.addStep = function (M) {
         var name = P.input('text', '', { placeholder: 'Например, «Юридическая экспертиза»' });

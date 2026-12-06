@@ -15,12 +15,14 @@
 #   prompt(job)             → array("job"=>id, "content"=>?string) — постановка задачи агенту
 #   promptGate(key)         → "" | текст отказа (лимит в час, дубль задачи)
 #   user(ref)               → контекст пользователя array("user","user_id",…) | исключение
+#   check(name, params, runAs) → строки запроса проверки (action.check), в том же соединении
 #   defer(key, fn)          — выполнить fn после отправки ответа; тот же key заменяет прежний
 #   warn(text), log(text)
 # Вся работа триггера (запись, запрос, промпт) идёт ПОСЛЕ ответа пользователю: его запись
 # уже сохранена и отдана, и сбой триггера (в том числе exit() в ядре) её не задевает.
 # Синхронно — только чтение записи и вычисление формул/условий: их ошибки уходят в
-# предупреждение ответа.
+# предупреждение ответа. Исключение — колонки-проверки (action.check, crm#5892): они
+# выполняются до ответа, до фиксации записи, и их отказ отменяет запись (BtCheck).
 
 defined("BT_EVENTS") || define("BT_EVENTS", "PRESS,CREATE,UPDATE,DELETE,READ");
 defined("BT_MAX_DEPTH") || define("BT_MAX_DEPTH", 3);          # длина цепочки триггеров
@@ -481,10 +483,22 @@ function BtTriggerColumns($meta, $event){
 	foreach($meta["cols"] as $col){
 		if(empty($col["ref"]) && isset($col["base"]) && $col["base"] === "BUTTON"){
 			$action = BtColumnAction($col);
-			if($action && in_array($event, BtActionEvents($action), true))
+			if($action && empty($action["check"]) && in_array($event, BtActionEvents($action), true))
 				$out[] = array_merge($col, array("action" => $action));
 		}
 	}
+	return $out;
+}
+# Колонки-проверки (action.check) таблицы с событием $event — в порядке колонок (crm#5892)
+function BtCheckColumns($meta, $event){
+	$out = array();
+	if(!$meta || !isset($meta["cols"])) return $out;
+	foreach($meta["cols"] as $col)
+		if(empty($col["ref"]) && isset($col["base"]) && $col["base"] === "BUTTON"){
+			$action = BtColumnAction($col);
+			if($action && !empty($action["check"]) && in_array($event, BtActionEvents($action), true))
+				$out[] = array_merge($col, array("action" => $action));
+		}
 	return $out;
 }
 function BtColumnAction($col){
@@ -572,6 +586,52 @@ function BtFire($port, $event, $rec, $opts=array()){
 		BtRunColumn($port, $event, $rec, $meta, $col, $chain);
 	}
 }
+# ── Проверка перед фиксацией записи (crm#5892) ──────────────────────────────
+# Колонка с action.check: формула или запрос, результат — первое значение. Пусто — запись
+# допустима, иначе это текст отказа. Выполняется синхронно, по записи уже с новыми значениями
+# (CREATE, UPDATE) или по записи до удаления (DELETE), пока изменение не зафиксировано;
+# отказ откатывает запись (index.php, BtHookAfter). Порт: check(name, params, runAs) → строки
+# запроса, выполненного в том же соединении. Сбой проверки (ошибка формулы, запроса,
+# исполнителя) — тоже отказ: запись, которую не удалось проверить, не сохраняется.
+# Возвращает "" или текст отказа первой сработавшей проверки (по порядку колонок).
+function BtCheck($port, $event, $rec, $changed=array()){
+	if(!$rec)
+		return "";
+	$meta = $port["meta"]((int)$rec["type"]);
+	if(!$meta)
+		return "";
+	foreach(BtCheckColumns($meta, $event) as $col){
+		if($event === "UPDATE" && !BtUpdateFires($col["action"], $col["id"], $changed, $meta))
+			continue;
+		$msg = BtCheckColumn($port, $rec, $meta, $col);
+		if($msg !== "")
+			return $msg;
+	}
+	return "";
+}
+function BtCheckColumn($port, $rec, $meta, $col){
+	$action = $col["action"];
+	try{
+		$ctx = BtContext($meta, $rec);
+		if(isset($action["when"]) && $action["when"] !== "" && !BtTruthy(BtFormulaEval($action["when"], $ctx)))
+			return "";
+		if($action["type"] === "formula")
+			$value = BtFormulaFormat(BtFormulaEval(isset($action["formula"]) ? $action["formula"] : "", $ctx));
+		else{
+			if(!isset($action["query"]) || $action["query"] === "")
+				throw new BtFormulaError("Запрос не задан");
+			$params = ltrim(BtSubstitute(isset($action["params"]) ? $action["params"] : "", $ctx, "BtEncodeUriComponent"), "?&");
+			$value = BtFirstValue($port["check"]($action["query"], $params, BtRunAs($port, $action)));
+		}
+	}
+	catch(Throwable $e){
+		$msg = "Проверка «".(isset($col["name"]) ? $col["name"] : $col["id"])."» не выполнена: ".$e->getMessage();
+		$port["log"]($msg." (#".$rec["id"].")");
+		return $msg;
+	}
+	return BtTrim((string)$value);
+}
+
 # Кто исполняет: null — текущий пользователь, иначе контекст пользователя из action.user
 function BtRunAs($port, $action){
 	if(!isset($action["user"]) || $action["user"] === "" || $action["user"] === null)

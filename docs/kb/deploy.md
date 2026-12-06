@@ -80,6 +80,25 @@ git worktree add /tmp/crm-<задача> origin/main
 | Apache + mod_php | ничего не нужно: `Timeout` относится к сетевому вводу-выводу и работающий скрипт не рубит (проверено на `php:8.2-apache`, `Timeout 60` и запросе на 90 c) |
 | nginx | `fastcgi_read_timeout 600` |
 
+### PHP и память на хосте ideav.ru (92.242.60.37)
+Хост — 2 ядра и 1,9 ГБ RAM, на нём же MySQL, почта и ещё 8 сайтов. Apache стоит за Caddy
+(`deploy/caddy/`, сторож `apache-behind-caddy.sh` в cron раз в минуту).
+
+- **PHP сайта ideav.ru — php8.3-fpm**, пул `ideav-ru` (`deploy/server/php-fpm-pool-ideav-ru.conf` →
+  `/etc/php/8.3/fpm/pool.d/ideav-ru.conf`): `pm = ondemand`, `pm.max_children = 12`, OPcache
+  работает между запросами; настройки, которые раньше задавал `php-bin` сайта (`upload_max_filesize`,
+  `sendmail_path`, `session.save_path`, `max_execution_time`), перенесены в пул.
+- **Переключатель — файл `/etc/apache2/vhosts-resources/ideav.ru/fpm-5871.conf`**
+  (`deploy/server/apache-vhost-resources-ideav.ru-fpm-5871.conf`): `<If>` перекрывает обработчик
+  CGI панели, `ProxyTimeout 620`. Каталог `vhosts-resources` ispmanager не перезаписывает.
+  Откат на CGI — удалить файл и `apachectl graceful`. Режим PHP сайта в панели остаётся «CGI».
+- **`MaxRequestWorkers 30`** (`/etc/apache2/mods-available/mpm_prefork.conf`): лишние запросы ждут в
+  очереди, память не кончается.
+- **MySQL защищён от OOM**: drop-in `/etc/systemd/system/mysql.service.d/oom-5871.conf`
+  (`deploy/server/mysql.service.d-oom-5871.conf`, `OOMScoreAdjust=-800`) — при нехватке памяти
+  система завершает процесс PHP, а не базу.
+- Нагрузка от скриптов и автотестов по боевым базам — не больше 4 параллельных запросов.
+
 ### Шаблон едет сам, ядро — нет: правило совместимости
 
 Прямое следствие того, что `templates/*` лежит в `update.conf`, а `index.php` — нет: между
@@ -144,6 +163,8 @@ cp -r download/<шаблон>         download/<база>
 требует 3–15 символов.
 
 ## Грабли
+- **Симптом:** все сайты хоста отвечают «Couldn't connect.» (текстом, код 200/500), ответы по 30–200 с, `dmesg` — `Out of memory: Killed process … (mysqld)` → **Причина:** PHP сайта работал как CGI (новый `php-cgi` на каждый запрос, ядро компилируется заново, ~27 МБ), потолок — только `MaxRequestWorkers 150`; всплеск запросов (обход экранов headless-браузером, 12 тыс. в час) занял память, и OOM выбрал mysqld → **Фикс:** php8.3-fpm с `max_children 12`, `MaxRequestWorkers 30`, `OOMScoreAdjust=-800` у MySQL (раздел «PHP и память на хосте ideav.ru»). *(03.12.2026, issue #5871)*
+- **Симптом:** после смены режима PHP сайта в ispmanager Apache не стартует: «Cannot define multiple Listeners on the same IP:port» / «could not bind to address [::]:80» → **Причина:** панель перегенерировала `apache2.conf` с `Listen 80` и `Listen <IP>:<порт>` рядом с переведёнными за Caddy строками, а вхосты, перенесённые на 127.0.0.1, не узнаёт и дописывает рядом новые → **Фикс:** сторож `deploy/caddy/apache-behind-caddy.sh` оставляет ровно `Listen 127.0.0.1:8080` и `Listen 127.0.0.1:8443 https` и поднимает упавший Apache; режим PHP через панель не менять — FPM подключён файлом в `vhosts-resources`. *(03.12.2026, issue #5871)*
 - **Симптом:** страница `dir_admin` открывается пустой (или с сырыми `{_block_..&dir_admin.&file_list}` при `?debug`), списки файлов и каталогов пропали → **Причина:** шаблон уехал вперёд ядра: `update.php` привёз `templates/dir_admin.html` с точкой вставки `{SESSIONS}` (issue #4590), а `index.php` на сервере её ещё не заполняет — разбор блока обрывается на первой недостающей переменной и уносит подблоки → **Фикс:** секция, зависящая от нового ядра, обёрнута в подблок `&Sessions` со значением через `{_parent_.SESSIONS}` (issue #4624); ядро при этом всё равно деплоить. *(06.08.2026, issue #4624)*
 - **Симптом:** файл удалили из репозитория, а на сервере он остался и продолжает работать → **Причина:** `update.php` только копирует, удаление не делает → **Фикс:** удалять устаревшие файлы вручную через файловый менеджер `dir_admin` (см. [files.md](files.md)). *(monolith / [../UPDATE_SCRIPT.md](../UPDATE_SCRIPT.md))*
 - **Симптом:** PR с правкой портала курсов смержен, `update.php?config=update.conf` отработал (`Copied: 0`, в отчёте нет файлов `courses`), на `ideav.ru/courses` старый код → **Причина:** `templates/courses` и `download/courses` раскладывает не `update.php`, а «Обновление из репозитория» в самой базе `courses` → **Фикс:** под администратором базы `courses` открыть «Файлы сервера» → «Обновление из репозитория» → «Обновить»; PHP-файлы курсов (`courses-*.php`, `include/courses_*.php`) кладутся отдельно (раздел «Портал курсов» выше).

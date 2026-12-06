@@ -1219,6 +1219,18 @@
             this.loadConversation(id);
         },
 
+        // crm#5849: открыть панель на конкретной нити по вызову со страницы — кнопки
+        // «Обсудить с ИИ» (чат задачи) и «Дайджест» демо-трекера. id — готовый
+        // conversation id (нижний hex, isChatId); лента нити загружается с сервера,
+        // нить запоминается текущей (тот же ключ, что у «Чатов»). Не вошедшему (и
+        // guest) — false и ни одного запроса, как в init (aiAgentRequireUser).
+        openThread: function (id) {
+            if (!this.isAgentAllowed() || !this.panel || !this.isChatId(id)) return false;
+            this.openPanel();
+            this.openConversation(id);
+            return true;
+        },
+
         // Кнопки «Новый чат» и «Чаты» — в шапке перед «Закрыть», список чатов — под шапкой.
         // Создаются здесь, а не в разметке: панель чата есть и в собственных шаблонах баз.
         initConversations: function () {

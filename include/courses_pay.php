@@ -198,11 +198,25 @@ function Cp_start_payment($cfg, $cookie, $code, $promo = ''){
         $me = Cp_json($cfg, 'GET', Cp_url($cfg, 'xsrf?JSON'), array('Cookie: ' . $cookie));
     } catch (Exception $e) {
         Cp_log($cfg, 'whoami_failed', array('error' => $e->getMessage()));
-        return array('error' => 'login', 'redirect' => $back);
+        $me = array();
     }
+    # Отказ из-за входа — с причиной для портала (ideav/courses#214): системный admin (id 0) не
+    # пользователь, доступ ему выдать некуда; гостю — войти.
     $uid = isset($me['id']) ? (string)$me['id'] : '';
-    if (!preg_match('/^\d+$/', $uid) || $uid === '0' || (isset($me['role']) && $me['role'] === 'guest'))
-        return array('error' => 'login', 'redirect' => $back);
+    if (!preg_match('/^\d+$/', $uid) || $uid === '0' || (isset($me['role']) && $me['role'] === 'guest')) {
+        $why = ($uid === '0' && isset($me['user']) && $me['user'] === 'admin') ? 'admin' : 'login';
+        Cp_log($cfg, 'pay_refused', array('why' => $why, 'course' => $code));
+        return array('error' => $why, 'redirect' => $site . '/courses/?payfail=' . $code . '&why=' . $why . '#/map');
+    }
+    return Cp_payment_link($cfg, $uid, isset($me['user']) ? $me['user'] : '', $course, $code, $promo);
+}
+
+# Ссылка Точки для пользователя courses $uid (он определён: по cookie или создан оплатой гостя,
+# include/courses_guest.php). Возвращает ['redirect' => url] или ['error' => код, 'redirect' => url].
+function Cp_payment_link($cfg, $uid, $login, $course, $code, $promo = '', $email = null){
+    $site = rtrim($cfg['site'], '/');
+    $back = $site . '/courses/#/map';
+    $me = array('user' => $login);
     try {
         $tables = Cp_schema($cfg);
         if (Cp_has_access($cfg, $tables, $uid, $code)) return array('redirect' => $back);
@@ -217,7 +231,7 @@ function Cp_start_payment($cfg, $cookie, $code, $promo = ''){
             if (!$p) return array('error' => 'promo', 'redirect' => $site . '/courses/?promofail=' . $code . '#/map');
             $price = Cpr_price($price, Cpr_discount($p));
         }
-        $email = Cp_user_email($cfg, $uid);
+        if ($email === null) $email = Cp_user_email($cfg, $uid);
         $amount = number_format($price, 2, '.', '');
         $title = 'Доступ к курсу «' . Cp_no_digits($course['title']) . '» — ideav.ru/courses';
         $data = array(

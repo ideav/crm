@@ -79,6 +79,16 @@
             reason: 'Причина', status: 'Статус вызова ИТС'
         } }
     };
+    // Журнал склада мастер-рулонов (master-rolls-core.js TABLES): съём пишет в него «расход» —
+    // по нему план высечки считает, сколько задание уже вырубило.
+    var MR_TABLES = {
+        rollMove: { name: 'Движение мастер-рулона', reqs: {
+            roll: 'Мастер-рулон', kind: 'Вид движения мастер-рулона', delta: 'Изменение, м', rest: 'Остаток, м',
+            task: 'Задание высечки', basis: 'Основание', operator: 'Оператор'
+        } },
+        moveKind: { name: 'Вид движения мастер-рулона', reqs: {} }
+    };
+    var MOVE_OUT = 'расход';
 
     function norm(s) {
         return String(s == null ? '' : s).replace(/^\s*\d+:/, '').trim().toLowerCase();
@@ -136,11 +146,12 @@
     }
     // Колонка «Оператор» — ссылка на «Пользователь» под псевдонимом; без псевдонима — по имени типа.
     var REQ_FALLBACK = { 'Оператор': 'Пользователь' };
-    function resolveItsTables(metadata) {
+    function resolveItsTables(metadata, specs) {
         var meta = Array.isArray(metadata) ? metadata : [];
+        var all = specs || ITS_TABLES;
         var tables = {}, missing = [];
-        Object.keys(ITS_TABLES).forEach(function(key) {
-            var spec = ITS_TABLES[key];
+        Object.keys(all).forEach(function(key) {
+            var spec = all[key];
             var t = findByName(meta, spec.name);
             if (!t) { missing.push(spec.name); return; }
             var reqs = {};
@@ -571,6 +582,34 @@
         return acts;
     }
 
+    // Колонки «Типа ножа» скрыты от роли: записи типов читаются (названия есть), а ни у одной нет
+    // ни одного параметра — без гранта на таблицу сервер отдаёт записи без колонок (#5885).
+    // Тогда у ножей нет этикеток на раппорте и вала, и длина ролика не считается.
+    function dieTypesHidden(typeRecs, t) {
+        var reqs = (t && t.dieType && t.dieType.reqs) || {};
+        var ids = Object.keys(reqs).map(function(k) { return String(reqs[k]); }).filter(Boolean);
+        var recs = typeRecs || [];
+        if (!recs.length || !ids.length) return false;
+        return !recs.some(function(r) {
+            return ids.some(function(id) { var v = r && r.reqs ? r.reqs[id] : null; return v != null && String(v).trim() !== ''; });
+        });
+    }
+
+    // Поля записи «Движение мастер-рулона» вида «расход» за съёмы: рулон, задание, сколько метров
+    // ушло (delta < 0) и остаток после. t — { id, reqs } журнала; p — { time, rollId, kindId, delta, rest, taskId, basis, userId }.
+    function consumeMoveFields(t, p) {
+        var r = t.reqs || {}, f = {};
+        f['t' + t.id] = String(p.time);
+        if (r.roll) f['t' + r.roll] = String(p.rollId);
+        if (r.kind && p.kindId) f['t' + r.kind] = String(p.kindId);
+        if (r.delta) f['t' + r.delta] = String(round1(num(p.delta)));
+        if (r.rest) f['t' + r.rest] = String(round1(num(p.rest)));
+        if (r.task && p.taskId) f['t' + r.task] = String(p.taskId);
+        if (r.basis && p.basis) f['t' + r.basis] = String(p.basis);
+        if (r.operator && p.userId) f['t' + r.operator] = String(p.userId);
+        return f;
+    }
+
     // Поля записи «Событие смены высечки» (_m_new, up=1). t — { id, reqs } таблицы событий;
     // o — { now, typeId, userId, notes, jobId, machineId, minutes (наладка), duration (простой) }.
     function eventParams(t, o) {
@@ -802,6 +841,7 @@
             if (lost.length) throw new Error('в базе нет таблиц: ' + lost.map(function(k) { return lp.PRODUCTION_CONFIGS[lp.PRODUCT_KIND.LABEL].tables[k].name; }).join(', '));
             var t = res.tables;
             var its = resolveItsTables(meta);
+            var mrj = resolveItsTables(meta, MR_TABLES);
             var all = function(tid) { return tid ? c.getJson('object/' + tid + '/?JSON_KV&LIMIT=0,100000').then(kvRecords) : Promise.resolve([]); };
             var report = function(name) {
                 return c.getJson('report/' + name + '?JSON_KV&LIMIT=0,100000').then(function(rows) {
@@ -817,7 +857,9 @@
                 // #5366: ресурс ножа — марка и настройка; прав на чтение нет — ресурс по умолчанию.
                 all(t.dieBrand && t.dieBrand.id).catch(function() { return []; }),
                 self.loadSettings(meta).catch(function() { return []; }),
-                all(t.dieType && t.dieType.id)
+                all(t.dieType && t.dieType.id),
+                // нет прав на справочник видов — пульт грузится, съём с рулоном объяснит, чего не хватает
+                all(mrj.tables.moveKind && mrj.tables.moveKind.id).catch(function() { return null; })
             ]).then(function(r) {
                 var dr = t.die.reqs, gr = t.finishedBatch.reqs;
                 // Колонки, которых нет в общем описании таблиц (label-production.js): ищутся по имени.
@@ -854,7 +896,11 @@
                 self.state = {
                     tables: t,
                     its: its.tables,
-                    missing: res.missing.filter(function(m) { return /^(Задание высечки|Событие смены высечки|Движение пробега|Нож|Партия ГП этикетки|Мастер-рулон) →/.test(m); }).concat(its.missing),
+                    rollMove: mrj.tables.rollMove || null,
+                    moveKinds: r[15] || [],
+                    moveKindsDenied: r[15] === null,
+                    missing: res.missing.filter(function(m) { return /^(Задание высечки|Событие смены высечки|Движение пробега|Нож|Партия ГП этикетки|Мастер-рулон) →/.test(m); }).concat(its.missing, t.masterRoll ? mrj.missing : [],
+                        dieTypesHidden(r[14], t) ? ['нет доступа к колонкам «Тип ножа» — этикеток на раппорте и вал ножа не видны, рулоны партии ГП считаются по ручьям'] : []),
                     jobs: jobs,
                     rolls: rolls,
                     runs: runsFromReport(r[1]),
@@ -1154,8 +1200,13 @@
                 // #5330: незакрытую наладку закрывает первый съём.
                 var close = n > 0 ? setupCloseOnPull(s.events, j.id, now) : null;
                 var setRest = !(plan.rest == null || !t.masterRoll || !t.masterRoll.reqs.rest);
+                // Расход в журнал склада МР: без него план считает задание невырубленным (ложный дефицит).
+                var move = setRest && s.rollMove ? { kindId: self.refByLabel(s.moveKinds, MOVE_OUT), delta: plan.rest - rollRest(j, 0) } : null;
+                if (move && s.moveKindsDenied) throw new Error('нет доступа к справочнику «Вид движения мастер-рулона» — расход рулона не записать, обратитесь к администратору');
+                if (move && !move.kindId) throw new Error('в справочнике «Вид движения мастер-рулона» нет «' + MOVE_OUT + '» — расход рулона не записать');
+                if (move && !(move.delta < 0)) move = null;
                 // #5504: по запросу на движение пробега и на партию ГП — счётчик в окне прогресса.
-                pg.step(n > 0 ? 'Записываю съёмы: ' + n : 'Дописываю хвосты', (close ? 1 : 0) + plan.runs.length + plan.gps.length + (setRest ? 1 : 0) + 1);
+                pg.step(n > 0 ? 'Записываю съёмы: ' + n : 'Дописываю хвосты', (close ? 1 : 0) + plan.runs.length + plan.gps.length + (setRest ? 1 : 0) + (move ? 1 : 0) + 1);
                 var tick = function(v) { pg.tick(); return v; };
                 var chain = close ? self.writeEvent(j, EVENT.SETUP_DONE, close.minutes + ' мин · ' + close.notes, null, close.minutes).then(tick) : Promise.resolve();
                 var kind = self.refByLabel(s.runKinds, lp.RUN_KIND.CUT);
@@ -1183,6 +1234,12 @@
                     });
                 });
                 return chain.then(function() {
+                    if (!move) return null;
+                    return self.client.post('_m_new/' + s.rollMove.id + '?JSON&up=1', consumeMoveFields(s.rollMove, {
+                        time: now, rollId: j.rollId, kindId: move.kindId, delta: move.delta, rest: plan.rest, taskId: j.id,
+                        basis: 'съёмы ' + (plan.fact - n + 1) + '–' + plan.fact, userId: self.userId
+                    })).then(tick);
+                }).then(function() {
                     if (!setRest) return null;
                     var p = {};
                     p['t' + t.masterRoll.reqs.rest] = String(plan.rest);
@@ -1524,6 +1581,9 @@
             idleState: idleState,
             gpName: gpName,
             rollRest: rollRest,
+            consumeMoveFields: consumeMoveFields,
+            dieTypesHidden: dieTypesHidden,
+            MR_TABLES: MR_TABLES,
             jobProgress: jobProgress,
             takeoffPlan: takeoffPlan,
             dieMileageNow: dieMileageNow,

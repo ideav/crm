@@ -490,7 +490,7 @@
         this.meta = { task: null, cutter: null };
         this.cutters = [];             // справочник втулкорезов [{ id, label, diaMin, diaMax }]
         this.tasks = [];               // задания выбранного втулкореза на выбранную дату
-        this.selectedCutterId = null;  // выбранный втулкорез (localStorage)
+        this.selectedCutterId = null;  // втулкорез планшета (таблица «Планшет», #5891)
         this.selectedDate = core.todayLocalIso(); // #4798: день пульта — всегда текущий; #4861: якорь окна
         this.showDone = false;         // показывать выполненные/пропущенные (localStorage)
         this.missingCols = [];         // #4786: колонки «что режем», которых нет в отчёте
@@ -627,20 +627,13 @@
         return core.visibleTasks(this.tasks, this.selectedCutterId, '', this.showDone);
     };
 
-    // ── Запоминание выбора втулкореза, даты и показа выполненных (localStorage) ──
+    // ── Втулкорез планшета и показ выполненных (localStorage) ──
 
-    AtexSleeveCutter.prototype.storeCutter = function() {
-        try { if (window.localStorage) window.localStorage.setItem('atex-sc-cutter', this.selectedCutterId || ''); } catch (e) {}
-    };
+    // #5891: оператор втулкорез не выбирает — его задаёт администратор или диспетчер в
+    // таблице «Планшет» (#4789). Пульт берёт его только из записи планшета; память
+    // браузера не используется, планшет без втулкореза — сообщение в renderTasks.
     AtexSleeveCutter.prototype.restoreCutter = function() {
-        try {
-            var id = window.localStorage && window.localStorage.getItem('atex-sc-cutter');
-            if (id && (this.cutters || []).some(function(c) { return String(c.id) === String(id); })) this.selectedCutterId = String(id);
-        } catch (e) {}
-        // #4789: втулкорез, на который настроен ПЛАНШЕТ (таблица «Планшет»), сильнее
-        // памяти браузера — пульт открывается сразу на своём станке.
-        var padId = this.padCutterId();
-        if (padId) { this.selectedCutterId = padId; this.storeCutter(); }
+        this.selectedCutterId = this.padCutterId() || null;
     };
 
     // #4789: втулкорез из настройки планшета, сведённый со справочником пульта (в
@@ -652,21 +645,6 @@
         var obj = pad && pad.config && pad.config.cutter;
         if (!obj || !guard || typeof guard.matchPadObject !== 'function') return '';
         return guard.matchPadObject(this.cutters || [], obj);
-    };
-
-    // #4789: выбранный втулкорез уходит в запись планшета — так диспетчер настраивает
-    // планшет прямо из пульта. Прав на запись нет (оператор) — тихо ничего не пишем.
-    AtexSleeveCutter.prototype.savePadCutter = function() {
-        var self = this;
-        var pad = window.atexPad || null;
-        if (!pad || typeof pad.setObject !== 'function' || !this.selectedCutterId) return;
-        var id = String(this.selectedCutterId);
-        var cutter = (this.cutters || []).filter(function(c) { return String(c.id) === id; })[0];
-        pad.setObject('cutter', { id: id, label: (cutter && cutter.label) || '' }).then(function(res) {
-            if (res && res.saved) self.notify('Планшет настроен на втулкорез ' + ((cutter && cutter.label) || id), 'success');
-        }).catch(function(err) {
-            self.notify('Планшет не настроен: ' + (err && err.message ? err.message : err), 'error');
-        });
     };
     AtexSleeveCutter.prototype.storeShowDone = function() {
         try { if (window.localStorage) window.localStorage.setItem('atex-sc-show-done', this.showDone ? '1' : '0'); } catch (e) {}
@@ -717,9 +695,8 @@
 
     // #4798: дата и втулкорез ушли из формы в шапку страницы (.navbar-workspace):
     // «{имя планшета} · {окно плана} · {втулкорез}». #4861: вместо одной даты — период
-    // окна («02.09 – 08.09.2026»), дни расписаны группами списка; втулкорез — кнопка.
+    // окна («02.09 – 08.09.2026»), дни расписаны группами списка; втулкорез — из планшета (#5891).
     AtexSleeveCutter.prototype.renderWorkspaceTitle = function() {
-        var self = this;
         if (typeof document === 'undefined' || !document.querySelector) return;
         var slot = document.querySelector('.navbar-workspace');
         if (!slot) return;
@@ -728,53 +705,11 @@
         // formatRuDate внутри workspaceTitleParts нераспознанное возвращает как есть —
         // подпись окна («02.09 – 08.09.2026») проходит не свёрнутой.
         var parts = core.workspaceTitleParts(this.padName(), core.windowLabel(this.planDays()), this.selectedCutterLabel());
+        // #5891: втулкорез — подпись, а не кнопка: его задают в таблице «Планшет».
         parts.forEach(function(part, idx) {
-            var last = idx === parts.length - 1;   // втулкорез — всегда последняя часть
             if (idx) slot.appendChild(el('span', { class: 'atex-sc-nav-sep', text: '·' }));
-            if (!last) { slot.appendChild(el('span', { class: 'atex-sc-nav-part', text: part })); return; }
-            var btn = el('button', { class: 'atex-sc-nav-cutter', type: 'button', text: part,
-                title: 'Выбрать втулкорез' });
-            btn.addEventListener('click', function() { self.chooseCutter(); });
-            slot.appendChild(btn);
+            slot.appendChild(el('span', { class: 'atex-sc-nav-part', text: part }));
         });
-    };
-
-    // #4798: выбор втулкореза — модалкой из шапки (в форме поля втулкореза больше нет).
-    AtexSleeveCutter.prototype.chooseCutter = function() {
-        var self = this;
-        var options = this.cutterOptions();
-        var overlay = el('div', { class: 'atex-sc-confirm-overlay' });
-        var list = el('div', { class: 'atex-sc-cutter-list' });
-        if (!options.length) {
-            list.appendChild(el('div', { class: 'atex-sc-empty', text: 'Втулкорезов в справочнике нет.' }));
-        }
-        options.forEach(function(item) {
-            var active = String(item.id) === String(self.selectedCutterId);
-            var btn = el('button', { class: 'atex-sc-cutter-item' + (active ? ' is-active' : ''), type: 'button', text: item.label });
-            btn.addEventListener('click', function() {
-                close();
-                if (active) return;
-                self.selectCutter(item.id);
-            });
-            list.appendChild(btn);
-        });
-        var cancel = el('button', { class: 'atex-sc-btn', type: 'button', text: 'Отмена' });
-        cancel.addEventListener('click', function() { close(); });
-        overlay.addEventListener('click', function(e) { if (e.target === overlay) close(); });
-        overlay.appendChild(el('div', { class: 'atex-sc-confirm' }, [
-            el('div', { class: 'atex-sc-confirm-msg', text: 'Втулкорез' }),
-            list,
-            el('div', { class: 'atex-sc-confirm-actions' }, [cancel])
-        ]));
-        (this.root || document.body).appendChild(overlay);
-        function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
-    };
-
-    AtexSleeveCutter.prototype.selectCutter = function(id) {
-        this.selectedCutterId = String(id || '') || null;
-        this.storeCutter();
-        this.savePadCutter();   // #4789: и настраиваем сам планшет
-        return this.refresh();
     };
 
     AtexSleeveCutter.prototype.renderTasks = function() {
@@ -784,7 +719,7 @@
         host.innerHTML = '';
 
         if (!this.selectedCutterId) {
-            host.appendChild(el('div', { class: 'atex-sc-placeholder', text: 'Выберите втулкорез, чтобы увидеть задания на втулки.' }));
+            host.appendChild(el('div', { class: 'atex-sc-placeholder', text: 'Планшет не настроен на втулкорез. Втулкорез задаёт администратор или диспетчер в таблице «Планшет».' }));
             return;
         }
 

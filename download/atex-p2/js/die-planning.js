@@ -182,7 +182,8 @@
             maxRollReq: extra.sreq(machineTable, 'Макс. намотка ролика, м'), sleeveReq: extra.sreq(machineTable, 'Втулка не уже диаметра') });
         var diInfo = C.dieInfo(dies, brandRes, settings.dieResource);
         var rolls = mr.rolls.map(function(x) { return { id: x.id, no: x.no, format: x.format, materialId: x.materialId, material: x.material, rest: x.rest, status: x.status }; });
-        var queue = jc && jc.openJobs ? JC.queueSupply(jc.openJobs, settings.mrLength) : [];
+        // очередь резки — длиной МР раскроя (MASTER_ROLL_LENGTH_M), как в «Раскрое джамбо»: дефицит на двух экранах один
+        var queue = jc && jc.openJobs ? JC.queueSupply(jc.openJobs, (jc.settings && jc.settings.rollLength) || settings.mrLength) : [];
         var openJobs = jobs.filter(function(j) { return C.isMovable(j); });
         // одна мера с «Зарезервировать МР»: свой резерв у рулона, затем целые свободные рулоны, затем резка
         var mrOpts = { tasks: mr.tasks, moves: mr.moves };

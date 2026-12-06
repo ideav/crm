@@ -19,6 +19,8 @@ experiments/*
 !experiments/*.fixture.json
 !experiments/quarantine.txt
 !experiments/README.md
+# Стенд характеризации SET (docs/set-characterization-stand.md) — каталог целиком
+!experiments/set-stand-5889/
 
 # Playwright MCP scratch output (screenshots/snapshots/console logs)
 .playwright-mcp/
