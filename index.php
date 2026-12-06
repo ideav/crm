@@ -161,6 +161,7 @@ define("DB_MASK", "/^[a-z][a-z0-9_]{0,14}$/i");  # Имя базы: первая
 define("USER_DB_MASK", "/^[a-z]\w{2,14}$/i");  # Mask for the DB name validation
 define("DIR_MASK", "/^[a-z0-9_-]+$/i");  # Mask for the dir name validation
 define("FILE_MASK", "/^[a-z0-9_.-]+$/i");
+define("REF_COLORS_MAX", 500);  # 5846: больше цветных записей в справочнике — colors в metadata не отдаются
 define("LOGS_DIR", __DIR__."/logs/");  # Logs files folder: абсолютный путь — при CGI функции завершения (register_shutdown_function) работают не из корня сайта (python2node#866)
 # Журнал JSON Lines (#5104). Предел ротации — LOG_ROTATE_MB (по умолчанию 50), можно задать в
 # include/connection.php.
@@ -18753,6 +18754,36 @@ if(Validate_Token())
         	        $reqs[$row["ref_id"]] = $row["id"];
         	    elseif((int)$row["t"] > 17) // Reference: the type is not a base type
         	        $refs[$row["t"]] = $row["id"];
+        	# 5846: цветные метки значений справочника — только в metadata/{id}. Если у таблицы-справочника
+        	# есть колонка с именем «Цвет» (имя — строка типа реквизита, без учёта регистра; значения —
+        	# hex #RGB/#RGBA/#RRGGBB/#RRGGBBAA), REF-колонкам, ссылающимся на неё (row ref = id целевой
+        	# таблицы), отдаётся "colors": {id записи: "#hex"}. Справочник без права чтения
+        	# (Grant_1level) и колонка «Цвет» с BARRED пропускаются; справочник, где цветных записей
+        	# больше REF_COLORS_MAX, не отдаётся целиком. Некорректные значения пропускаются молча.
+        	$refColors = Array();
+        	$colorTableIds = Array();
+        	if($isOne)
+        	    foreach($data as $row)
+        	        if(!empty($row["ref"]) && Grant_1level((int)$row["ref"]))
+        	            $colorTableIds[(int)$row["ref"]] = TRUE;
+        	foreach(array_keys($colorTableIds) as $cTid){
+        		$cSet = Exec_sql("SELECT req.id cid, cv.up rid, cv.val color
+        						FROM $z req
+        							JOIN $z typ ON typ.id=req.t AND req.t!=1
+        							JOIN $z cv ON cv.t=req.id
+        							JOIN $z rec ON rec.id=cv.up AND rec.t=req.up
+        						WHERE req.up=".(int)$cTid." AND req.ord>0 AND LOWER(typ.val)='цвет'
+        						LIMIT ".(REF_COLORS_MAX + 1)
+        				, "Get ref colors");
+        		$cRows = $cSet->fetch_all(MYSQLI_ASSOC);
+        		if(count($cRows) > REF_COLORS_MAX) // большой справочник — без цветов, чтобы не раздувать metadata
+        			continue;
+        		foreach($cRows as $cRow)
+        			if(!(isset($GLOBALS["GRANTS"][$cRow["cid"]]) && $GLOBALS["GRANTS"][$cRow["cid"]] === "BARRED")
+        					&& isset($cRow["color"]) && is_string($cRow["color"])
+        					&& preg_match('/^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/', $cRow["color"]))
+        				$refColors[(int)$cTid][(string)$cRow["rid"]] = $cRow["color"];
+        	}
         	$meta = Array();
             $metaReqs = Array();
         	foreach($data as $row){
@@ -18789,6 +18820,7 @@ if(Validate_Token())
                                 .",\"type\":\"".($row["base_typ"]??"1")."\""
                                 .($row["arr_id"]?",\"arr_id\":\"".$row["arr_id"]."\"":"")
                                 .($row["ref"]?",\"ref\":\"".$row["ref"]."\",\"ref_id\":\"".$row["ref_id"]."\"":"")
+                                .(isset($refColors[(int)$row["ref"]]) ? ",\"colors\":".json_encode($refColors[(int)$row["ref"]]) : "")
                                 .FieldAttrsMetaProperties($row["attrs"]) // #5250: attrs as is + parsed field_attrs
 								.(isset($GLOBALS["GRANTS"][$row["req_t"]]) ? ",\"granted\":\"".$GLOBALS["GRANTS"][$row["req_t"]]."\"" : "")."}";
         	}
